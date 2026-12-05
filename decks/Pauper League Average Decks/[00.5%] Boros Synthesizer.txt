@@ -1,0 +1,40 @@
+4 Dispatch
+4 Experimental Synthesizer
+4 Galvanic Blast
+4 Glint Hawk
+4 Kor Skyfisher
+4 Lightning Bolt
+4 Thraben Inspector
+3 Abraded Bluffs
+3 Ancient Den
+3 Great Furnace
+3 Lembas
+3 Thraben Charm
+2 Boros Garrison
+2 Melded Moxite
+2 Mountain
+2 Plains
+2 Rustvale Bridge
+2 Seeker of the Way
+1 Bojuka Bog
+1 Jolted Awake
+1 Journey to Nowhere
+1 Makeshift Munitions
+1 Radiant Fountain
+
+Sideboard:
+4 Dust to Dust
+4 Pyroblast
+2 Electrickery
+1 Celestial Flare
+1 Destroy Evil
+1 Relic of Progenitus
+1 Rest for the Weary
+1 Vandalblast
+
+TOKENS
+NCT:
+Clue
+CT:
+Robot
+Samurai
