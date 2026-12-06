@@ -124,6 +124,11 @@ body {
 }
 
 .file-btn:hover { background: var(--btn-hover); }
+.deck-lib {
+  display: block; width: 100%; margin-top: 8px; padding: 8px;
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--panel-border); border-radius: 6px; font-size: 14px;
+}
 
 .deck-status {
   font-size: 12px;
@@ -42043,6 +42048,7 @@ const CARD_TYPES = {
       <input type="text" id="hero-deck-name" placeholder="Rob Zombies">
       <input type="file" id="hero-deck-file" accept=".txt" class="hidden">
       <button class="file-btn" onclick="document.getElementById('hero-deck-file').click()">Load Decklist</button>
+      <select id="hero-deck-lib" class="deck-lib hidden" onchange="loadLibraryDeck('hero', this)"></select>
       <div id="hero-deck-status" class="deck-status">No deck loaded</div>
     </div>
     <div class="setup-col opp">
@@ -42051,6 +42057,7 @@ const CARD_TYPES = {
       <input type="text" id="opp-deck-name" placeholder="Sligh">
       <input type="file" id="opp-deck-file" accept=".txt" class="hidden">
       <button class="file-btn" onclick="document.getElementById('opp-deck-file').click()">Load Decklist</button>
+      <select id="opp-deck-lib" class="deck-lib hidden" onchange="loadLibraryDeck('opp', this)"></select>
       <div id="opp-deck-status" class="deck-status">No deck loaded</div>
     </div>
   </div>
@@ -42541,43 +42548,80 @@ function cleanDeckName(filename) {
   return words.join(' ') || filename.replace(/\.txt$/i, '');
 }
 
-document.getElementById('hero-deck-file').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    state.heroDeckList = parseDeckList(ev.target.result);
-    state.heroTokens = state.heroDeckList._tokens || [];
-    const total = state.heroDeckList.reduce((s, c) => s + c.count, 0);
-    const tkInfo = state.heroTokens.length ? `, ${state.heroTokens.length} tokens` : '';
-    document.getElementById('hero-deck-status').textContent = `Loaded: ${total} cards, ${state.heroDeckList.length} unique${tkInfo}`;
-    document.getElementById('hero-deck-status').className = 'deck-status loaded';
-    if (!document.getElementById('hero-deck-name').value) {
-      document.getElementById('hero-deck-name').value = cleanDeckName(file.name);
-    }
-    checkReady();
-  };
-  reader.readAsText(file);
+function applyDeckText(side, text, filename) {
+  const list = parseDeckList(text);
+  const tokens = list._tokens || [];
+  if (side === 'hero') { state.heroDeckList = list; state.heroTokens = tokens; }
+  else { state.oppDeckList = list; state.oppTokens = tokens; }
+  const total = list.reduce((s, c) => s + c.count, 0);
+  const tkInfo = tokens.length ? `, ${tokens.length} tokens` : '';
+  const status = document.getElementById(side + '-deck-status');
+  status.textContent = `Loaded: ${total} cards, ${list.length} unique${tkInfo}`;
+  status.className = 'deck-status loaded';
+  if (!document.getElementById(side + '-deck-name').value) {
+    document.getElementById(side + '-deck-name').value = cleanDeckName(filename);
+  }
+  checkReady();
+}
+
+['hero', 'opp'].forEach(side => {
+  document.getElementById(side + '-deck-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => applyDeckText(side, ev.target.result, file.name);
+    reader.readAsText(file);
+  });
 });
 
-document.getElementById('opp-deck-file').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    state.oppDeckList = parseDeckList(ev.target.result);
-    state.oppTokens = state.oppDeckList._tokens || [];
-    const total = state.oppDeckList.reduce((s, c) => s + c.count, 0);
-    const tkInfo = state.oppTokens.length ? `, ${state.oppTokens.length} tokens` : '';
-    document.getElementById('opp-deck-status').textContent = `Loaded: ${total} cards, ${state.oppDeckList.length} unique${tkInfo}`;
-    document.getElementById('opp-deck-status').className = 'deck-status loaded';
-    if (!document.getElementById('opp-deck-name').value) {
-      document.getElementById('opp-deck-name').value = cleanDeckName(file.name);
-    }
-    checkReady();
-  };
-  reader.readAsText(file);
-});
+// ---- Deck library: decks/index.json lists decklists hosted next to the app ----
+async function loadLibraryDeck(side, sel) {
+  const path = sel.value;
+  if (!path) return;
+  const status = document.getElementById(side + '-deck-status');
+  try {
+    const resp = await fetch('decks/' + path.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    applyDeckText(side, await resp.text(), path.split('/').pop());
+  } catch (err) {
+    status.textContent = 'Could not load deck: ' + err.message;
+    status.className = 'deck-status';
+  }
+  sel.value = '';
+}
+
+async function initDeckLibrary() {
+  let paths;
+  try {
+    const resp = await fetch('decks/index.json', { cache: 'no-cache' });
+    if (!resp.ok) return;
+    paths = await resp.json();
+  } catch (e) { return; }   // no library (e.g. opened as a local file): keep file picker only
+  if (!Array.isArray(paths) || !paths.length) return;
+  ['hero', 'opp'].forEach(side => {
+    const sel = document.getElementById(side + '-deck-lib');
+    sel.innerHTML = '<option value="">Choose from deck library…</option>';
+    const groups = {};
+    paths.forEach(p => {
+      const i = p.lastIndexOf('/');
+      const g = i < 0 ? 'Decks' : p.slice(0, i);
+      (groups[g] = groups[g] || []).push(p);
+    });
+    Object.keys(groups).sort().forEach(g => {
+      const og = document.createElement('optgroup');
+      og.label = g;
+      groups[g].sort().forEach(p => {
+        const o = document.createElement('option');
+        o.value = p;
+        o.textContent = p.split('/').pop().replace(/\.txt$/i, '');
+        og.appendChild(o);
+      });
+      sel.appendChild(og);
+    });
+    sel.classList.remove('hidden');
+  });
+}
+initDeckLibrary();
 
 function checkReady() {
   const ready = state.heroDeckList.length > 0 && state.oppDeckList.length > 0;
