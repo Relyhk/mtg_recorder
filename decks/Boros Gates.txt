@@ -7,8 +7,8 @@
 4 Melded Moxite
 4 Prismatic Strands
 4 Lightning Bolt
-4 Fiery Temper
-1 Twinned Vision
+3 Fiery Temper
+2 Twinned Vision
 2 Thraben Charm
 4 Basilisk Gate
 4 Citadel Gate
