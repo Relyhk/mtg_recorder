@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtg-recorder-20261205-194212';
+const CACHE_NAME = 'mtg-recorder-v1';
 const ASSETS = [
   './',
   './index.html',
@@ -25,29 +25,13 @@ self.addEventListener('activate', event => {
   self.clients.claim();
 });
 
-// Fetch
+// Fetch: cache-first strategy (perfect for offline use)
 self.addEventListener('fetch', event => {
-  const url = new URL(event.request.url);
-
-  // Deck library: network-first so new/edited decks show up, cached copy when offline
-  if (url.origin === location.origin && url.pathname.includes('/decks/')) {
-    event.respondWith(
-      fetch(event.request).then(response => {
-        if (response.status === 200) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
-        }
-        return response;
-      }).catch(() => caches.match(event.request))
-    );
-    return;
-  }
-
-  // Everything else: cache-first (offline use)
   event.respondWith(
     caches.match(event.request).then(cached => {
       if (cached) return cached;
       return fetch(event.request).then(response => {
+        // Cache new successful requests
         if (response.status === 200) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
@@ -55,6 +39,7 @@ self.addEventListener('fetch', event => {
         return response;
       });
     }).catch(() => {
+      // Offline fallback for navigation
       if (event.request.mode === 'navigate') {
         return caches.match('./index.html');
       }
