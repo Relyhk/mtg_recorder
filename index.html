@@ -124,11 +124,6 @@ body {
 }
 
 .file-btn:hover { background: var(--btn-hover); }
-.deck-lib {
-  display: block; width: 100%; margin-top: 8px; padding: 8px;
-  background: var(--panel); color: var(--text);
-  border: 1px solid var(--panel-border); border-radius: 6px; font-size: 14px;
-}
 
 .deck-status {
   font-size: 12px;
@@ -1035,7 +1030,7 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   /* Game screen: single column, log becomes overlay */
   #game-screen.active {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto auto 1fr auto;
+    grid-template-rows: auto auto auto auto auto auto;
   }
 
   /* Log panel: fixed overlay, hidden by default */
@@ -1053,6 +1048,48 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   /* Show log toggle button */
   .log-toggle-btn { display: block; }
 
+  /* ── Mobile player toggle bar ── */
+  .mobile-player-toggle {
+    display: flex;
+    gap: 0;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+  }
+  .mpt-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 6px;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    border-bottom: 3px solid transparent;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .mpt-btn.opp { color: var(--opp-accent); }
+  .mpt-btn.hero { color: var(--hero-accent); }
+  .mpt-btn.opp.active {
+    background: rgba(233,69,96,0.1);
+    border-bottom-color: var(--opp-accent);
+  }
+  .mpt-btn.hero.active {
+    background: rgba(78,204,163,0.1);
+    border-bottom-color: var(--hero-accent);
+  }
+  .mpt-label { letter-spacing: 1px; }
+  .mpt-life { font-size: 18px; }
+
+  /* Hide inactive player zone on mobile */
+  .player-zone.mobile-hidden { display: none !important; }
+
+  /* Hide the zone-label (HERO/OPPONENT) text on mobile since toggle shows it */
+  .zone-label { display: none; }
+
   /* Phase bar: horizontally scrollable, larger targets */
   .phase-bar {
     overflow-x: auto;
@@ -1068,9 +1105,20 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   .turn-info { font-size: 12px; flex-shrink: 0; margin-left: 8px; }
   .priority-badge { font-size: 10px; flex-shrink: 0; margin-left: 6px; }
 
-  /* Player zones: smaller padding */
-  .player-zone { padding: 8px 10px; }
-  .zone-header { flex-wrap: wrap; gap: 6px; }
+  /* Player zones: smaller padding, compact header */
+  .player-zone { padding: 6px 10px; }
+  .zone-header {
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .zone-header > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    width: 100%;
+  }
 
   /* Cards: larger touch targets */
   .card {
@@ -1165,6 +1213,9 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   }
   #resume-modal textarea { font-size: 12px; }
 }
+
+/* Mobile player toggle — hidden on desktop */
+.mobile-player-toggle { display: none; }
 
 /* Hide mobile-only elements on desktop */
 @media (min-width: 769px) {
@@ -41992,7 +42043,6 @@ const CARD_TYPES = {
       <input type="text" id="hero-deck-name" placeholder="Rob Zombies">
       <input type="file" id="hero-deck-file" accept=".txt" class="hidden">
       <button class="file-btn" onclick="document.getElementById('hero-deck-file').click()">Load Decklist</button>
-      <select id="hero-deck-lib" class="deck-lib hidden" onchange="loadLibraryDeck('hero', this)"></select>
       <div id="hero-deck-status" class="deck-status">No deck loaded</div>
     </div>
     <div class="setup-col opp">
@@ -42001,7 +42051,6 @@ const CARD_TYPES = {
       <input type="text" id="opp-deck-name" placeholder="Sligh">
       <input type="file" id="opp-deck-file" accept=".txt" class="hidden">
       <button class="file-btn" onclick="document.getElementById('opp-deck-file').click()">Load Decklist</button>
-      <select id="opp-deck-lib" class="deck-lib hidden" onchange="loadLibraryDeck('opp', this)"></select>
       <div id="opp-deck-status" class="deck-status">No deck loaded</div>
     </div>
   </div>
@@ -42064,6 +42113,18 @@ const CARD_TYPES = {
     <span class="turn-info" id="turn-info">T1 — Hero</span>
     <span id="lands-played-info" style="font-size:11px;color:var(--text-dim);margin-left:8px;"></span>
     <span id="designation-badges" style="margin-left:8px;display:inline-flex;gap:4px;"></span>
+  </div>
+
+  <!-- Mobile player toggle -->
+  <div class="mobile-player-toggle" id="mobile-player-toggle">
+    <button class="mpt-btn opp" id="mpt-opp" onclick="switchMobilePlayer('opp')">
+      <span class="mpt-label">OPP</span>
+      <span class="mpt-life" id="mpt-opp-life">20</span>
+    </button>
+    <button class="mpt-btn hero active" id="mpt-hero" onclick="switchMobilePlayer('hero')">
+      <span class="mpt-label">HERO</span>
+      <span class="mpt-life" id="mpt-hero-life">20</span>
+    </button>
   </div>
 
   <!-- Opponent zone -->
@@ -42480,80 +42541,43 @@ function cleanDeckName(filename) {
   return words.join(' ') || filename.replace(/\.txt$/i, '');
 }
 
-function applyDeckText(side, text, filename) {
-  const list = parseDeckList(text);
-  const tokens = list._tokens || [];
-  if (side === 'hero') { state.heroDeckList = list; state.heroTokens = tokens; }
-  else { state.oppDeckList = list; state.oppTokens = tokens; }
-  const total = list.reduce((s, c) => s + c.count, 0);
-  const tkInfo = tokens.length ? `, ${tokens.length} tokens` : '';
-  const status = document.getElementById(side + '-deck-status');
-  status.textContent = `Loaded: ${total} cards, ${list.length} unique${tkInfo}`;
-  status.className = 'deck-status loaded';
-  if (!document.getElementById(side + '-deck-name').value) {
-    document.getElementById(side + '-deck-name').value = cleanDeckName(filename);
-  }
-  checkReady();
-}
-
-['hero', 'opp'].forEach(side => {
-  document.getElementById(side + '-deck-file').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => applyDeckText(side, ev.target.result, file.name);
-    reader.readAsText(file);
-  });
+document.getElementById('hero-deck-file').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    state.heroDeckList = parseDeckList(ev.target.result);
+    state.heroTokens = state.heroDeckList._tokens || [];
+    const total = state.heroDeckList.reduce((s, c) => s + c.count, 0);
+    const tkInfo = state.heroTokens.length ? `, ${state.heroTokens.length} tokens` : '';
+    document.getElementById('hero-deck-status').textContent = `Loaded: ${total} cards, ${state.heroDeckList.length} unique${tkInfo}`;
+    document.getElementById('hero-deck-status').className = 'deck-status loaded';
+    if (!document.getElementById('hero-deck-name').value) {
+      document.getElementById('hero-deck-name').value = cleanDeckName(file.name);
+    }
+    checkReady();
+  };
+  reader.readAsText(file);
 });
 
-// ---- Deck library: decks/index.json lists decklists hosted next to the app ----
-async function loadLibraryDeck(side, sel) {
-  const path = sel.value;
-  if (!path) return;
-  const status = document.getElementById(side + '-deck-status');
-  try {
-    const resp = await fetch('decks/' + path.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    applyDeckText(side, await resp.text(), path.split('/').pop());
-  } catch (err) {
-    status.textContent = 'Could not load deck: ' + err.message;
-    status.className = 'deck-status';
-  }
-  sel.value = '';
-}
-
-async function initDeckLibrary() {
-  let paths;
-  try {
-    const resp = await fetch('decks/index.json', { cache: 'no-cache' });
-    if (!resp.ok) return;
-    paths = await resp.json();
-  } catch (e) { return; }   // no library (e.g. opened as a local file): keep file picker only
-  if (!Array.isArray(paths) || !paths.length) return;
-  ['hero', 'opp'].forEach(side => {
-    const sel = document.getElementById(side + '-deck-lib');
-    sel.innerHTML = '<option value="">Choose from deck library…</option>';
-    const groups = {};
-    paths.forEach(p => {
-      const i = p.lastIndexOf('/');
-      const g = i < 0 ? 'Decks' : p.slice(0, i);
-      (groups[g] = groups[g] || []).push(p);
-    });
-    Object.keys(groups).sort().forEach(g => {
-      const og = document.createElement('optgroup');
-      og.label = g;
-      groups[g].sort().forEach(p => {
-        const o = document.createElement('option');
-        o.value = p;
-        o.textContent = p.split('/').pop().replace(/\.txt$/i, '');
-        og.appendChild(o);
-      });
-      sel.appendChild(og);
-    });
-    sel.classList.remove('hidden');
-  });
-}
-initDeckLibrary();
+document.getElementById('opp-deck-file').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    state.oppDeckList = parseDeckList(ev.target.result);
+    state.oppTokens = state.oppDeckList._tokens || [];
+    const total = state.oppDeckList.reduce((s, c) => s + c.count, 0);
+    const tkInfo = state.oppTokens.length ? `, ${state.oppTokens.length} tokens` : '';
+    document.getElementById('opp-deck-status').textContent = `Loaded: ${total} cards, ${state.oppDeckList.length} unique${tkInfo}`;
+    document.getElementById('opp-deck-status').className = 'deck-status loaded';
+    if (!document.getElementById('opp-deck-name').value) {
+      document.getElementById('opp-deck-name').value = cleanDeckName(file.name);
+    }
+    checkReady();
+  };
+  reader.readAsText(file);
+});
 
 function checkReady() {
   const ready = state.heroDeckList.length > 0 && state.oppDeckList.length > 0;
@@ -42696,6 +42720,7 @@ function beginGame() {
 
   document.getElementById('mulligan-screen').style.display = 'none';
   document.getElementById('game-screen').classList.add('active');
+  initMobileToggle();
   renderGame();
 }
 
@@ -42761,6 +42786,7 @@ function renderGame() {
   renderCombat();
   document.getElementById('hero-life').textContent = state.heroLife;
   document.getElementById('opp-life').textContent = state.oppLife;
+  syncMobileLifeTotals();
 
   // Disable phase/turn advance when stack has items
   const stackBlocked = state.stack.length > 0;
@@ -43063,6 +43089,57 @@ function toggleMobileLog() {
   const panel = document.getElementById('log-panel');
   panel.classList.toggle('mobile-open');
 }
+
+// ============================================================
+//  MOBILE PLAYER TOGGLE
+// ============================================================
+let mobileActivePlayer = 'hero';
+
+function switchMobilePlayer(who) {
+  mobileActivePlayer = who;
+  const heroZone = document.getElementById('hero-zone');
+  const oppZone = document.getElementById('opp-zone');
+  const heroBtn = document.getElementById('mpt-hero');
+  const oppBtn = document.getElementById('mpt-opp');
+  if (who === 'hero') {
+    heroZone.classList.remove('mobile-hidden');
+    oppZone.classList.add('mobile-hidden');
+    heroBtn.classList.add('active');
+    oppBtn.classList.remove('active');
+  } else {
+    oppZone.classList.remove('mobile-hidden');
+    heroZone.classList.add('mobile-hidden');
+    oppBtn.classList.add('active');
+    heroBtn.classList.remove('active');
+  }
+}
+
+function syncMobileLifeTotals() {
+  const mptHero = document.getElementById('mpt-hero-life');
+  const mptOpp = document.getElementById('mpt-opp-life');
+  if (mptHero) mptHero.textContent = state.heroLife;
+  if (mptOpp) mptOpp.textContent = state.oppLife;
+}
+
+// Apply mobile-hidden on first render if on mobile
+function initMobileToggle() {
+  if (window.innerWidth <= 768) {
+    switchMobilePlayer(mobileActivePlayer);
+  } else {
+    // Desktop: make sure both zones are visible
+    document.getElementById('hero-zone').classList.remove('mobile-hidden');
+    document.getElementById('opp-zone').classList.remove('mobile-hidden');
+  }
+}
+
+window.addEventListener('resize', () => {
+  if (window.innerWidth > 768) {
+    document.getElementById('hero-zone').classList.remove('mobile-hidden');
+    document.getElementById('opp-zone').classList.remove('mobile-hidden');
+  } else {
+    switchMobilePlayer(mobileActivePlayer);
+  }
+});
 
 function getCardEntry(name) {
   if (typeof CARD_TYPES === 'undefined') return null;
@@ -45371,6 +45448,7 @@ function loadSavedGame() {
         document.getElementById('setup-screen').style.display = 'none';
         document.getElementById('mulligan-screen').style.display = 'none';
         document.getElementById('game-screen').classList.add('active');
+        initMobileToggle();
         renderGame();
       } catch (e) {
         alert('Error loading save file: ' + e.message);
@@ -45694,6 +45772,7 @@ function loadResumedState() {
   document.getElementById('setup-screen').style.display = 'none';
   document.getElementById('mulligan-screen').style.display = 'none';
   document.getElementById('game-screen').classList.add('active');
+  initMobileToggle();
   renderGame();
 }
 
