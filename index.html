@@ -1035,7 +1035,7 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   /* Game screen: single column, log becomes overlay */
   #game-screen.active {
     grid-template-columns: 1fr;
-    grid-template-rows: auto auto auto auto auto auto;
+    grid-template-rows: auto 1fr auto auto 1fr auto;
   }
 
   /* Log panel: fixed overlay, hidden by default */
@@ -1053,48 +1053,6 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   /* Show log toggle button */
   .log-toggle-btn { display: block; }
 
-  /* ── Mobile player toggle bar ── */
-  .mobile-player-toggle {
-    display: flex;
-    gap: 0;
-    background: var(--panel);
-    border-bottom: 1px solid var(--panel-border);
-  }
-  .mpt-btn {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 8px 6px;
-    border: none;
-    background: transparent;
-    font-family: inherit;
-    font-size: 13px;
-    font-weight: bold;
-    cursor: pointer;
-    border-bottom: 3px solid transparent;
-    transition: background 0.15s, border-color 0.15s;
-  }
-  .mpt-btn.opp { color: var(--opp-accent); }
-  .mpt-btn.hero { color: var(--hero-accent); }
-  .mpt-btn.opp.active {
-    background: rgba(233,69,96,0.1);
-    border-bottom-color: var(--opp-accent);
-  }
-  .mpt-btn.hero.active {
-    background: rgba(78,204,163,0.1);
-    border-bottom-color: var(--hero-accent);
-  }
-  .mpt-label { letter-spacing: 1px; }
-  .mpt-life { font-size: 18px; }
-
-  /* Hide inactive player zone on mobile */
-  .player-zone.mobile-hidden { display: none !important; }
-
-  /* Hide the zone-label (HERO/OPPONENT) text on mobile since toggle shows it */
-  .zone-label { display: none; }
-
   /* Phase bar: horizontally scrollable, larger targets */
   .phase-bar {
     overflow-x: auto;
@@ -1110,20 +1068,9 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   .turn-info { font-size: 12px; flex-shrink: 0; margin-left: 8px; }
   .priority-badge { font-size: 10px; flex-shrink: 0; margin-left: 6px; }
 
-  /* Player zones: smaller padding, compact header */
-  .player-zone { padding: 6px 10px; }
-  .zone-header {
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-bottom: 4px;
-  }
-  .zone-header > div {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    align-items: center;
-    width: 100%;
-  }
+  /* Player zones: smaller padding */
+  .player-zone { padding: 8px 10px; }
+  .zone-header { flex-wrap: wrap; gap: 6px; }
 
   /* Cards: larger touch targets */
   .card {
@@ -1218,9 +1165,6 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   }
   #resume-modal textarea { font-size: 12px; }
 }
-
-/* Mobile player toggle — hidden on desktop */
-.mobile-player-toggle { display: none; }
 
 /* Hide mobile-only elements on desktop */
 @media (min-width: 769px) {
@@ -42122,18 +42066,6 @@ const CARD_TYPES = {
     <span id="designation-badges" style="margin-left:8px;display:inline-flex;gap:4px;"></span>
   </div>
 
-  <!-- Mobile player toggle -->
-  <div class="mobile-player-toggle" id="mobile-player-toggle">
-    <button class="mpt-btn opp" id="mpt-opp" onclick="switchMobilePlayer('opp')">
-      <span class="mpt-label">OPP</span>
-      <span class="mpt-life" id="mpt-opp-life">20</span>
-    </button>
-    <button class="mpt-btn hero active" id="mpt-hero" onclick="switchMobilePlayer('hero')">
-      <span class="mpt-label">HERO</span>
-      <span class="mpt-life" id="mpt-hero-life">20</span>
-    </button>
-  </div>
-
   <!-- Opponent zone -->
   <div class="player-zone opp" id="opp-zone">
     <div class="zone-header">
@@ -42764,7 +42696,6 @@ function beginGame() {
 
   document.getElementById('mulligan-screen').style.display = 'none';
   document.getElementById('game-screen').classList.add('active');
-  initMobileToggle();
   renderGame();
 }
 
@@ -42830,7 +42761,6 @@ function renderGame() {
   renderCombat();
   document.getElementById('hero-life').textContent = state.heroLife;
   document.getElementById('opp-life').textContent = state.oppLife;
-  syncMobileLifeTotals();
 
   // Disable phase/turn advance when stack has items
   const stackBlocked = state.stack.length > 0;
@@ -43133,57 +43063,6 @@ function toggleMobileLog() {
   const panel = document.getElementById('log-panel');
   panel.classList.toggle('mobile-open');
 }
-
-// ============================================================
-//  MOBILE PLAYER TOGGLE
-// ============================================================
-let mobileActivePlayer = 'hero';
-
-function switchMobilePlayer(who) {
-  mobileActivePlayer = who;
-  const heroZone = document.getElementById('hero-zone');
-  const oppZone = document.getElementById('opp-zone');
-  const heroBtn = document.getElementById('mpt-hero');
-  const oppBtn = document.getElementById('mpt-opp');
-  if (who === 'hero') {
-    heroZone.classList.remove('mobile-hidden');
-    oppZone.classList.add('mobile-hidden');
-    heroBtn.classList.add('active');
-    oppBtn.classList.remove('active');
-  } else {
-    oppZone.classList.remove('mobile-hidden');
-    heroZone.classList.add('mobile-hidden');
-    oppBtn.classList.add('active');
-    heroBtn.classList.remove('active');
-  }
-}
-
-function syncMobileLifeTotals() {
-  const mptHero = document.getElementById('mpt-hero-life');
-  const mptOpp = document.getElementById('mpt-opp-life');
-  if (mptHero) mptHero.textContent = state.heroLife;
-  if (mptOpp) mptOpp.textContent = state.oppLife;
-}
-
-// Apply mobile-hidden on first render if on mobile
-function initMobileToggle() {
-  if (window.innerWidth <= 768) {
-    switchMobilePlayer(mobileActivePlayer);
-  } else {
-    // Desktop: make sure both zones are visible
-    document.getElementById('hero-zone').classList.remove('mobile-hidden');
-    document.getElementById('opp-zone').classList.remove('mobile-hidden');
-  }
-}
-
-window.addEventListener('resize', () => {
-  if (window.innerWidth > 768) {
-    document.getElementById('hero-zone').classList.remove('mobile-hidden');
-    document.getElementById('opp-zone').classList.remove('mobile-hidden');
-  } else {
-    switchMobilePlayer(mobileActivePlayer);
-  }
-});
 
 function getCardEntry(name) {
   if (typeof CARD_TYPES === 'undefined') return null;
@@ -45492,7 +45371,6 @@ function loadSavedGame() {
         document.getElementById('setup-screen').style.display = 'none';
         document.getElementById('mulligan-screen').style.display = 'none';
         document.getElementById('game-screen').classList.add('active');
-        initMobileToggle();
         renderGame();
       } catch (e) {
         alert('Error loading save file: ' + e.message);
@@ -45816,7 +45694,6 @@ function loadResumedState() {
   document.getElementById('setup-screen').style.display = 'none';
   document.getElementById('mulligan-screen').style.display = 'none';
   document.getElementById('game-screen').classList.add('active');
-  initMobileToggle();
   renderGame();
 }
 
