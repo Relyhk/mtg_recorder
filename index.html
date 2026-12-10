@@ -911,6 +911,7 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
 
 /* Export screen */
 #export-screen {
+  display: none;  /* shown by exportLog() */
   max-width: 900px;
   margin: 0 auto;
   padding: 30px 20px;
@@ -42337,7 +42338,7 @@ const CARD_TYPES = {
 <div id="export-screen">
   <h2>Session Log Export</h2>
   <textarea id="export-output" readonly></textarea>
-  <div style="margin-top:15px;display:flex;gap:10px;">
+  <div style="margin-top:15px;display:flex;flex-wrap:wrap;gap:10px;">
     <button class="action-btn" onclick="copyExport()">Copy to Clipboard</button>
     <button class="action-btn" onclick="downloadExport()">Download .txt</button>
     <button class="action-btn" onclick="backToGame()">Back to Game</button>
@@ -42535,7 +42536,7 @@ function shuffle(arr) {
 }
 
 function makeCard(name, isToken) {
-  return { id: state.nextId++, name, tapped: false, morphed: false, counters: {}, subzone: 'other', revealed: false, attachedTo: null, castableFrom: null, rating: null, isToken: !!isToken };
+  return { id: state.nextId++, name, tapped: false, morphed: false, counters: {}, subzone: 'other', revealed: false, attachedTo: null, castableFrom: null, rating: null, isToken: isToken === true }; // strict: .map(makeCard) passes an index here
 }
 
 function formatHandList(cards) {
@@ -42788,6 +42789,70 @@ function beginGame() {
 }
 
 // ============================================================
+//  BF INTEGRITY AUDIT
+// ============================================================
+// Tracks battlefield state between renders to detect when cards
+// disappear without going through moveCard.
+let _lastBFSnapshot = { hero: new Map(), opp: new Map() };
+
+function auditBattlefield() {
+  const currentHero = new Map(state.heroBattlefield.map(c => [c.id, c.name]));
+  const currentOpp = new Map(state.oppBattlefield.map(c => [c.id, c.name]));
+
+  // Check for cards that were on BF last render but are gone now
+  for (const [id, name] of _lastBFSnapshot.hero) {
+    if (!currentHero.has(id)) {
+      // Card disappeared — check if it went somewhere expected
+      const inGY = state.heroGraveyard.some(c => c.id === id);
+      const inExile = state.heroExile.some(c => c.id === id);
+      const inHand = state.heroHand.some(c => c.id === id);
+      const onStack = state.stack.some(s => s.id === id);
+      if (!inGY && !inExile && !inHand && !onStack) {
+        console.error(`[BF AUDIT] Hero card VANISHED: "${name}" id=${id} — not in GY, exile, hand, or stack!`);
+      }
+    }
+  }
+  for (const [id, name] of _lastBFSnapshot.opp) {
+    if (!currentOpp.has(id)) {
+      const inGY = state.oppGraveyard.some(c => c.id === id);
+      const inExile = state.oppExile.some(c => c.id === id);
+      const inHand = state.oppHand.some(c => c.id === id);
+      const onStack = state.stack.some(s => s.id === id);
+      if (!inGY && !inExile && !inHand && !onStack) {
+        console.error(`[BF AUDIT] Opp card VANISHED: "${name}" id=${id} — not in GY, exile, hand, or stack!`);
+      }
+    }
+  }
+
+  // Check for duplicate IDs on BF
+  const heroIds = state.heroBattlefield.map(c => c.id);
+  const heroDups = heroIds.filter((id, i) => heroIds.indexOf(id) !== i);
+  if (heroDups.length > 0) {
+    console.error(`[BF AUDIT] Hero BF has DUPLICATE IDs:`, heroDups, state.heroBattlefield.filter(c => heroDups.includes(c.id)).map(c => `${c.name}(id=${c.id})`));
+  }
+  const oppIds = state.oppBattlefield.map(c => c.id);
+  const oppDups = oppIds.filter((id, i) => oppIds.indexOf(id) !== i);
+  if (oppDups.length > 0) {
+    console.error(`[BF AUDIT] Opp BF has DUPLICATE IDs:`, oppDups, state.oppBattlefield.filter(c => oppDups.includes(c.id)).map(c => `${c.name}(id=${c.id})`));
+  }
+
+  // Check for cards with unexpected subzone values
+  for (const c of state.heroBattlefield) {
+    if (c.subzone !== 'land' && c.subzone !== 'creature' && c.subzone !== 'other') {
+      console.error(`[BF AUDIT] Hero BF card "${c.name}" id=${c.id} has unexpected subzone="${c.subzone}"`);
+    }
+  }
+  for (const c of state.oppBattlefield) {
+    if (c.subzone !== 'land' && c.subzone !== 'creature' && c.subzone !== 'other') {
+      console.error(`[BF AUDIT] Opp BF card "${c.name}" id=${c.id} has unexpected subzone="${c.subzone}"`);
+    }
+  }
+
+  // Update snapshot for next audit
+  _lastBFSnapshot = { hero: currentHero, opp: currentOpp };
+}
+
+// ============================================================
 //  RENDERING
 // ============================================================
 function renderGame() {
@@ -42894,6 +42959,9 @@ function renderGame() {
 
   // Log
   renderLog();
+
+  // BF integrity audit — detect vanishing cards
+  auditBattlefield();
 }
 
 function renderCombat() {
@@ -42959,7 +43027,8 @@ function renderZone(elementId, cards, player, zoneName, castableCards, hiddenHan
       ? `<span class="castable-zone-tag">✦cast</span>` : '';
     const ratingBadge = card.rating
       ? `<span class="rating-badge rating-${card.rating}">${card.rating === 'good' ? '👍' : card.rating === 'bad' ? '👎' : '⚠'}</span>` : '';
-    const cardHtml = `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${zoneName}" onclick="cardClick(event, ${card.id}, '${player}', '${zoneName}')">${displayName}${badges}${enchantedBadge}${castableTag}${ratingBadge}</span>`;
+    const unearthBadge = card.unearthed ? `<span class="counter-badge" style="background:#a33;color:#fff" title="Unearthed — exile at EOT">⚡</span>` : '';
+    const cardHtml = `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${zoneName}" onclick="cardClick(event, ${card.id}, '${player}', '${zoneName}')">${displayName}${badges}${enchantedBadge}${castableTag}${ratingBadge}${unearthBadge}</span>`;
     if (!hosted) return cardHtml;
     const attachHtml = hosted.map(a => {
       const aPlayer = state.heroBattlefield.find(c => c.id === a.id) ? 'hero' : 'opp';
@@ -43292,10 +43361,12 @@ function getCardHasNinjutsu(name) {
 function addETBTrigger(card, player) {
   // Check both the E flag and the MILL_ETB_EFFECTS / RUMMAGE_EFFECTS tables
   const hasETBFlag = getCardHasETB(card.name);
-  const hasMillETB = getMillETBEffect(card.name) && getMillETBEffect(card.name).type === 'etb_mill_pick';
+  const millE = getMillETBEffect(card.name);
+  const hasMillETB = millE && (millE.type === 'etb_mill_pick' || millE.type === 'etb_mill_optional');
   const rEffect = getRummageEffect(card.name);
   const hasRummageETB = rEffect && (rEffect.type === 'etb_rummage' || rEffect.type === 'etb_loot');
-  if (!hasETBFlag && !hasMillETB && !hasRummageETB) return;
+  const hasAutoETB = typeof getETBAutoEffect === 'function' && getETBAutoEffect(card.name);
+  if (!hasETBFlag && !hasMillETB && !hasRummageETB && !hasAutoETB) return;
   state.stack.push({
     id: state.nextId++,
     name: `${card.name} ETB`,
@@ -43484,11 +43555,50 @@ function applyTriggerResolveEffect(item) {
     if (millEffect && millEffect.type === 'etb_mill_pick') {
       if (executeMillPick(item.player, cardName)) return;
     }
+    // Optional mill with no pick (Circle of the Land Druid)
+    if (millEffect && millEffect.type === 'etb_mill_optional') {
+      const doMill = confirm(`${cardName}: Mill ${millEffect.millCount} cards? (optional)`);
+      if (doMill) {
+        const milled = millCards(item.player, millEffect.millCount);
+        if (milled.length > 0) {
+          const milledNames = milled.map(c => { const f = c.castableFrom ? ' ★' : ''; return c.name + f; }).join(', ');
+          logEvent(`${cardName} mills ${milled.length}: ${milledNames}`);
+        } else {
+          logEvent(`${cardName}: library empty, nothing milled`);
+        }
+      } else {
+        logEvent(`${cardName}: chose not to mill`);
+      }
+      return;
+    }
+    // Check for auto ETB effects (Generous Ent, Lotleth Giant, Khalni Garden, etc.)
+    const autoEffect = typeof getETBAutoEffect === 'function' ? getETBAutoEffect(cardName) : null;
+    if (autoEffect) {
+      autoEffect.onResolve(item.player);
+      return;
+    }
   }
 
   for (const trigger of SPECIFIC_TRIGGERS) {
     if (trigger.onResolve && item.name === trigger.triggerName) {
       trigger.onResolve(item.player);
+      return;
+    }
+  }
+
+  // Check DEATH_TRIGGERS for auto-resolve effects (Circle of the Land Druid, etc.)
+  for (const [cardName, dtrig] of Object.entries(DEATH_TRIGGERS)) {
+    if (dtrig.onResolve && item.name === dtrig.triggerName) {
+      dtrig.onResolve(item.player);
+      return;
+    }
+  }
+
+  // Check SPELL_RESOLVE_EFFECTS for auto-resolve (Gnaw to the Bone, etc.)
+  if (item.name && SPELL_RESOLVE_EFFECTS) {
+    const spellEffect = SPELL_RESOLVE_EFFECTS[item.name];
+    if (spellEffect) {
+      spellEffect(item.player);
       return;
     }
   }
@@ -43519,6 +43629,9 @@ function applyTriggerResolveEffect(item) {
 const RUMMAGE_EFFECTS = {
   // ETB rummage — optional discard 1, if you do draw 2
   'Melded Moxite':        { type: 'etb_rummage', discardCount: 1, drawCount: 2, optional: true },
+
+  // Scrapwork Mutt — optional discard 1, if you do draw 1
+  'Scrapwork Mutt':       { type: 'etb_rummage', discardCount: 1, drawCount: 1, optional: true },
 
   // Spell rummage — discard 1 as cost, draw 2 on resolve
   'Thrill of Possibility': { type: 'spell_rummage', discardCount: 1, drawCount: 2, optional: false },
@@ -43588,22 +43701,24 @@ function promptDiscardFromHand(player, count, optional, excludeId) {
     return [eligible[num - 1]];
   }
 
-  // Multiple discards
-  const optMsg = optional ? ' (or 0 for none)' : '';
-  const input = prompt(
-    `${label}: Pick ${count} card(s) to discard${optMsg}.\nEnter numbers separated by commas (e.g. 1,3):\n${names}`,
-    optional ? '0' : ''
-  );
-  if (input === null) return null;
-  if (optional && input.trim() === '0') return [];
-
-  const nums = input.split(',').map(s => parseInt(s.trim(), 10));
-  if (nums.some(n => isNaN(n) || n < 1 || n > eligible.length)) return null;
-  if (!optional && nums.length < count) return null;
-
-  // Deduplicate and collect
-  const unique = [...new Set(nums)];
-  return unique.map(n => eligible[n - 1]).filter(Boolean);
+  // Multiple discards — one at a time
+  const chosen = [];
+  for (let pick = 1; pick <= count; pick++) {
+    const remaining = eligible.filter(c => !chosen.some(ch => ch.id === c.id));
+    if (remaining.length === 0) break;
+    const list = remaining.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+    const optMsg = (optional && pick === 1) ? ' (0 = none)' : '';
+    const input = prompt(
+      `${label}: Discard${optMsg} (${pick}/${count}):\n${list}`,
+      (optional && pick === 1) ? '0' : '1'
+    );
+    if (input === null) return null;
+    const num = parseInt(input, 10);
+    if (optional && pick === 1 && num === 0) return [];
+    if (isNaN(num) || num < 1 || num > remaining.length) return null;
+    chosen.push(remaining[num - 1]);
+  }
+  return chosen;
 }
 
 // Execute a rummage ETB effect when its trigger resolves.
@@ -43622,17 +43737,20 @@ function executeRummageETB(item) {
     return true;
   }
 
-  // Discard the chosen cards
+  // Discard the chosen cards (with madness check)
   for (const card of chosen) {
-    logAction(`discard ${card.name}`, player);
-    moveCard(card, player, 'hand', player, 'graveyard');
+    discardToGY(card, player);
   }
 
-  // Draw cards
+  // Draw cards (with dredge option — discarded dredge card is now in GY)
   const drawn = [];
   for (let i = 0; i < effect.drawCount; i++) {
-    const c = drawCard(player);
-    if (c) drawn.push(c);
+    const result = drawWithDredgeOption(player);
+    if (result.dredged) {
+      // Dredge was logged by drawWithDredgeOption
+    } else if (result.card) {
+      drawn.push(result.card);
+    }
   }
   if (drawn.length > 0) {
     logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
@@ -43647,11 +43765,15 @@ function executeETBLoot(item) {
 
   const player = item.player;
 
-  // Draw first
+  // Draw first (with dredge option if applicable)
   const drawn = [];
   for (let i = 0; i < effect.drawCount; i++) {
-    const c = drawCard(player);
-    if (c) drawn.push(c);
+    const result = drawWithDredgeOption(player);
+    if (result.dredged) {
+      // Dredge was logged by drawWithDredgeOption
+    } else if (result.card) {
+      drawn.push(result.card);
+    }
   }
   if (drawn.length > 0) {
     logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
@@ -43661,8 +43783,7 @@ function executeETBLoot(item) {
   const chosen = promptDiscardFromHand(player, effect.discardCount, effect.optional);
   if (chosen === null || chosen.length === 0) return true; // couldn't pick — still consumed
   for (const card of chosen) {
-    logAction(`discard ${card.name}`, player);
-    moveCard(card, player, 'hand', player, 'graveyard');
+    discardToGY(card, player);
   }
   return true;
 }
@@ -43686,12 +43807,11 @@ function executeSpellLoot(item) {
       logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
     }
 
-    // Then discard
+    // Then discard (with madness check)
     const chosen = promptDiscardFromHand(player, effect.discardCount, false);
     if (chosen === null || chosen.length === 0) return true; // couldn't pick — still consumed
     for (const card of chosen) {
-      logAction(`discard ${card.name}`, player);
-      moveCard(card, player, 'hand', player, 'graveyard');
+      discardToGY(card, player);
     }
     return true;
   }
@@ -43702,13 +43822,16 @@ function executeSpellLoot(item) {
     const handSize = hand.length;
     const discarded = hand.slice(); // snapshot
     for (const card of discarded) {
-      logAction(`discard ${card.name}`, player);
-      moveCard(card, player, 'hand', player, 'graveyard');
+      discardToGY(card, player);
     }
     const drawn = [];
     for (let i = 0; i < handSize; i++) {
-      const c = drawCard(player);
-      if (c) drawn.push(c);
+      const result = drawWithDredgeOption(player);
+      if (result.dredged) {
+        // Dredge was logged by drawWithDredgeOption
+      } else if (result.card) {
+        drawn.push(result.card);
+      }
     }
     if (drawn.length > 0) {
       logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
@@ -43718,11 +43841,15 @@ function executeSpellLoot(item) {
 
   if (effect.type === 'spell_rummage' || effect.type === 'spell_rummage_multi') {
     // For spell_rummage, the discard already happened as a cost during casting.
-    // On resolve, just draw.
+    // On resolve, just draw (with dredge option — discarded card may be in GY).
     const drawn = [];
     for (let i = 0; i < effect.drawCount; i++) {
-      const c = drawCard(player);
-      if (c) drawn.push(c);
+      const result = drawWithDredgeOption(player);
+      if (result.dredged) {
+        // Dredge was logged by drawWithDredgeOption
+      } else if (result.card) {
+        drawn.push(result.card);
+      }
     }
     if (drawn.length > 0) {
       logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
@@ -43749,15 +43876,8 @@ const DREDGE_CARDS = {
   'Grave-Shell Scarab':   1,
   'Moldervine Cloak':     2,
   'Nightmare Void':       2,
-  'Necroplasm':           3,
-  'Stinkweed Hatchling':  2,
+  'Necroplasm':           2,
   'Shenanigans':          1,
-  'Drown in Filth':       1,
-  'Grave Scrabbler':      2,
-  'Loaming Shaman':       3,
-  'Vigor Mortis':         1,
-  'Chill of Foreboding':  2,
-  'Creeping Renaissance': 3,
 };
 
 function getDredgeNumber(name) {
@@ -43812,6 +43932,35 @@ function executeDredge(player, dredgeCard) {
   return { milled, dredgeCard };
 }
 
+// Draw with dredge option: if dredge cards are in GY, offer dredge first.
+// Returns { card, dredged, dredgeResult } where:
+//   dredged=true  → dredgeResult has { milled, dredgeCard }, card is null
+//   dredged=false → card is the drawn card object (or null if library empty)
+function drawWithDredgeOption(player) {
+  const options = getDredgeOptions(player);
+  if (options.length > 0) {
+    const list = options.map((c, i) => `${i + 1}. ${c.name} (dredge ${getDredgeNumber(c.name)})`).join('\n');
+    const input = prompt(`Dredge instead of drawing?\n${list}\n\nEnter number to dredge, or 0 / Cancel for normal draw:`, '0');
+    if (input !== null && input.trim() !== '' && input.trim() !== '0') {
+      const choice = parseInt(input, 10) - 1;
+      if (!isNaN(choice) && choice >= 0 && choice < options.length) {
+        const result = executeDredge(player, options[choice]);
+        if (result) {
+          const milledNames = result.milled.map(c => {
+            const castFlag = c.castableFrom ? ' ★' : '';
+            return c.name + castFlag;
+          }).join(', ');
+          logAction(`Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})`, player);
+          return { card: null, dredged: true, dredgeResult: result };
+        }
+      }
+    }
+  }
+  // Normal draw
+  const card = drawCard(player);
+  return { card, dredged: false, dredgeResult: null };
+}
+
 // Prompt player to choose dredge or normal draw. Returns true if dredge was chosen.
 function promptDredge(player) {
   const options = getDredgeOptions(player);
@@ -43853,20 +44002,23 @@ const MILL_ETB_EFFECTS = {
     label: 'land',
   },
   'Town Greeter': {
-    type: 'etb_mill_pick', millCount: 3,
-    filter: name => getCardType(name) === 'Land',
-    label: 'land',
-  },
-  'Circle of the Land Druid': {
     type: 'etb_mill_pick', millCount: 4,
     filter: name => getCardType(name) === 'Land',
     label: 'land',
   },
+  'Circle of the Land Druid': {
+    type: 'etb_mill_optional', millCount: 4,
+  },
   'Malevolent Rumble': {
     type: 'spell_mill_pick', millCount: 4,
-    filter: name => { const t = getCardType(name); return t === 'Creature' || t === 'Land'; },
-    label: 'creature or land',
-    bonus: player => logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} gains 3 life`),
+    filter: name => { const t = getCardType(name); return t && t !== 'Instant' && t !== 'Sorcery'; },
+    label: 'permanent',
+    bonus: player => {
+      const card = makeCard('Eldrazi Spawn Token', true);
+      card.subzone = 'creature';
+      (player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
+      logAction('Malevolent Rumble creates a 0/1 Eldrazi Spawn token', player);
+    },
   },
 };
 
@@ -43925,6 +44077,66 @@ function executeMillPick(player, effectName) {
 }
 
 // ============================================================
+//  ETB AUTO-EFFECTS (token creation, damage, etc.)
+// ============================================================
+// Cards whose ETB is fully automated (no user input needed beyond confirmation).
+// These fire when the ETB trigger resolves from the stack.
+const ETB_AUTO_EFFECTS = {
+  'Generous Ent': {
+    description: 'Create a Food token',
+    onResolve: function(player) {
+      const card = makeCard('Food Token', true);
+      card.subzone = 'other';
+      (player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
+      logAction('Generous Ent creates a Food token', player);
+    }
+  },
+  'Lotleth Giant': {
+    description: 'Deal 1 damage per creature in GY',
+    onResolve: function(player) {
+      const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+      const creatureCount = gy.filter(c => getCardType(c.name) === 'Creature').length;
+      if (creatureCount > 0) {
+        if (player === 'hero') { state.oppLife -= creatureCount; }
+        else { state.heroLife -= creatureCount; }
+        logEvent(`Lotleth Giant deals ${creatureCount} damage (${creatureCount} creatures in GY)`);
+      } else {
+        logEvent('Lotleth Giant: no creatures in graveyard');
+      }
+    }
+  },
+  'Khalni Garden': {
+    description: 'Create a 0/1 Plant token',
+    onResolve: function(player) {
+      const card = makeCard('Plant Token', true);
+      card.subzone = 'creature';
+      (player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
+      logAction('Khalni Garden creates a 0/1 Plant token', player);
+    }
+  },
+};
+
+function getETBAutoEffect(name) {
+  return ETB_AUTO_EFFECTS[name] || ETB_AUTO_EFFECTS[normalizeCardName(name)] || null;
+}
+
+// ============================================================
+//  SPELL RESOLVE EFFECTS
+// ============================================================
+// Auto-resolve effects for specific spells when they resolve from the stack.
+// Key = the stack item name (card.name), value = function(player).
+const SPELL_RESOLVE_EFFECTS = {
+  'Gnaw to the Bone': function(player) {
+    const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+    const creatureCount = gy.filter(c => getCardType(c.name) === 'Creature').length;
+    const lifeGain = creatureCount * 2;
+    if (player === 'hero') { state.heroLife += lifeGain; }
+    else { state.oppLife += lifeGain; }
+    logEvent(`Gnaw to the Bone: gain ${lifeGain} life (${creatureCount} creatures in GY)`);
+  },
+};
+
+// ============================================================
 //  DEATH / LEAVES-PLAY TRIGGERS
 // ============================================================
 // Cards that trigger when they or another creature dies or leaves play.
@@ -43934,12 +44146,29 @@ function executeMillPick(player, effectName) {
 
 const DEATH_TRIGGERS = {
   // Self-death triggers (when this creature dies)
-  'Stinkweed Imp':     { type: 'self', triggerName: 'Stinkweed Imp dies' },
-  'Golgari Thug':      { type: 'self', triggerName: 'Golgari Thug dies — put top creature from GY on top of library' },
-  'Shambling Shell':   { type: 'self', triggerName: 'Shambling Shell dies' },
+  'Golgari Thug':      { type: 'self', triggerName: 'Golgari Thug dies — put target creature from GY on top of library' },
   'Young Wolf':        { type: 'self', triggerName: 'Young Wolf undying' },
-  'Sanitarium Skeleton': { type: 'self', triggerName: 'Sanitarium Skeleton dies — can return from GY' },
-  'Narcomoeba':        { type: 'self', triggerName: 'Narcomoeba dies' },
+  'Circle of the Land Druid': { type: 'self', triggerName: 'Circle of the Land Druid dies — return a land from GY to hand',
+    onResolve: function(player) {
+      const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+      const hand = player === 'hero' ? state.heroHand : state.oppHand;
+      const lands = gy.filter(c => getCardType(c.name) === 'Land');
+      if (lands.length === 0) { logEvent('No land cards in graveyard to return'); return; }
+      const list = lands.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+      const input = prompt(`Circle of the Land Druid — Natural Recovery\nReturn a land from graveyard to hand:\n${list}`, '1');
+      if (input === null || input.trim() === '' || input.trim() === '0') return;
+      const idx = parseInt(input, 10) - 1;
+      if (isNaN(idx) || idx < 0 || idx >= lands.length) return;
+      const picked = lands[idx];
+      const gIdx = gy.findIndex(c => c.id === picked.id);
+      if (gIdx !== -1) {
+        gy.splice(gIdx, 1);
+        picked.castableFrom = null;
+        hand.push(picked);
+        logAction(`Natural Recovery: ${picked.name} returned to hand`, player);
+      }
+    }
+  },
   // Generic: any creature with an ETB that also matters on death
 };
 
@@ -43984,6 +44213,120 @@ function addDeathTrigger(card, player) {
   }
 }
 
+// ============================================================
+//  UNEARTH
+// ============================================================
+// Cards with unearth: return from GY to BF with haste.
+// Exile at beginning of next end step, or if would leave BF.
+const UNEARTH_CARDS = {
+  'Scrapwork Mutt': true,
+  'Dregscape Zombie': true,
+  'Rotting Rats': true,
+  'Shambling Remains': true,
+  'Extractor Demon': true,
+  'Viscera Dragger': true,
+  'Fatestitcher': true,
+  'Sewn-Eye Drake': true,
+  'Undead Leotau': true,
+  'Kathari Screecher': true,
+  'Dregscape Sliver': true,
+  'Hell Mongrel': true,
+  'First-Sphere Gargantua': true,
+  'Molten Gatekeeper': true,
+};
+
+function hasUnearth(name) {
+  return UNEARTH_CARDS[name] || UNEARTH_CARDS[normalizeCardName(name)] || false;
+}
+
+function unearthActivate(card, player) {
+  saveSnapshot();
+  const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+  const idx = gy.findIndex(c => c.id === card.id);
+  if (idx === -1) return;
+  gy.splice(idx, 1);
+  card.castableFrom = null;
+  card.unearthed = true;
+  card.tapped = false;
+  // Determine subzone based on card type
+  const cardType = getCardType(card.name);
+  card.subzone = cardType === 'Creature' ? 'creature' : 'other';
+  (player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
+  logAction(`Unearth ${card.name} (haste, exile at EOT)`, player);
+  // Fire ETB triggers
+  addETBTrigger(card, player);
+  if (cardType === 'Creature') {
+    checkSpecificTriggers('creature_etb', card, player);
+  }
+  renderGame();
+}
+
+// ============================================================
+//  MADNESS
+// ============================================================
+// Cards with madness: when discarded, may be cast for madness cost instead.
+const MADNESS_CARDS = {
+  'Basking Rootwalla': true,
+  'Blazing Rootwalla': true,
+  'Grave Scrabbler': true,
+  'Fiery Temper': true,
+  'Kitchen Imp': true,
+  'Hell Mongrel': true,
+  'Alms of the Vein': true,
+  'Obsessive Search': true,
+  'Arrogant Wurm': true,
+  'Circular Logic': true,
+  'Reckless Wurm': true,
+  'Bloodmad Vampire': true,
+  'Murderous Compulsion': true,
+  'Terminal Agony': true,
+  'Call to the Netherworld': true,
+  'Big Game Hunter': true,
+  'Psychotic Haze': true,
+  'Strength of Lunacy': true,
+  'Just the Wind': true,
+  'Twins of Maurer Estate': true,
+  "Gisa's Bidding": true,
+  'Incorrigible Youths': true,
+  'Revolutionist': true,
+  'Dark Withering': true,
+  'Asylum Visitor': true,
+  'Stromkirk Occultist': true,
+};
+
+function hasMadness(name) {
+  return MADNESS_CARDS[name] || MADNESS_CARDS[normalizeCardName(name)] || false;
+}
+
+// Discard a card from hand to graveyard, with madness check.
+// If the card has madness and the player chooses to cast it,
+// it goes on the stack instead of the graveyard.
+function discardToGY(card, player) {
+  if (hasMadness(card.name)) {
+    if (confirm(`${card.name} has Madness — cast it?`)) {
+      // Remove from hand
+      const hand = player === 'hero' ? state.heroHand : state.oppHand;
+      const idx = hand.findIndex(c => c.id === card.id);
+      if (idx !== -1) hand.splice(idx, 1);
+      card.castableFrom = null;
+      card.revealed = false;
+
+      // Prompt for target
+      const target = prompt(`Madness: ${card.name} — enter target (or leave blank):`);
+      const ann = target && target.trim() ? target.trim() : '';
+      const notation = ann ? `${card.name} (Madness) @ ${ann}` : `${card.name} (Madness)`;
+      const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, madness: true };
+      state.stack.push(stackItem);
+      checkSpecificTriggers('spell_cast', stackItem, player);
+      logAction(notation, player);
+      return true; // cast with madness
+    }
+  }
+  logAction(`discard ${card.name}`, player);
+  moveCard(card, player, 'hand', player, 'graveyard');
+  return false; // normal discard
+}
+
 const BASIC_LAND_MANA = {
   'Plains': 'W', 'Snow-Covered Plains': 'W',
   'Island': 'U', 'Snow-Covered Island': 'U',
@@ -44007,7 +44350,7 @@ const TOKEN_COLORS = {
   'Elf Warrior': 'G',
   'Blood': '', 'Treasure': '', 'Food': '', 'Clue': '', 'Map': '',
   'Robot': '', 'Construct': '', 'Golem': '', 'Myr': '', 'Thopter': '',
-  'Servo': '', 'Powerstone': '', 'Incubator': '',
+  'Servo': '', 'Powerstone': '', 'Incubator': '', 'Eldrazi Spawn': '',
 };
 
 function getCardColorClass(name, subzone) {
@@ -44131,6 +44474,10 @@ function getActionsForCard(card, player, zone) {
       actions.push({ label: '✦ Mark Castable (Flashback/etc)', fn: () => toggleCastable(card, player, 'graveyard') });
       actions.push({ label: 'Cast with Flashback', fn: () => flashbackCast(card, player) });
     }
+    // Unearth button for cards with unearth
+    if (hasUnearth(card.name)) {
+      actions.push({ label: '⚡ Unearth (haste, exile EOT)', fn: () => unearthActivate(card, player) });
+    }
     actions.push({ label: 'Return to Hand', fn: () => gyToHand(card, player) });
     actions.push({ label: 'Return to BF: Creature', fn: () => gyToBattlefield(card, player, 'creature') });
     actions.push({ label: 'Return to BF: Land', fn: () => gyToBattlefield(card, player, 'land') });
@@ -44220,7 +44567,16 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone) {
   const from = getZone(fromPlayer, fromZone);
   const to = getZone(toPlayer, toZone);
   const idx = from.findIndex(c => c.id === card.id);
-  if (idx === -1) return;
+  if (idx === -1) {
+    console.warn(`[moveCard] Card NOT FOUND in ${fromZone}: "${card.name}" id=${card.id} isToken=${card.isToken}`,
+      `\n  ${fromZone} has ${from.length} cards:`, from.map(c => `${c.name}(id=${c.id})`));
+    // Self-heal: if moving from BF to GY/exile and card is NOT a token, force it to destination
+    if (fromZone === 'battlefield' && !card.isToken && (toZone === 'graveyard' || toZone === 'exile')) {
+      console.warn(`[moveCard] SELF-HEAL: forcing "${card.name}" into ${toZone} despite not being found in ${fromZone}`);
+      to.push(card);
+    }
+    return;
+  }
   from.splice(idx, 1);
   card.tapped = false;
   card.castableFrom = null;  // Clear castable flag on zone change
@@ -44229,12 +44585,6 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone) {
   if (toZone === 'battlefield') {
     const etb = getCardETBTapped(card.name);
     if (etb === 'T') card.tapped = true;
-    // Auto-push ETB trigger onto stack
-    addETBTrigger(card, toPlayer);
-    // Fire creature_etb event for watchers like Molten Gatekeeper
-    if (getCardType(card.name) === 'Creature') {
-      checkSpecificTriggers('creature_etb', card, toPlayer);
-    }
   }
 
   // Auto-flag castable based on keyword data when entering GY or exile
@@ -44246,6 +44596,22 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone) {
   }
   if (fromZone === 'hand') card.revealed = false;
   if (fromZone === 'battlefield' && toZone !== 'battlefield') {
+    // Unearth replacement: if unearthed creature would leave BF, exile instead
+    if (card.unearthed && toZone !== 'exile') {
+      card.unearthed = false;
+      // Move any enchantments attached
+      for (const [bf, gy] of [[state.heroBattlefield, state.heroGraveyard], [state.oppBattlefield, state.oppGraveyard]]) {
+        const attached = bf.filter(c => c.attachedTo === card.id);
+        attached.forEach(c => { c.attachedTo = null; bf.splice(bf.indexOf(c), 1); gy.push(c); });
+      }
+      card.counters = {};
+      card.morphed = false;
+      if (card.isToken) return;
+      const exileZone = fromPlayer === 'hero' ? state.heroExile : state.oppExile;
+      exileZone.push(card);
+      logEvent(`${card.name} exiled (unearth — would leave battlefield)`);
+      return;
+    }
     // Move any enchantments attached to this card to their controller's graveyard
     for (const [bf, gy] of [[state.heroBattlefield, state.heroGraveyard], [state.oppBattlefield, state.oppGraveyard]]) {
       const attached = bf.filter(c => c.attachedTo === card.id);
@@ -44257,12 +44623,29 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone) {
     }
     card.counters = {};
     card.morphed = false;
+    card.unearthed = false; // Clear unearthed flag when going to exile normally
     // Tokens cease to exist when they leave the battlefield
-    if (card.isToken) return;
+    if (card.isToken) {
+      if (!/[Tt]oken/.test(card.name)) {
+        console.warn(`[moveCard] BUG: "${card.name}" has isToken=true but name doesn't contain "Token"! Treating as non-token.`);
+        // Don't return — this card shouldn't be treated as a token
+      } else {
+        return;
+      }
+    }
   } else if (toZone !== 'battlefield') {
     card.morphed = false;
   }
   to.push(card);
+
+  // ETB triggers fire AFTER the card is on the battlefield (consistent with resolveAndLog)
+  if (toZone === 'battlefield') {
+    addETBTrigger(card, toPlayer);
+    // Fire creature_etb event for watchers like Molten Gatekeeper
+    if (getCardType(card.name) === 'Creature') {
+      checkSpecificTriggers('creature_etb', card, toPlayer);
+    }
+  }
 }
 
 function toggleCastable(card, player, fromZone) {
@@ -44418,8 +44801,7 @@ function toggleReveal(card, player) {
 
 function discardCard(card, player) {
   saveSnapshot();
-  logAction(`discard ${card.name}`, player);
-  moveCard(card, player, 'hand', player, 'graveyard');
+  discardToGY(card, player);
   renderGame();
 }
 
@@ -44765,6 +45147,27 @@ function advancePhase(doRender = true) {
     state.blockerAssignments = [];
   }
 
+  // Exile unearthed creatures at beginning of end step
+  if (state.phase === 'et') {
+    for (const p of ['hero', 'opp']) {
+      const bf = p === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+      const ex = p === 'hero' ? state.heroExile : state.oppExile;
+      const toExile = bf.filter(c => c.unearthed);
+      for (const card of toExile) {
+        const idx = bf.findIndex(c => c.id === card.id);
+        if (idx !== -1) {
+          bf.splice(idx, 1);
+          card.unearthed = false;
+          card.tapped = false;
+          if (!card.isToken) {
+            ex.push(card);
+            logEvent(`${card.name} exiled (unearth end step)`);
+          }
+        }
+      }
+    }
+  }
+
   // Monarch draws a card at the beginning of their end step
   if (state.phase === 'et' && state.monarch === state.activePlayer) {
     const drawn = drawCard(state.activePlayer);
@@ -44896,7 +45299,7 @@ function castToStack(card, player) {
       if (idx === -1) return;
       hand.splice(idx, 1);
 
-      // Execute the discard cost
+      // Execute the discard cost (with madness check)
       const discardedNames = [];
       for (const dc of chosen) {
         // Re-find in hand in case indices shifted
@@ -44904,8 +45307,7 @@ function castToStack(card, player) {
         if (dIdx !== -1) {
           const discarded = hand[dIdx];
           discardedNames.push(discarded.name);
-          logAction(`discard ${discarded.name}`, player);
-          moveCard(discarded, player, 'hand', player, 'graveyard');
+          discardToGY(discarded, player);
         }
       }
 
@@ -45165,6 +45567,11 @@ function resolveStackItem(id, destination) {
     if (millEffect && millEffect.type === 'spell_mill_pick') {
       executeMillPick(item.player, item.cardObj.name);
     }
+    // Auto-execute spell resolve effects (Gnaw to the Bone etc.)
+    if (typeof SPELL_RESOLVE_EFFECTS !== 'undefined') {
+      const spellFn = SPELL_RESOLVE_EFFECTS[item.cardObj.name];
+      if (spellFn) spellFn(item.player);
+    }
   }
 
   renderGame();
@@ -45204,6 +45611,11 @@ function resolveAndLog(id, destination) {
     const millEffect = getMillETBEffect(item.cardObj.name);
     if (millEffect && millEffect.type === 'spell_mill_pick') {
       executeMillPick(item.player, item.cardObj.name);
+    }
+    // Auto-execute spell resolve effects (Gnaw to the Bone etc.)
+    if (typeof SPELL_RESOLVE_EFFECTS !== 'undefined') {
+      const spellFn = SPELL_RESOLVE_EFFECTS[item.cardObj.name];
+      if (spellFn) spellFn(item.player);
     }
   }
 
@@ -46753,6 +47165,28 @@ function reconstructStateAtTurn(game, targetTurn) {
     const olMatches = [...ev.text.matchAll(/\(OL([+-]\d+)\)/g)];
     for (const m of olMatches) rs.oppLife += parseInt(m[1]);
 
+    // Pre-process: mill descriptions contain commas between milled card names
+    // that would be incorrectly split as separate actions. Handle them here.
+    const millDescMatch = ev.text.match(/^(.+?) mills (\d+):\s*(.+)$/i);
+    if (millDescMatch) {
+      const millCount = parseInt(millDescMatch[2]);
+      const afterColon = millDescMatch[3];
+      const allParts = afterColon.split(',').map(s => s.trim());
+      // First N parts are milled card names; the rest are subsequent actions
+      const milledNames = allParts.slice(0, millCount);
+      const remainingParts = allParts.slice(millCount);
+      const dest = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
+      for (const mn of milledNames) {
+        const clean = mn.replace(/\s*★$/, '').trim();
+        if (clean && !isToken(clean)) dest.push(clean);
+      }
+      // Process any remaining actions (e.g., "Town Greeter picks Malevolent Rumble")
+      for (const rem of remainingParts) {
+        if (rem.trim()) processResumeAction(rem.trim(), ev.player, ev.phase, rs, isToken);
+      }
+      continue;
+    }
+
     const actions = splitResumeActions(ev.text);
     for (const action of actions) {
       processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken);
@@ -46792,7 +47226,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const a = action.trim();
   if (!a) return;
 
-  // Skip pure annotations
+  // Skip pure annotations and informational events
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
   if (a.match(/^.+ resolves$/)) return;
   if (a.match(/^.+ fizzles$/)) return;
@@ -46801,6 +47235,16 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/^Block /i)) return;
   if (a.match(/^.+ triggered$/)) return;
   if (a.match(/^.+ activated$/)) return;
+  if (a.match(/enters tapped$/i)) return;                       // "Khalni Garden enters tapped"
+  if (a.match(/mana ability/i)) return;                          // "Forest mana ability"
+  if (a.match(/^reveal /i) || a.match(/^reveals hand/i)) return; // "reveal X" / "reveals hand: ..."
+  if (a.match(/^Flip /i)) return;                                // "Flip X" (morph flip)
+  if (a.match(/^takes /i)) return;                               // "takes Monarch" (designation)
+  if (a.match(/library empty/i)) return;                         // "X: library empty, nothing milled"
+  if (a.match(/chose not to mill/i)) return;                     // "X: chose not to mill"
+  if (a.match(/creates? /i) && !a.match(/[Tt]oken$/)) return;     // "creates" descriptions (non-token, skip)
+  if (a.match(/enchants /i)) return;                             // "Aura enchants X"
+  if (a.match(/\bexiled \(unearth/i)) return;                    // "X exiled (unearth — would leave battlefield)"
 
   const bf = player === 'hero' ? rs.heroBattlefield : rs.oppBattlefield;
   const hand = player === 'hero' ? rs.heroHand : rs.oppHand;
@@ -46902,8 +47346,152 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
-  // enchants (attachment, no zone change)
-  if (a.match(/enchants/i)) return;
+  // "X creates a 0/1 Plant token" → extract token and place on BF
+  const createsTokenMatch = a.match(/creates? (?:a |an )?(?:\d+\/\d+ )?(.+? [Tt]oken)$/i);
+  if (createsTokenMatch) {
+    let tokenName = createsTokenMatch[1].trim().replace(/\b[Tt]oken$/, 'Token');
+    tokenName = tokenName.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    bf.push({ name: tokenName, subzone: resumeInferSubzone(tokenName), tapped: false, counters: {} });
+    return;
+  }
+
+  // Dredge CARDNAME (mill N: card1, card2, ...)
+  const dredgeMatch = a.match(/^Dredge (.+?)\s*\(mill \d+:\s*(.+)\)$/i);
+  if (dredgeMatch) {
+    const cn = dredgeMatch[1].trim();
+    removeFromArray(gy, cn);
+    hand.push(cn);
+    const milledCards = dredgeMatch[2].split(',').map(s => s.trim().replace(/\s*★$/, '')).filter(Boolean);
+    for (const mc of milledCards) { if (!isToken(mc)) gy.push(mc); }
+    return;
+  }
+
+  // Cycle CARDNAME — discard from hand, draw implied
+  const cycleMatch = a.match(/^Cycle (.+?)$/i);
+  if (cycleMatch) {
+    const cn = cycleMatch[1].trim();
+    removeFromArray(hand, cn);
+    gy.push(cn);
+    return;
+  }
+
+  // EFFECTNAME picks CARDNAME — mill-pick: move from GY to hand
+  const picksMatch = a.match(/^.+? picks (.+?)$/i);
+  if (picksMatch) {
+    const cn = picksMatch[1].trim();
+    removeFromArray(gy, cn);
+    hand.push(cn);
+    return;
+  }
+
+  // Unearth CARDNAME (haste, exile at EOT)
+  const unearthMatch = a.match(/^Unearth (.+?)(?:\s*\(.*\))?$/i);
+  if (unearthMatch) {
+    const cn = unearthMatch[1].trim();
+    removeFromArray(gy, cn);
+    bf.push({ name: cn, subzone: 'creature', tapped: false, counters: {}, unearthed: true });
+    return;
+  }
+
+  // CARDNAME returns to hand (from BF, e.g., ninjutsu bounce)
+  const returnsHandMatch = a.match(/^(.+?) returns to hand$/i);
+  if (returnsHandMatch) {
+    const cn = returnsHandMatch[1].trim();
+    if (removeBfCard(bf, cn) || removeBfCard(otherBf, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn)) { /* removed */ }
+    hand.push(cn);
+    return;
+  }
+
+  // CARDNAME returns to battlefield from exile
+  const returnBfExileMatch = a.match(/^(.+?) returns to battlefield from exile$/i);
+  if (returnBfExileMatch) {
+    const cn = returnBfExileMatch[1].trim();
+    removeFromArray(ex, cn);
+    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: false, counters: {} });
+    return;
+  }
+
+  // Return CARDNAME to hand from exile
+  const returnHandExileMatch = a.match(/^Return (.+?) to hand from exile$/i);
+  if (returnHandExileMatch) {
+    const cn = returnHandExileMatch[1].trim();
+    removeFromArray(ex, cn);
+    hand.push(cn);
+    return;
+  }
+
+  // Natural Recovery: CARDNAME returned to hand
+  const naturalRecMatch = a.match(/^Natural Recovery:\s*(.+?) returned to hand$/i);
+  if (naturalRecMatch) {
+    const cn = naturalRecMatch[1].trim();
+    removeFromArray(gy, cn);
+    hand.push(cn);
+    return;
+  }
+
+  // CARDNAME to GY (manual add via Add Card)
+  const toGyMatch = a.match(/^(.+?) to GY$/i);
+  if (toGyMatch) {
+    const cn = toGyMatch[1].trim();
+    removeBfCard(bf, cn) || removeFromArray(hand, cn);
+    gy.push(cn);
+    return;
+  }
+
+  // CARDNAME to hand (manual add via Add Card)
+  const toHandMatch = a.match(/^(.+?) to hand$/i);
+  if (toHandMatch) {
+    const cn = toHandMatch[1].trim();
+    hand.push(cn);
+    return;
+  }
+
+  // CARDNAME to exile (manual add via Add Card)
+  const toExileMatch = a.match(/^(.+?) to exile$/i);
+  if (toExileMatch) {
+    const cn = toExileMatch[1].trim();
+    removeBfCard(bf, cn) || removeFromArray(hand, cn) || removeFromArray(gy, cn);
+    ex.push(cn);
+    return;
+  }
+
+  // Ninjutsu: NINJA [put into play], CREATURE returns to hand
+  const ninjutsuMatch = a.match(/^(.+?) \[put into play\],\s*(.+?) returns to hand$/i);
+  if (ninjutsuMatch) {
+    const ninja = ninjutsuMatch[1].trim();
+    const returned = ninjutsuMatch[2].trim();
+    removeFromArray(hand, ninja);
+    bf.push({ name: ninja, subzone: 'creature', tapped: false, counters: {} });
+    removeBfCard(bf, returned);
+    hand.push(returned);
+    return;
+  }
+
+  // CARDNAME [put into play] (without ninjutsu compound)
+  const putIntoPlayMatch = a.match(/^(.+?) \[put into play\]$/i);
+  if (putIntoPlayMatch) {
+    const cn = putIntoPlayMatch[1].trim();
+    removeFromArray(hand, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn);
+    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: false, counters: {} });
+    return;
+  }
+
+  // Monarch draw CARDNAME
+  const monarchDrawMatch = a.match(/^Monarch draw (.+?)$/i);
+  if (monarchDrawMatch) {
+    hand.push(monarchDrawMatch[1].trim());
+    if (player === 'hero') rs.heroDrawCount++; else rs.oppDrawCount++;
+    return;
+  }
+
+  // Morph (CARDNAME) — face-down creature
+  const morphMatch = a.match(/^Morph \((.+?)\)$/i);
+  if (morphMatch) {
+    const cn = morphMatch[1].trim();
+    removeFromArray(hand, cn);
+    bf.push({ name: cn, subzone: 'creature', tapped: false, counters: {}, morphed: true });
+    return;
+  }
 
   // Counter tracking: CARDNAME +N +1/+1 (M total)
   const counterMatch = a.match(/^(.+?) \+(\d+) \+1\/\+1 \((\d+) total\)$/);
@@ -46915,6 +47503,19 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
+  // Counter decrement: CARDNAME -1 TYPE (...)
+  const counterDecMatch = a.match(/^(.+?) -(\d+) (.+?)(?:\s*\(.*\))?$/);
+  if (counterDecMatch) {
+    const cn = counterDecMatch[1].trim();
+    const amount = parseInt(counterDecMatch[2]);
+    const type = counterDecMatch[3].trim();
+    const card = bf.find(c => c.name === cn) || otherBf.find(c => c.name === cn);
+    if (card && card.counters && card.counters[type]) {
+      card.counters[type] = Math.max(0, card.counters[type] - amount);
+    }
+    return;
+  }
+
   // CARDNAME to top/bottom of library
   const toLibMatch = a.match(/^(.+?) to top of library$/i) || a.match(/^(.+?) to bottom of library$/i);
   if (toLibMatch) {
@@ -46923,27 +47524,43 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
-  // Draw phase: card name alone = drew it
-  if (phase === 'dr' && a.match(/^[A-Z]/) && !a.includes(' ')) {
+  // Nx CARDNAME (consolidated repeats — e.g., "3x Forest")
+  const nxMatch = a.match(/^(\d+)x\s+(.+)$/);
+  if (nxMatch) {
+    const count = parseInt(nxMatch[1]);
+    const inner = nxMatch[2].trim();
+    for (let i = 0; i < count; i++) {
+      processResumeAction(inner, player, phase, rs, isToken);
+    }
+    return;
+  }
+
+  // Draw phase: card name alone = drew it (may be multi-word)
+  if (phase === 'dr' && a.match(/^[A-Z]/) && !a.match(/^(draw|discard|Sac|Exile|Return|Dredge|Cycle) /i)) {
     hand.push(a);
     if (player === 'hero') rs.heroDrawCount++; else rs.oppDrawCount++;
     return;
   }
 
   // m1/m2 phase: card name = play to battlefield
-  if ((phase === 'm1' || phase === 'm2') && !a.match(/^(draw|discard|Sac|Exile|Return|Block|flashback|cast) /i)
-      && !a.match(/ (dies|attacks?|triggered|activated|resolves|fizzles|enchants)( |$)/i)
+  if ((phase === 'm1' || phase === 'm2') && !a.match(/^(draw|discard|Sac|Exile|Return|Block|flashback|cast|Dredge|Cycle|Unearth|Morph|Monarch) /i)
+      && !a.match(/ (dies|attacks?|triggered|activated|resolves|fizzles|enchants|picks|returns|creates?|mills|to GY|to hand|to exile)( |$)/i)
       && !a.match(/^\[/) && !a.match(/^\(/) && a.match(/^[A-Z]/)) {
-    let cardName = a.replace(/\s*@\s*.+$/, '').replace(/\s*\(.*?\)\s*/g, '').trim();
+    let cardName = a.replace(/\s*@\s*.+$/, '').replace(/\s*\(.*?\)\s*/g, '').replace(/\s*\[tapped\]\s*/g, '').trim();
     if (!cardName) return;
+    const isTapped = /\[tapped\]/i.test(a);
 
     if (isToken(cardName)) {
-      bf.push({ name: cardName, subzone: resumeInferSubzone(cardName), tapped: false, counters: {} });
+      bf.push({ name: cardName, subzone: resumeInferSubzone(cardName), tapped: isTapped, counters: {} });
       return;
     }
 
-    // Spell targeting something → instant/sorcery → gy
-    if (a.includes(' @ ') || a.match(/\(cast with Madness\)/i) || a.match(/\(with Madness\)/i)) {
+    // Instants/sorceries → gy (with or without a target). A permanent cast from hand
+    // with a target (e.g. an Aura) stays a permanent; otherwise "@" implies a spell.
+    const type = getCardType(cardName);
+    const isSpell = type === 'Instant' || type === 'Sorcery';
+    const permanentFromHand = !!type && !isSpell && hand.includes(cardName);
+    if (isSpell || ((a.includes(' @ ') || a.match(/\(Madness\)/i)) && !permanentFromHand)) {
       removeFromArray(hand, cardName);
       gy.push(cardName);
       return;
@@ -46951,7 +47568,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
 
     // Permanent → hand to battlefield
     removeFromArray(hand, cardName);
-    bf.push({ name: cardName, subzone: resumeInferSubzone(cardName), tapped: false, counters: {} });
+    bf.push({ name: cardName, subzone: resumeInferSubzone(cardName), tapped: isTapped, counters: {} });
     return;
   }
 }

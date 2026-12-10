@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtg-recorder-20261209-201724';
+const CACHE_NAME = 'mtg-recorder-20261210-174010';
 const ASSETS = [
   './',
   './index.html',
@@ -7,10 +7,24 @@ const ASSETS = [
   './icon-512.png'
 ];
 
+// Cache the whole deck library up front so it works offline. A missing deck
+// must not block the install, so failures here are ignored.
+async function cacheDecks(cache) {
+  try {
+    await cache.add('./decks/index.json');
+    const paths = await (await cache.match('./decks/index.json')).json();
+    await Promise.allSettled(paths.map(p =>
+      cache.add('./decks/' + p.split('/').map(encodeURIComponent).join('/'))));
+  } catch (e) { /* no deck library */ }
+}
+
 // Install: cache all assets
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then(async cache => {
+      await cache.addAll(ASSETS);
+      await cacheDecks(cache);
+    })
   );
   self.skipWaiting();
 });
