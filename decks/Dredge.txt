@@ -1,0 +1,32 @@
+4 Lotleth Giant
+4 Stinkweed Imp
+4 Satyr Wayfinder
+4 Scrapwork Mutt
+4 Molten Gatekeeper
+4 Town Greeter
+4 Circle Of The Land Druid
+4 Generous Ent
+3 Gnaw To The Bone
+4 Dread Return
+4 Malevolent Rumble
+3 Holdout Settlement
+3 Survivors' Encampment
+1 Haunted Mire
+1 Wooded Ridgeline
+5 Forest
+4 Khalni Garden
+
+Sideboard:
+4 Ancient Grudge
+1 Gnaw To The Bone
+3 Rotten Reunion
+4 Fang Dragon
+2 Ray Of Revelation
+1 Flaring Pain
+
+TOKENS
+CT:
+Plant
+Eldrazi Spawn
+NCT:
+Food

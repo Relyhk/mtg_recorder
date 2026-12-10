@@ -1035,7 +1035,7 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   /* Game screen: single column, log becomes overlay */
   #game-screen.active {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto auto 1fr auto;
+    grid-template-rows: auto auto auto auto auto auto;
   }
 
   /* Log panel: fixed overlay, hidden by default */
@@ -1053,6 +1053,48 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   /* Show log toggle button */
   .log-toggle-btn { display: block; }
 
+  /* ── Mobile player toggle bar ── */
+  .mobile-player-toggle {
+    display: flex;
+    gap: 0;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+  }
+  .mpt-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 6px;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    border-bottom: 3px solid transparent;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .mpt-btn.opp { color: var(--opp-accent); }
+  .mpt-btn.hero { color: var(--hero-accent); }
+  .mpt-btn.opp.active {
+    background: rgba(233,69,96,0.1);
+    border-bottom-color: var(--opp-accent);
+  }
+  .mpt-btn.hero.active {
+    background: rgba(78,204,163,0.1);
+    border-bottom-color: var(--hero-accent);
+  }
+  .mpt-label { letter-spacing: 1px; }
+  .mpt-life { font-size: 18px; }
+
+  /* Hide inactive player zone on mobile */
+  .player-zone.mobile-hidden { display: none !important; }
+
+  /* Hide the zone-label (HERO/OPPONENT) text on mobile since toggle shows it */
+  .zone-label { display: none; }
+
   /* Phase bar: horizontally scrollable, larger targets */
   .phase-bar {
     overflow-x: auto;
@@ -1068,9 +1110,20 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   .turn-info { font-size: 12px; flex-shrink: 0; margin-left: 8px; }
   .priority-badge { font-size: 10px; flex-shrink: 0; margin-left: 6px; }
 
-  /* Player zones: smaller padding */
-  .player-zone { padding: 8px 10px; }
-  .zone-header { flex-wrap: wrap; gap: 6px; }
+  /* Player zones: smaller padding, compact header */
+  .player-zone { padding: 6px 10px; }
+  .zone-header {
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .zone-header > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    width: 100%;
+  }
 
   /* Cards: larger touch targets */
   .card {
@@ -1164,6 +1217,11 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
     padding: 15px;
   }
   #resume-modal textarea { font-size: 12px; }
+}
+
+/* Mobile player toggle — hidden on desktop, shown on mobile */
+@media (min-width: 769px) {
+  .mobile-player-toggle { display: none; }
 }
 
 /* Hide mobile-only elements on desktop */
@@ -42066,6 +42124,18 @@ const CARD_TYPES = {
     <span id="designation-badges" style="margin-left:8px;display:inline-flex;gap:4px;"></span>
   </div>
 
+  <!-- Mobile player toggle -->
+  <div class="mobile-player-toggle" id="mobile-player-toggle">
+    <button class="mpt-btn opp" id="mpt-opp" onclick="switchMobilePlayer('opp')">
+      <span class="mpt-label">OPP</span>
+      <span class="mpt-life" id="mpt-opp-life">20</span>
+    </button>
+    <button class="mpt-btn hero active" id="mpt-hero" onclick="switchMobilePlayer('hero')">
+      <span class="mpt-label">HERO</span>
+      <span class="mpt-life" id="mpt-hero-life">20</span>
+    </button>
+  </div>
+
   <!-- Opponent zone -->
   <div class="player-zone opp" id="opp-zone">
     <div class="zone-header">
@@ -42409,8 +42479,22 @@ function parseDeckList(text) {
       const tMatch = trimmed.match(/^(?:\d+\s+)?(.+)/);
       if (tMatch) {
         let tName = tMatch[1].trim();
-        if (!/token$/i.test(tName)) tName += ' Token';
-        if (!tokens.some(t => t.name === tName)) tokens.push({ name: tName, subzone: tokenSubzone });
+        // Strip set codes/collector numbers
+        if (typeof normalizeCardName === 'function') tName = normalizeCardName(tName);
+        // Try plain name first (matches Scryfall token card data),
+        // then with " Token" suffix, then without it.
+        // Store whichever name the DB recognises, or fall back to plain name.
+        const plainName = tName.replace(/\s+Token$/i, '');
+        const tokenName = plainName + ' Token';
+        let resolvedName;
+        if (typeof getCardEntry === 'function') {
+          if (getCardEntry(plainName)) resolvedName = plainName;
+          else if (getCardEntry(tokenName)) resolvedName = tokenName;
+          else resolvedName = plainName; // no DB match — use plain name
+        } else {
+          resolvedName = plainName; // getCardEntry not defined yet at parse time
+        }
+        if (!tokens.some(t => t.name === resolvedName)) tokens.push({ name: resolvedName, subzone: tokenSubzone });
       }
       continue;
     }
@@ -42421,7 +42505,10 @@ function parseDeckList(text) {
     if (!inSideboard) {
       const match = trimmed.match(/^(\d+)\s+(.+)/);
       if (match) {
-        cards.push({ name: match[2].trim(), count: parseInt(match[1]) });
+        const rawName = match[2].trim();
+        // Clean set codes/collector numbers so card name matches CARD_TYPES
+        const cleanName = typeof normalizeCardName === 'function' ? normalizeCardName(rawName) : rawName;
+        cards.push({ name: cleanName || rawName, count: parseInt(match[1]) });
       }
     }
   }
@@ -42447,8 +42534,8 @@ function shuffle(arr) {
   return arr;
 }
 
-function makeCard(name) {
-  return { id: state.nextId++, name, tapped: false, morphed: false, counters: {}, subzone: 'other', revealed: false, attachedTo: null, castableFrom: null, rating: null };
+function makeCard(name, isToken) {
+  return { id: state.nextId++, name, tapped: false, morphed: false, counters: {}, subzone: 'other', revealed: false, attachedTo: null, castableFrom: null, rating: null, isToken: !!isToken };
 }
 
 function formatHandList(cards) {
@@ -42696,6 +42783,7 @@ function beginGame() {
 
   document.getElementById('mulligan-screen').style.display = 'none';
   document.getElementById('game-screen').classList.add('active');
+  initMobileToggle();
   renderGame();
 }
 
@@ -42751,8 +42839,15 @@ function renderGame() {
   document.getElementById('opp-other-count').textContent      = oppOther.length;
   document.getElementById('hero-hand-count').textContent = state.heroHand.length;
   document.getElementById('opp-hand-count').textContent = state.oppHand.length;
-  document.getElementById('hero-gy-count').textContent = state.heroGraveyard.length;
-  document.getElementById('opp-gy-count').textContent = state.oppGraveyard.length;
+  // Graveyard: show total + creature count
+  const heroGYCreatures = state.heroGraveyard.filter(c => getCardType(c.name) === 'Creature').length;
+  const oppGYCreatures  = state.oppGraveyard.filter(c => getCardType(c.name) === 'Creature').length;
+  document.getElementById('hero-gy-count').textContent = heroGYCreatures > 0
+    ? `${state.heroGraveyard.length}, ${heroGYCreatures}cr`
+    : state.heroGraveyard.length;
+  document.getElementById('opp-gy-count').textContent = oppGYCreatures > 0
+    ? `${state.oppGraveyard.length}, ${oppGYCreatures}cr`
+    : state.oppGraveyard.length;
   document.getElementById('hero-exile-count').textContent = state.heroExile.length;
   document.getElementById('opp-exile-count').textContent = state.oppExile.length;
   document.getElementById('hero-lib-count').textContent = `Lib: ${state.heroLibrary.length}`;
@@ -42761,6 +42856,7 @@ function renderGame() {
   renderCombat();
   document.getElementById('hero-life').textContent = state.heroLife;
   document.getElementById('opp-life').textContent = state.oppLife;
+  syncMobileLifeTotals();
 
   // Disable phase/turn advance when stack has items
   const stackBlocked = state.stack.length > 0;
@@ -43064,14 +43160,82 @@ function toggleMobileLog() {
   panel.classList.toggle('mobile-open');
 }
 
+// ============================================================
+//  MOBILE PLAYER TOGGLE
+// ============================================================
+let mobileActivePlayer = 'hero';
+
+function switchMobilePlayer(who) {
+  mobileActivePlayer = who;
+  const heroZone = document.getElementById('hero-zone');
+  const oppZone = document.getElementById('opp-zone');
+  const heroBtn = document.getElementById('mpt-hero');
+  const oppBtn = document.getElementById('mpt-opp');
+  if (who === 'hero') {
+    heroZone.classList.remove('mobile-hidden');
+    oppZone.classList.add('mobile-hidden');
+    heroBtn.classList.add('active');
+    oppBtn.classList.remove('active');
+  } else {
+    oppZone.classList.remove('mobile-hidden');
+    heroZone.classList.add('mobile-hidden');
+    oppBtn.classList.add('active');
+    heroBtn.classList.remove('active');
+  }
+}
+
+function syncMobileLifeTotals() {
+  const mptHero = document.getElementById('mpt-hero-life');
+  const mptOpp = document.getElementById('mpt-opp-life');
+  if (mptHero) mptHero.textContent = state.heroLife;
+  if (mptOpp) mptOpp.textContent = state.oppLife;
+}
+
+// Apply mobile-hidden on first render if on mobile
+function initMobileToggle() {
+  if (window.innerWidth <= 768) {
+    switchMobilePlayer(mobileActivePlayer);
+  } else {
+    // Desktop: make sure both zones are visible
+    document.getElementById('hero-zone').classList.remove('mobile-hidden');
+    document.getElementById('opp-zone').classList.remove('mobile-hidden');
+  }
+}
+
+window.addEventListener('resize', () => {
+  if (window.innerWidth > 768) {
+    document.getElementById('hero-zone').classList.remove('mobile-hidden');
+    document.getElementById('opp-zone').classList.remove('mobile-hidden');
+  } else {
+    switchMobilePlayer(mobileActivePlayer);
+  }
+});
+
+// Strip set codes and collector numbers from card names
+// e.g. "Lightning Helix (RAV) 193" → "Lightning Helix"
+function normalizeCardName(name) {
+  let clean = name.replace(/\s*\([A-Z0-9]{2,5}\)\s*\d*\s*$/, '');
+  clean = clean.replace(/\s*\[[A-Z0-9]{2,5}\]\s*$/, '');
+  return clean.trim();
+}
+
 function getCardEntry(name) {
   if (typeof CARD_TYPES === 'undefined') return null;
   // Exact match first
   if (CARD_TYPES[name]) return CARD_TYPES[name];
+  // Try normalized name (strip set codes / collector numbers)
+  const cleaned = normalizeCardName(name);
+  if (cleaned !== name && CARD_TYPES[cleaned]) return CARD_TYPES[cleaned];
   // Case-insensitive fallback
   const lower = name.toLowerCase();
   for (const key in CARD_TYPES) {
     if (key.toLowerCase() === lower) return CARD_TYPES[key];
+  }
+  if (cleaned !== name) {
+    const cleanLower = cleaned.toLowerCase();
+    for (const key in CARD_TYPES) {
+      if (key.toLowerCase() === cleanLower) return CARD_TYPES[key];
+    }
   }
   return null;
 }
@@ -43126,7 +43290,12 @@ function getCardHasNinjutsu(name) {
 
 // Push an ETB trigger onto the stack for a card entering the battlefield
 function addETBTrigger(card, player) {
-  if (!getCardHasETB(card.name)) return;
+  // Check both the E flag and the MILL_ETB_EFFECTS / RUMMAGE_EFFECTS tables
+  const hasETBFlag = getCardHasETB(card.name);
+  const hasMillETB = getMillETBEffect(card.name) && getMillETBEffect(card.name).type === 'etb_mill_pick';
+  const rEffect = getRummageEffect(card.name);
+  const hasRummageETB = rEffect && (rEffect.type === 'etb_rummage' || rEffect.type === 'etb_loot');
+  if (!hasETBFlag && !hasMillETB && !hasRummageETB) return;
   state.stack.push({
     id: state.nextId++,
     name: `${card.name} ETB`,
@@ -43195,6 +43364,24 @@ const SPECIFIC_TRIGGERS = [
     triggerName: 'Seeker of the Way prowess +1/+1 & lifelink',
   },
   {
+    name: 'Molten Gatekeeper',
+    zone: 'battlefield',
+    event: 'creature_etb',
+    // Fires when ANOTHER creature enters under the same controller
+    check: (enteringCard, enteringPlayer, cardOwner) => {
+      if (enteringPlayer !== cardOwner) return false;
+      // "another creature" — the entering card must not be this card itself
+      return true; // the "another" check is done per-copy below
+    },
+    checkPerCopy: (copy, enteringCard) => copy.id !== enteringCard.id,
+    triggerName: 'Molten Gatekeeper deals 1 damage',
+    onResolve: (owner) => {
+      const opp = owner === 'hero' ? 'opp' : 'hero';
+      if (opp === 'hero') state.heroLife -= 1;
+      else state.oppLife -= 1;
+    },
+  },
+  {
     name: 'Sneaky Snacker',
     zone: 'graveyard',
     event: 'card_drawn',
@@ -43239,10 +43426,14 @@ function checkSpecificTriggers(event, ...args) {
         fires = trigger.check(args[0], args[1], owner);
       } else if (event === 'card_drawn') {
         fires = trigger.check(args[0], owner);
+      } else if (event === 'creature_etb') {
+        fires = trigger.check(args[0], args[1], owner);
       }
 
       if (fires) {
         for (const copy of copies) {
+          // Per-copy filter (e.g. "another creature" — skip self)
+          if (trigger.checkPerCopy && !trigger.checkPerCopy(copy, args[0])) continue;
           if (trigger.movesCard) {
             // Remove from source zone and push the actual card onto the stack
             const idx = zone.findIndex(c => c.id === copy.id);
@@ -43275,11 +43466,521 @@ function checkSpecificTriggers(event, ...args) {
 // Apply auto-resolve effects for specific card triggers (e.g. life loss)
 function applyTriggerResolveEffect(item) {
   if (item.isCard) return; // only for non-card ability triggers
+
+  // Check for rummage/loot ETB effects (e.g. "Melded Moxite ETB", "Bitter Reunion ETB")
+  if (item.name && item.name.endsWith(' ETB')) {
+    const cardName = item.name.replace(/ ETB$/, '');
+    const effect = getRummageEffect(cardName);
+    if (effect && effect.type === 'etb_rummage') {
+      item.sourceCardName = cardName;
+      if (executeRummageETB(item)) return;
+    }
+    if (effect && effect.type === 'etb_loot') {
+      item.sourceCardName = cardName;
+      if (executeETBLoot(item)) return;
+    }
+    // Check for mill/search ETB effects (Satyr Wayfinder, Town Greeter, etc.)
+    const millEffect = getMillETBEffect(cardName);
+    if (millEffect && millEffect.type === 'etb_mill_pick') {
+      if (executeMillPick(item.player, cardName)) return;
+    }
+  }
+
   for (const trigger of SPECIFIC_TRIGGERS) {
     if (trigger.onResolve && item.name === trigger.triggerName) {
       trigger.onResolve(item.player);
       return;
     }
+  }
+}
+
+// ============================================================
+//  RUMMAGE / LOOT EFFECTS
+// ============================================================
+// Automated discard-then-draw (rummage) and draw-then-discard (loot).
+//
+// Types:
+//   etb_rummage  — ETB trigger: on resolve, prompt discard then draw
+//                  (e.g. Melded Moxite: may discard 1 → draw 2)
+//   spell_rummage — the spell itself: discard as additional cost on cast,
+//                   then draw on resolve (e.g. Thrill of Possibility,
+//                   Tormenting Voice: discard 1 → draw 2)
+//   spell_loot   — the spell itself: draw first, then discard on resolve
+//                  (e.g. Faithless Looting: draw 2, discard 2)
+//   spell_rummage_multi — discard N as cost, draw N+1 on resolve
+//                  (e.g. Cathartic Reunion: discard 2 → draw 3)
+//
+// Fields:
+//   discardCount  — number of cards to discard
+//   drawCount     — number of cards to draw
+//   optional      — if true, player may choose 0 discards (Melded Moxite)
+//   type          — one of the above types
+
+const RUMMAGE_EFFECTS = {
+  // ETB rummage — optional discard 1, if you do draw 2
+  'Melded Moxite':        { type: 'etb_rummage', discardCount: 1, drawCount: 2, optional: true },
+
+  // Spell rummage — discard 1 as cost, draw 2 on resolve
+  'Thrill of Possibility': { type: 'spell_rummage', discardCount: 1, drawCount: 2, optional: false },
+  'Tormenting Voice':      { type: 'spell_rummage', discardCount: 1, drawCount: 2, optional: false },
+  'Wild Guess':            { type: 'spell_rummage', discardCount: 1, drawCount: 2, optional: false },
+
+  // Spell rummage multi — discard 2 as cost, draw 3 on resolve
+  'Cathartic Reunion':     { type: 'spell_rummage_multi', discardCount: 2, drawCount: 3, optional: false },
+
+  // Spell loot — draw first, then discard on resolve
+  'Faithless Looting':     { type: 'spell_loot', discardCount: 2, drawCount: 2, optional: false },
+
+  // Tolarian Winds — discard hand, draw that many
+  'Tolarian Winds':        { type: 'spell_loot_all', discardCount: 0, drawCount: 0, optional: false },
+
+  // Careful Study — draw 2, discard 2
+  'Careful Study':         { type: 'spell_loot', discardCount: 2, drawCount: 2, optional: false },
+
+  // Bitter Reunion — ETB draw 1 then discard 1 (loot pattern on ETB)
+  'Bitter Reunion':        { type: 'etb_loot', discardCount: 1, drawCount: 1, optional: false },
+};
+
+// Look up rummage effect for a card name (tries normalized name too)
+function getRummageEffect(name) {
+  if (RUMMAGE_EFFECTS[name]) return RUMMAGE_EFFECTS[name];
+  const clean = normalizeCardName(name);
+  if (clean !== name && RUMMAGE_EFFECTS[clean]) return RUMMAGE_EFFECTS[clean];
+  return null;
+}
+
+// Prompt the player to pick card(s) to discard from hand.
+// Returns array of card objects chosen, or null if cancelled/skipped.
+// excludeId: optional card id to exclude from the picker (the spell being cast)
+function promptDiscardFromHand(player, count, optional, excludeId) {
+  const hand = player === 'hero' ? state.heroHand : state.oppHand;
+  // Build eligible list (exclude the spell being cast, if any)
+  const eligible = excludeId ? hand.filter(c => c.id !== excludeId) : hand;
+  if (eligible.length === 0) return [];
+  if (!optional && eligible.length < count) {
+    // Not enough cards — discard what's there
+    return eligible.slice();
+  }
+
+  const label = player === 'hero' ? 'Hero' : 'Opp';
+  const names = eligible.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+
+  if (optional && count === 1) {
+    const input = prompt(
+      `${label}: Discard a card? (0 = none, or pick 1-${eligible.length})\n${names}`,
+      '0'
+    );
+    if (input === null) return null; // cancelled
+    const num = parseInt(input, 10);
+    if (num === 0) return []; // chose not to discard
+    if (isNaN(num) || num < 1 || num > eligible.length) return null;
+    return [eligible[num - 1]];
+  }
+
+  if (count === 1) {
+    const input = prompt(
+      `${label}: Pick a card to discard (1-${eligible.length}):\n${names}`,
+      '1'
+    );
+    if (input === null) return null;
+    const num = parseInt(input, 10);
+    if (isNaN(num) || num < 1 || num > eligible.length) return null;
+    return [eligible[num - 1]];
+  }
+
+  // Multiple discards
+  const optMsg = optional ? ' (or 0 for none)' : '';
+  const input = prompt(
+    `${label}: Pick ${count} card(s) to discard${optMsg}.\nEnter numbers separated by commas (e.g. 1,3):\n${names}`,
+    optional ? '0' : ''
+  );
+  if (input === null) return null;
+  if (optional && input.trim() === '0') return [];
+
+  const nums = input.split(',').map(s => parseInt(s.trim(), 10));
+  if (nums.some(n => isNaN(n) || n < 1 || n > eligible.length)) return null;
+  if (!optional && nums.length < count) return null;
+
+  // Deduplicate and collect
+  const unique = [...new Set(nums)];
+  return unique.map(n => eligible[n - 1]).filter(Boolean);
+}
+
+// Execute a rummage ETB effect when its trigger resolves.
+// Called from applyTriggerResolveEffect for ETB items whose card has a rummage entry.
+function executeRummageETB(item) {
+  const effect = getRummageEffect(item.sourceCardName || item.name.replace(/ ETB$/, ''));
+  if (!effect || effect.type !== 'etb_rummage') return false;
+
+  const player = item.player;
+  const chosen = promptDiscardFromHand(player, effect.discardCount, effect.optional);
+
+  if (chosen === null) return false; // cancelled — don't consume the trigger
+  if (chosen.length === 0) {
+    // Opted not to discard
+    logEvent(`${item.name} resolves (no discard)`);
+    return true;
+  }
+
+  // Discard the chosen cards
+  for (const card of chosen) {
+    logAction(`discard ${card.name}`, player);
+    moveCard(card, player, 'hand', player, 'graveyard');
+  }
+
+  // Draw cards
+  const drawn = [];
+  for (let i = 0; i < effect.drawCount; i++) {
+    const c = drawCard(player);
+    if (c) drawn.push(c);
+  }
+  if (drawn.length > 0) {
+    logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+  }
+  return true;
+}
+
+// Execute an ETB loot effect: draw first, then prompt discard (Bitter Reunion).
+function executeETBLoot(item) {
+  const effect = getRummageEffect(item.sourceCardName || item.name.replace(/ ETB$/, ''));
+  if (!effect || effect.type !== 'etb_loot') return false;
+
+  const player = item.player;
+
+  // Draw first
+  const drawn = [];
+  for (let i = 0; i < effect.drawCount; i++) {
+    const c = drawCard(player);
+    if (c) drawn.push(c);
+  }
+  if (drawn.length > 0) {
+    logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+  }
+
+  // Then discard
+  const chosen = promptDiscardFromHand(player, effect.discardCount, effect.optional);
+  if (chosen === null || chosen.length === 0) return true; // couldn't pick — still consumed
+  for (const card of chosen) {
+    logAction(`discard ${card.name}`, player);
+    moveCard(card, player, 'hand', player, 'graveyard');
+  }
+  return true;
+}
+
+// Execute a loot effect on spell resolution: draw first, then prompt discard.
+function executeSpellLoot(item) {
+  const cardName = item.cardObj ? item.cardObj.name : item.name;
+  const effect = getRummageEffect(cardName);
+  if (!effect) return false;
+
+  const player = item.player;
+
+  if (effect.type === 'spell_loot') {
+    // Draw first
+    const drawn = [];
+    for (let i = 0; i < effect.drawCount; i++) {
+      const c = drawCard(player);
+      if (c) drawn.push(c);
+    }
+    if (drawn.length > 0) {
+      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+    }
+
+    // Then discard
+    const chosen = promptDiscardFromHand(player, effect.discardCount, false);
+    if (chosen === null || chosen.length === 0) return true; // couldn't pick — still consumed
+    for (const card of chosen) {
+      logAction(`discard ${card.name}`, player);
+      moveCard(card, player, 'hand', player, 'graveyard');
+    }
+    return true;
+  }
+
+  if (effect.type === 'spell_loot_all') {
+    // Tolarian Winds: discard entire hand, draw that many
+    const hand = player === 'hero' ? state.heroHand : state.oppHand;
+    const handSize = hand.length;
+    const discarded = hand.slice(); // snapshot
+    for (const card of discarded) {
+      logAction(`discard ${card.name}`, player);
+      moveCard(card, player, 'hand', player, 'graveyard');
+    }
+    const drawn = [];
+    for (let i = 0; i < handSize; i++) {
+      const c = drawCard(player);
+      if (c) drawn.push(c);
+    }
+    if (drawn.length > 0) {
+      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+    }
+    return true;
+  }
+
+  if (effect.type === 'spell_rummage' || effect.type === 'spell_rummage_multi') {
+    // For spell_rummage, the discard already happened as a cost during casting.
+    // On resolve, just draw.
+    const drawn = [];
+    for (let i = 0; i < effect.drawCount; i++) {
+      const c = drawCard(player);
+      if (c) drawn.push(c);
+    }
+    if (drawn.length > 0) {
+      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+    }
+    return true;
+  }
+
+  return false;
+}
+
+// ============================================================
+//  DREDGE
+// ============================================================
+// Map of dredge card names to their dredge number.
+const DREDGE_CARDS = {
+  'Stinkweed Imp':        5,
+  'Golgari Thug':         4,
+  'Golgari Brownscale':   2,
+  'Life from the Loam':   3,
+  'Darkblast':            3,
+  'Shambling Shell':      3,
+  'Greater Mossdog':      3,
+  'Dakmor Salvage':       2,
+  'Grave-Shell Scarab':   1,
+  'Moldervine Cloak':     2,
+  'Nightmare Void':       2,
+  'Necroplasm':           3,
+  'Stinkweed Hatchling':  2,
+  'Shenanigans':          1,
+  'Drown in Filth':       1,
+  'Grave Scrabbler':      2,
+  'Loaming Shaman':       3,
+  'Vigor Mortis':         1,
+  'Chill of Foreboding':  2,
+  'Creeping Renaissance': 3,
+};
+
+function getDredgeNumber(name) {
+  return DREDGE_CARDS[name] || DREDGE_CARDS[normalizeCardName(name)] || 0;
+}
+
+// Get dredge-eligible cards in a player's graveyard
+function getDredgeOptions(player) {
+  const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+  return gy.filter(c => getDredgeNumber(c.name) > 0);
+}
+
+// Mill N cards from library to graveyard, returning array of milled card objects.
+// Automatically flags castable cards (Task #9).
+function millCards(player, count) {
+  const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
+  const gy  = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+  const milled = [];
+  for (let i = 0; i < count; i++) {
+    if (lib.length === 0) break;
+    const name = lib.shift();
+    const card = makeCard(name);
+    // Auto-flag castable from graveyard (Task #9)
+    const autoZone = getCardCastableZone(card.name);
+    if (autoZone === 'graveyard') {
+      card.castableFrom = 'graveyard';
+    }
+    gy.push(card);
+    milled.push(card);
+  }
+  return milled;
+}
+
+// Perform dredge: mill N from library, return dredge card from GY to hand
+function executeDredge(player, dredgeCard) {
+  const n = getDredgeNumber(dredgeCard.name);
+  if (n <= 0) return null;
+
+  const gy   = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+  const hand = player === 'hero' ? state.heroHand : state.oppHand;
+
+  // Mill N
+  const milled = millCards(player, n);
+
+  // Move dredge card from GY to hand
+  const idx = gy.findIndex(c => c.id === dredgeCard.id);
+  if (idx !== -1) {
+    gy.splice(idx, 1);
+    hand.push(dredgeCard);
+  }
+
+  return { milled, dredgeCard };
+}
+
+// Prompt player to choose dredge or normal draw. Returns true if dredge was chosen.
+function promptDredge(player) {
+  const options = getDredgeOptions(player);
+  if (options.length === 0) return false;
+
+  const list = options.map((c, i) => `${i + 1}. ${c.name} (dredge ${getDredgeNumber(c.name)})`).join('\n');
+  const input = prompt(`Dredge instead of drawing?\n${list}\n\nEnter number to dredge, or 0 / Cancel for normal draw:`, '0');
+  if (input === null || input.trim() === '' || input.trim() === '0') return false;
+
+  const choice = parseInt(input, 10) - 1;
+  if (isNaN(choice) || choice < 0 || choice >= options.length) return false;
+
+  const result = executeDredge(player, options[choice]);
+  if (!result) return false;
+
+  const milledNames = result.milled.map(c => {
+    const castFlag = c.castableFrom ? ' ★' : '';
+    return c.name + castFlag;
+  }).join(', ');
+  logAction(`Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})`, player);
+  return true;
+}
+
+// ============================================================
+//  MILL / SEARCH ETB & SPELL EFFECTS
+// ============================================================
+// Auto-resolve mill-and-pick effects on ETB or spell resolution.
+//
+// type: 'etb_mill_pick' — creature ETB mills N, may pick one matching card
+//       'spell_mill_pick' — sorcery/instant mills N, may pick one matching card
+// millCount: how many cards to mill
+// filter: function(cardName) → bool — which milled cards can be picked
+// label: string — description shown in the prompt
+// bonus: optional function(player) — extra effect (e.g. gain life)
+const MILL_ETB_EFFECTS = {
+  'Satyr Wayfinder': {
+    type: 'etb_mill_pick', millCount: 4,
+    filter: name => getCardType(name) === 'Land',
+    label: 'land',
+  },
+  'Town Greeter': {
+    type: 'etb_mill_pick', millCount: 3,
+    filter: name => getCardType(name) === 'Land',
+    label: 'land',
+  },
+  'Circle of the Land Druid': {
+    type: 'etb_mill_pick', millCount: 4,
+    filter: name => getCardType(name) === 'Land',
+    label: 'land',
+  },
+  'Malevolent Rumble': {
+    type: 'spell_mill_pick', millCount: 4,
+    filter: name => { const t = getCardType(name); return t === 'Creature' || t === 'Land'; },
+    label: 'creature or land',
+    bonus: player => logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} gains 3 life`),
+  },
+};
+
+function getMillETBEffect(name) {
+  return MILL_ETB_EFFECTS[name] || MILL_ETB_EFFECTS[normalizeCardName(name)] || null;
+}
+
+// Execute a mill-and-pick effect. Returns true if handled.
+function executeMillPick(player, effectName) {
+  const effect = getMillETBEffect(effectName);
+  if (!effect) return false;
+
+  const milled = millCards(player, effect.millCount);
+  if (milled.length === 0) {
+    logEvent(`${effectName}: library empty, nothing milled`);
+    return true;
+  }
+
+  // Show all milled cards
+  const milledNames = milled.map(c => {
+    const castFlag = c.castableFrom ? ' ★' : '';
+    return c.name + castFlag;
+  }).join(', ');
+  logEvent(`${effectName} mills ${milled.length}: ${milledNames}`);
+
+  // Find eligible cards to pick
+  const eligible = milled.filter(c => effect.filter(c.name));
+  if (eligible.length > 0) {
+    const list = eligible.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+    const input = prompt(
+      `${effectName} milled: ${milledNames}\n\nPick a ${effect.label} to put in hand (0 for none):\n${list}`,
+      eligible.length === 1 ? '1' : '0'
+    );
+    if (input !== null && input.trim() !== '' && input.trim() !== '0') {
+      const choice = parseInt(input, 10) - 1;
+      if (!isNaN(choice) && choice >= 0 && choice < eligible.length) {
+        const picked = eligible[choice];
+        // Move from GY to hand
+        const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+        const hand = player === 'hero' ? state.heroHand : state.oppHand;
+        const gIdx = gy.findIndex(c => c.id === picked.id);
+        if (gIdx !== -1) {
+          gy.splice(gIdx, 1);
+          picked.castableFrom = null;
+          hand.push(picked);
+          logAction(`${effectName} picks ${picked.name}`, player);
+        }
+      }
+    }
+  }
+
+  // Apply bonus effect (e.g. Malevolent Rumble gain 3 life)
+  if (effect.bonus) effect.bonus(player);
+
+  return true;
+}
+
+// ============================================================
+//  DEATH / LEAVES-PLAY TRIGGERS
+// ============================================================
+// Cards that trigger when they or another creature dies or leaves play.
+// 'self' triggers fire when THIS card dies.
+// 'other' triggers fire when another creature on your side dies.
+// All push an item onto the stack.
+
+const DEATH_TRIGGERS = {
+  // Self-death triggers (when this creature dies)
+  'Stinkweed Imp':     { type: 'self', triggerName: 'Stinkweed Imp dies' },
+  'Golgari Thug':      { type: 'self', triggerName: 'Golgari Thug dies — put top creature from GY on top of library' },
+  'Shambling Shell':   { type: 'self', triggerName: 'Shambling Shell dies' },
+  'Young Wolf':        { type: 'self', triggerName: 'Young Wolf undying' },
+  'Sanitarium Skeleton': { type: 'self', triggerName: 'Sanitarium Skeleton dies — can return from GY' },
+  'Narcomoeba':        { type: 'self', triggerName: 'Narcomoeba dies' },
+  // Generic: any creature with an ETB that also matters on death
+};
+
+// Check if a dying creature has other-creature-death watchers on the battlefield
+function checkBattlefieldDeathWatchers(dyingCard, player) {
+  // This is extensible — add entries for cards like Blood Artist, Zulaport Cutthroat, etc.
+  const DEATH_WATCHERS = {
+    'Blood Artist':        { triggerName: card => `Blood Artist — ${card.name} died (drain 1)` },
+    'Zulaport Cutthroat':  { triggerName: card => `Zulaport Cutthroat — ${card.name} died (drain 1)` },
+    'Bastion of Remembrance': { triggerName: card => `Bastion of Remembrance — ${card.name} died (drain 1)` },
+    'Marauding Blight-Priest': { triggerName: card => `Marauding Blight-Priest trigger` },
+  };
+
+  const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+  for (const c of bf) {
+    const watcher = DEATH_WATCHERS[c.name];
+    if (watcher && c.id !== dyingCard.id) {
+      state.stack.push({
+        id: state.nextId++,
+        name: watcher.triggerName(dyingCard),
+        player: player,
+        isCard: false
+      });
+    }
+  }
+}
+
+// Add a death trigger to the stack
+function addDeathTrigger(card, player) {
+  const trigger = DEATH_TRIGGERS[card.name];
+  if (trigger && trigger.type === 'self') {
+    state.stack.push({
+      id: state.nextId++,
+      name: trigger.triggerName,
+      player: player,
+      isCard: false
+    });
+  }
+  // Also check for battlefield watchers (Blood Artist etc.)
+  if (getCardType(card.name) === 'Creature') {
+    checkBattlefieldDeathWatchers(card, player);
   }
 }
 
@@ -43291,13 +43992,41 @@ const BASIC_LAND_MANA = {
   'Forest': 'G', 'Snow-Covered Forest': 'G',
 };
 
+// Fallback color data for common tokens not in CARD_TYPES
+const TOKEN_COLORS = {
+  'Angel': 'W', 'Bird': 'W', 'Cat': 'W', 'Human': 'W', 'Knight': 'W',
+  'Soldier': 'W', 'Spirit': 'W', 'Human Soldier': 'W', 'Pegasus': 'W',
+  'Monk': 'W', 'Warrior': 'W', 'Cleric': 'W',
+  'Drake': 'U', 'Illusion': 'U', 'Merfolk': 'U', 'Bird Illusion': 'U',
+  'Faerie': 'U', 'Squid': 'U',
+  'Zombie': 'B', 'Rat': 'B', 'Bat': 'B', 'Insect': 'B',
+  'Cat Zombie': 'B', 'Skeleton': 'B', 'Thrull': 'B',
+  'Goblin': 'R', 'Elemental': 'R', 'Devil': 'R', 'Dragon': 'R',
+  'Elf': 'G', 'Saproling': 'G', 'Beast': 'G', 'Snake': 'G', 'Wolf': 'G',
+  'Plant': 'G', 'Squirrel': 'G', 'Wurm': 'G', 'Bear': 'G', 'Spider': 'G',
+  'Elf Warrior': 'G',
+  'Blood': '', 'Treasure': '', 'Food': '', 'Clue': '', 'Map': '',
+  'Robot': '', 'Construct': '', 'Golem': '', 'Myr': '', 'Thopter': '',
+  'Servo': '', 'Powerstone': '', 'Incubator': '',
+};
+
 function getCardColorClass(name, subzone) {
   if (subzone === 'land' || getCardType(name) === 'Land') {
     const mana = BASIC_LAND_MANA[name];
     return mana ? `color-land land-basic-${mana}` : 'color-land';
   }
   const e = getCardEntry(name);
-  if (!e) return null;
+  if (!e) {
+    // Fallback: check TOKEN_COLORS for common tokens
+    const plainName = name.replace(/\s+Token$/i, '');
+    const tc = TOKEN_COLORS[plainName] || TOKEN_COLORS[name];
+    if (tc !== undefined) {
+      if (!tc) return 'color-C'; // colorless artifact token
+      if (tc.length > 1) return 'color-M';
+      return `color-${tc}`;
+    }
+    return null;
+  }
   const type   = e.split('|')[0];
   const colors = e.split('|')[1] || '';
   if (type === 'Artifact' && !colors) return 'color-C';
@@ -43496,14 +44225,16 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone) {
   card.tapped = false;
   card.castableFrom = null;  // Clear castable flag on zone change
 
-  // Auto-tap lands that always ETB tapped
-  if (toZone === 'battlefield' && card.subzone === 'land') {
+  // Auto-tap permanents that always ETB tapped
+  if (toZone === 'battlefield') {
     const etb = getCardETBTapped(card.name);
     if (etb === 'T') card.tapped = true;
-  }
-  // Auto-push ETB trigger onto stack
-  if (toZone === 'battlefield') {
+    // Auto-push ETB trigger onto stack
     addETBTrigger(card, toPlayer);
+    // Fire creature_etb event for watchers like Molten Gatekeeper
+    if (getCardType(card.name) === 'Creature') {
+      checkSpecificTriggers('creature_etb', card, toPlayer);
+    }
   }
 
   // Auto-flag castable based on keyword data when entering GY or exile
@@ -43520,10 +44251,14 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone) {
       const attached = bf.filter(c => c.attachedTo === card.id);
       attached.forEach(c => { c.attachedTo = null; bf.splice(bf.indexOf(c), 1); gy.push(c); });
     }
+    // Death/dies triggers — fire before counters/morphed reset
+    if (toZone === 'graveyard') {
+      addDeathTrigger(card, fromPlayer);
+    }
     card.counters = {};
     card.morphed = false;
     // Tokens cease to exist when they leave the battlefield
-    if (/token/i.test(card.name)) return;
+    if (card.isToken) return;
   } else if (toZone !== 'battlefield') {
     card.morphed = false;
   }
@@ -43850,7 +44585,45 @@ function triggeredAbility(card, player) {
   }, true);
 }
 
+// Lands whose mana ability requires tapping a creature you control
+const MANA_TAP_CREATURE = {
+  'Holdout Settlement': {
+    label: 'Tap a creature for mana (any color)',
+    filter: c => c.subzone === 'creature' && !c.tapped,
+  },
+  "Survivors' Encampment": {
+    label: 'Tap a creature for mana (any color)',
+    filter: c => c.subzone === 'creature' && !c.tapped,
+  },
+};
+
 function manaAbility(card, player) {
+  const tapCost = MANA_TAP_CREATURE[card.name];
+  if (tapCost) {
+    const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+    const eligible = bf.filter(tapCost.filter);
+    if (eligible.length === 0) {
+      alert(`No untapped creature to tap for ${card.name}.`);
+      return;
+    }
+    let choice;
+    if (eligible.length === 1) {
+      choice = 0;
+    } else {
+      const list = eligible.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+      const input = prompt(`${tapCost.label}:\n${list}`, '1');
+      if (input === null) return;
+      choice = parseInt(input, 10) - 1;
+      if (isNaN(choice) || choice < 0 || choice >= eligible.length) return;
+    }
+    saveSnapshot();
+    const tapped = eligible[choice];
+    tapped.tapped = true;
+    card.tapped = true;
+    logAction(`${card.name} mana ability (tapped ${tapped.name})`, player);
+    renderGame();
+    return;
+  }
   saveSnapshot();
   logAction(`${card.name} mana ability`, player);
   renderGame();
@@ -44006,11 +44779,16 @@ function advancePhase(doRender = true) {
     const skipDraw = (state.playDraw === 'OTP' && state.turn === 1 && state.activePlayer === 'hero') ||
                      (state.playDraw === 'OTD' && state.turn === 0 && state.activePlayer === 'opp');
     if (!skipDraw) {
-      const drawn = drawCard(state.activePlayer);
-      if (drawn) {
-        addLogLine(`dr: ${drawn.name}`);
+      // Offer dredge choice if applicable
+      if (getDredgeOptions(state.activePlayer).length > 0 && promptDredge(state.activePlayer)) {
+        addLogLine('dr: (dredge)');
       } else {
-        addLogLine('dr: ');
+        const drawn = drawCard(state.activePlayer);
+        if (drawn) {
+          addLogLine(`dr: ${drawn.name}`);
+        } else {
+          addLogLine('dr: ');
+        }
       }
     } else {
       addLogLine('dr: ');
@@ -44101,6 +44879,50 @@ function renderStack() {
 }
 
 function castToStack(card, player) {
+  // Check for spell_rummage / spell_rummage_multi: discard as additional cost
+  const rEffect = getRummageEffect(card.name);
+  if (rEffect && (rEffect.type === 'spell_rummage' || rEffect.type === 'spell_rummage_multi')) {
+    // Prompt discard BEFORE targeting (it's an additional cost)
+    // Exclude the spell card itself from the discard picker
+    const chosen = promptDiscardFromHand(player, rEffect.discardCount, rEffect.optional, card.id);
+    if (chosen === null || (!rEffect.optional && chosen.length < rEffect.discardCount)) {
+      // Cancelled — don't cast
+      return;
+    }
+    enterTargetingMode(`Cast: ${card.name} — click target`, (target) => {
+      saveSnapshot();
+      const hand = getZone(player, 'hand');
+      const idx = hand.findIndex(c => c.id === card.id);
+      if (idx === -1) return;
+      hand.splice(idx, 1);
+
+      // Execute the discard cost
+      const discardedNames = [];
+      for (const dc of chosen) {
+        // Re-find in hand in case indices shifted
+        const dIdx = hand.findIndex(c => c.id === dc.id);
+        if (dIdx !== -1) {
+          const discarded = hand[dIdx];
+          discardedNames.push(discarded.name);
+          logAction(`discard ${discarded.name}`, player);
+          moveCard(discarded, player, 'hand', player, 'graveyard');
+        }
+      }
+
+      const ann = getTargetingAnnotation();
+      const costNote = discardedNames.length > 0 ? `discarded ${discardedNames.join(', ')}` : '';
+      const parts = [ann, costNote].filter(Boolean).join('; ');
+      const baseName = parts ? `${card.name} (${parts})` : card.name;
+      const notation = target ? `${baseName} @ ${target}` : baseName;
+      const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card };
+      state.stack.push(stackItem);
+      checkSpecificTriggers('spell_cast', stackItem, player);
+      logAction(notation, player);
+      renderGame();
+    }, true);
+    return;
+  }
+
   enterTargetingMode(`Cast: ${card.name} — click target`, (target) => {
     saveSnapshot();
     const hand = getZone(player, 'hand');
@@ -44140,7 +44962,76 @@ const FLASHBACK_TAP_COST = {
   },
 };
 
+// Flashback costs that require sacrificing creatures
+const FLASHBACK_SAC_COST = {
+  'Dread Return': {
+    count: 3,
+    filter: c => c.subzone === 'creature',
+    label: 'Sacrifice 3 creatures for Dread Return flashback',
+  },
+};
+
+// Multi-pick prompt: pick N creatures from eligible list. Returns array of chosen cards or null.
+function promptPickCreatures(eligible, count, label) {
+  if (eligible.length < count) return null;
+
+  const chosen = [];
+  for (let pick = 1; pick <= count; pick++) {
+    const remaining = eligible.filter(c => !chosen.some(ch => ch.id === c.id));
+    if (remaining.length === 0) return null;
+    const list = remaining.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+    const input = prompt(`${label} (${pick}/${count}):\n${list}`, '1');
+    if (input === null) return null;
+    const idx = parseInt(input, 10) - 1;
+    if (isNaN(idx) || idx < 0 || idx >= remaining.length) return null;
+    chosen.push(remaining[idx]);
+  }
+  return chosen;
+}
+
 function flashbackCast(card, player) {
+  // Check for sacrifice cost first (Dread Return)
+  const sacCost = FLASHBACK_SAC_COST[card.name];
+  if (sacCost) {
+    const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+    const eligible = bf.filter(sacCost.filter);
+    if (eligible.length < sacCost.count) {
+      alert(`Need ${sacCost.count} creatures to sacrifice for ${card.name} flashback. Only ${eligible.length} available.`);
+      return;
+    }
+    const chosen = promptPickCreatures(eligible, sacCost.count, sacCost.label);
+    if (!chosen || chosen.length < sacCost.count) return;
+
+    // Proceed to targeting, then sacrifice + cast
+    enterTargetingMode(`Flashback: ${card.name} — click target`, (target) => {
+      saveSnapshot();
+      const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+      const idx = gy.findIndex(c => c.id === card.id);
+      if (idx === -1) return;
+      gy.splice(idx, 1);
+
+      // Sacrifice the chosen creatures
+      const sacNames = [];
+      for (const sacCard of chosen) {
+        sacNames.push(sacCard.name);
+        logAction(`Sac ${sacCard.name}`, player);
+        moveCard(sacCard, player, 'battlefield', player, 'graveyard');
+      }
+
+      const ann = getTargetingAnnotation();
+      const costNote = `sacrificed ${sacNames.join(', ')}`;
+      const parts = [ann, costNote].filter(Boolean).join('; ');
+      const baseName = `flashback ${card.name} (${parts})`;
+      const notation = target ? `${baseName} @ ${target}` : baseName;
+      const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, flashback: true };
+      state.stack.push(stackItem);
+      checkSpecificTriggers('spell_cast', stackItem, player);
+      logAction(notation, player);
+      renderGame();
+    }, true);
+    return;
+  }
+
   const tapCost = FLASHBACK_TAP_COST[card.name];
   if (tapCost) {
     // Pick a creature to tap as additional cost before targeting
@@ -44254,16 +45145,28 @@ function resolveStackItem(id, destination) {
       (item.player === 'hero' ? state.heroExile : state.oppExile).push(card);
     } else {
       card.subzone = destination;
-      if (destination === 'land') {
-        const etb = getCardETBTapped(card.name);
-        if (etb === 'T') card.tapped = true;
-      }
+      const etb = getCardETBTapped(card.name);
+      if (etb === 'T') card.tapped = true;
       if (item.entersTapped) card.tapped = true;
       (item.player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
       addETBTrigger(card, item.player);
+      if (getCardType(card.name) === 'Creature') {
+        checkSpecificTriggers('creature_etb', card, item.player);
+      }
     }
   }
   applyTriggerResolveEffect(item);
+
+  // Auto-execute spell rummage/loot draw effects on resolve
+  if (item.isCard && item.cardObj) {
+    executeSpellLoot(item);
+    // Auto-execute spell mill/pick effects on resolve (Malevolent Rumble etc.)
+    const millEffect = getMillETBEffect(item.cardObj.name);
+    if (millEffect && millEffect.type === 'spell_mill_pick') {
+      executeMillPick(item.player, item.cardObj.name);
+    }
+  }
+
   renderGame();
 }
 
@@ -44282,16 +45185,28 @@ function resolveAndLog(id, destination) {
       (item.player === 'hero' ? state.heroExile : state.oppExile).push(card);
     } else {
       card.subzone = destination;
-      if (destination === 'land') {
-        const etb = getCardETBTapped(card.name);
-        if (etb === 'T') card.tapped = true;
-      }
+      const etb = getCardETBTapped(card.name);
+      if (etb === 'T') card.tapped = true;
       if (item.entersTapped) card.tapped = true;
       (item.player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
       addETBTrigger(card, item.player);
+      if (getCardType(card.name) === 'Creature') {
+        checkSpecificTriggers('creature_etb', card, item.player);
+      }
     }
   }
   applyTriggerResolveEffect(item);
+
+  // Auto-execute spell rummage/loot draw effects on resolve
+  if (item.isCard && item.cardObj) {
+    executeSpellLoot(item);
+    // Auto-execute spell mill/pick effects on resolve (Malevolent Rumble etc.)
+    const millEffect = getMillETBEffect(item.cardObj.name);
+    if (millEffect && millEffect.type === 'spell_mill_pick') {
+      executeMillPick(item.player, item.cardObj.name);
+    }
+  }
+
   renderGame();
 }
 
@@ -44365,13 +45280,13 @@ function quickAddToken(name, subzone) {
 
 function addTokenDirect(name, subzone, player) {
   saveSnapshot();
-  const card = makeCard(name);
+  const card = makeCard(name, true);
   card.subzone = subzone;
   (player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
   logConsolidated(name, player);
   lastRepeatFn = () => {
     saveSnapshot();
-    const c2 = makeCard(name);
+    const c2 = makeCard(name, true);
     c2.subzone = subzone;
     (player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(c2);
     logConsolidated(name, player);
@@ -44512,13 +45427,19 @@ function closeAddCardModal() {
   document.getElementById('add-card-modal').classList.add('hidden');
 }
 
+function isKnownToken(name) {
+  // Check if the name matches any token from either player's token list
+  const allTokens = [...(state.heroTokens || []), ...(state.oppTokens || [])];
+  return allTokens.some(t => t.name === name) || /token$/i.test(name);
+}
+
 function addCustomCard() {
   const name = document.getElementById('add-card-name').value.trim();
   if (!name) return;
   const player = document.querySelector('input[name="add-card-player"]:checked').value;
   const zone   = document.getElementById('add-card-zone').value;
   saveSnapshot();
-  const card = makeCard(name);
+  const card = makeCard(name, isKnownToken(name));
   if (zone === 'hand') {
     (player === 'hero' ? state.heroHand : state.oppHand).push(card);
     logConsolidated(`${name} to hand`, player);
@@ -44571,6 +45492,11 @@ function manualDraw(player) {
   const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
   if (lib.length === 0) return;
   saveSnapshot();
+  // Offer dredge choice if applicable
+  if (getDredgeOptions(player).length > 0 && promptDredge(player)) {
+    renderGame();
+    return;
+  }
   const card = drawCard(player);
   logAction(`draw ${card.name}`, player);
   renderGame();
@@ -44691,10 +45617,8 @@ function takeFromLibrary(cardName, destination) {
     (libModalPlayer === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(card);
   } else {
     card.subzone = destination;
-    if (destination === 'land') {
-      const etb = getCardETBTapped(cardName);
-      if (etb === 'T') card.tapped = true;
-    }
+    const etb = getCardETBTapped(cardName);
+    if (etb === 'T') card.tapped = true;
     (libModalPlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
     addETBTrigger(card, libModalPlayer);
   }
@@ -44717,10 +45641,8 @@ function takeFromLibraryAt(idx, destination) {
     (libModalPlayer === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(card);
   } else {
     card.subzone = destination;
-    if (destination === 'land') {
-      const etb = getCardETBTapped(cardName);
-      if (etb === 'T') card.tapped = true;
-    }
+    const etb = getCardETBTapped(cardName);
+    if (etb === 'T') card.tapped = true;
     (libModalPlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
     addETBTrigger(card, libModalPlayer);
   }
@@ -44963,10 +45885,8 @@ function topXTake(idx, destination) {
     logAction(`${cardName} to exile`, topXPlayer);
   } else {
     card.subzone = destination;
-    if (destination === 'land') {
-      const etb = getCardETBTapped(cardName);
-      if (etb === 'T') card.tapped = true;
-    }
+    const etb = getCardETBTapped(cardName);
+    if (etb === 'T') card.tapped = true;
     (topXPlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
     addETBTrigger(card, topXPlayer);
     logAction(cardName + (card.tapped ? ' [tapped]' : ''), topXPlayer);
@@ -45371,6 +46291,7 @@ function loadSavedGame() {
         document.getElementById('setup-screen').style.display = 'none';
         document.getElementById('mulligan-screen').style.display = 'none';
         document.getElementById('game-screen').classList.add('active');
+        initMobileToggle();
         renderGame();
       } catch (e) {
         alert('Error loading save file: ' + e.message);
@@ -45694,6 +46615,7 @@ function loadResumedState() {
   document.getElementById('setup-screen').style.display = 'none';
   document.getElementById('mulligan-screen').style.display = 'none';
   document.getElementById('game-screen').classList.add('active');
+  initMobileToggle();
   renderGame();
 }
 
@@ -45815,7 +46737,12 @@ function reconstructStateAtTurn(game, targetTurn) {
     'Knight Token', 'Cat Token', 'Human Token', 'Insect Token', 'Plant Token',
     'Squirrel Token', 'Drake Token', 'Elf Token', 'Faerie Token', 'Illusion Token',
     'Merfolk Token', 'Rat Token', 'Sliver Token', 'Snake Token', 'Wolf Token',
-    'Wurm Token', 'Construct Token', 'Golem Token', 'Powerstone Token', 'Incubator Token']);
+    'Wurm Token', 'Construct Token', 'Golem Token', 'Powerstone Token', 'Incubator Token',
+    'Robot Token', 'Cat Zombie Token', 'Human Soldier Token']);
+  // Also add any token names from the deck lists (may not have " Token" suffix)
+  for (const t of [...(state.heroTokens || []), ...(state.oppTokens || [])]) {
+    TOKEN_NAMES.add(t.name);
+  }
   function isToken(name) { return TOKEN_NAMES.has(name) || name.endsWith(' Token'); }
 
   const eventsToProcess = game.events.filter(e => e.turn < targetTurn);
