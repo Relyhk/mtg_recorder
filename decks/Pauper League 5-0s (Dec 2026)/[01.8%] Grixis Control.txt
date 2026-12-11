@@ -1,0 +1,42 @@
+7 Island
+4 Baleful Strix
+4 Counterspell
+4 Lórien Revealed
+4 Plunder the Trollshaws
+4 Snuff Out
+3 Cast Down
+3 Fallaji Archaeologist
+3 Ponder
+2 Bojuka Bog
+2 Campfire
+2 Contaminated Aquifer
+2 Seething Landscape
+2 Troll of Khazad-dûm
+1 Bonder's Ornament
+1 Breath Weapon
+1 Cast into the Fire
+1 Cut Down
+1 Dimir Aqueduct
+1 Extract a Confession
+1 Izzet Boilerworks
+1 Lose Focus
+1 Mountain
+1 Murmuring Mystic
+1 Nihil Spellbomb
+1 Swamp
+1 Thorn of the Black Rose
+1 Volatile Fjord
+
+Sideboard:
+4 Hydroblast
+3 Pyroblast
+2 Breath Weapon
+2 Vandalblast
+1 Annul
+1 Campfire
+1 Envelop
+1 Nihil Spellbomb
+
+TOKENS
+CT:
+Bird Illusion

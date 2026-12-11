@@ -1,0 +1,21 @@
+18 Island
+4 Counterspell
+4 Faerie Miscreant
+4 Faerie Seer
+4 Moon-Circuit Hacker
+4 Ninja of the Deep Hours
+4 Of One Mind
+4 Spellstutter Sprite
+3 Snap
+3 Tolarian Terror
+2 Force Spike
+2 Humbling Elder
+2 Mutagenic Growth
+1 Saiba Cryptomancer
+1 Spell Pierce
+
+Sideboard:
+4 Annul
+4 Blue Elemental Blast
+4 Relic of Progenitus
+3 Gut Shot
