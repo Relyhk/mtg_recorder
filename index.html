@@ -43596,7 +43596,7 @@ function applyTriggerResolveEffect(item) {
 
   // Check SPELL_RESOLVE_EFFECTS for auto-resolve (Gnaw to the Bone, etc.)
   if (item.name && SPELL_RESOLVE_EFFECTS) {
-    const spellEffect = SPELL_RESOLVE_EFFECTS[item.name];
+    const spellEffect = getSpellResolveEffect(item.name);
     if (spellEffect) {
       spellEffect(item.player);
       return;
@@ -43659,6 +43659,10 @@ function getRummageEffect(name) {
   if (RUMMAGE_EFFECTS[name]) return RUMMAGE_EFFECTS[name];
   const clean = normalizeCardName(name);
   if (clean !== name && RUMMAGE_EFFECTS[clean]) return RUMMAGE_EFFECTS[clean];
+  const lower = clean.toLowerCase();
+  for (const key of Object.keys(RUMMAGE_EFFECTS)) {
+    if (key.toLowerCase() === lower) return RUMMAGE_EFFECTS[key];
+  }
   return null;
 }
 
@@ -44023,7 +44027,14 @@ const MILL_ETB_EFFECTS = {
 };
 
 function getMillETBEffect(name) {
-  return MILL_ETB_EFFECTS[name] || MILL_ETB_EFFECTS[normalizeCardName(name)] || null;
+  if (MILL_ETB_EFFECTS[name]) return MILL_ETB_EFFECTS[name];
+  const clean = normalizeCardName(name);
+  if (clean !== name && MILL_ETB_EFFECTS[clean]) return MILL_ETB_EFFECTS[clean];
+  const lower = clean.toLowerCase();
+  for (const key of Object.keys(MILL_ETB_EFFECTS)) {
+    if (key.toLowerCase() === lower) return MILL_ETB_EFFECTS[key];
+  }
+  return null;
 }
 
 // Execute a mill-and-pick effect. Returns true if handled.
@@ -44117,7 +44128,14 @@ const ETB_AUTO_EFFECTS = {
 };
 
 function getETBAutoEffect(name) {
-  return ETB_AUTO_EFFECTS[name] || ETB_AUTO_EFFECTS[normalizeCardName(name)] || null;
+  if (ETB_AUTO_EFFECTS[name]) return ETB_AUTO_EFFECTS[name];
+  const clean = normalizeCardName(name);
+  if (clean !== name && ETB_AUTO_EFFECTS[clean]) return ETB_AUTO_EFFECTS[clean];
+  const lower = clean.toLowerCase();
+  for (const key of Object.keys(ETB_AUTO_EFFECTS)) {
+    if (key.toLowerCase() === lower) return ETB_AUTO_EFFECTS[key];
+  }
+  return null;
 }
 
 // ============================================================
@@ -44135,6 +44153,18 @@ const SPELL_RESOLVE_EFFECTS = {
     logEvent(`Gnaw to the Bone: gain ${lifeGain} life (${creatureCount} creatures in GY)`);
   },
 };
+
+function getSpellResolveEffect(name) {
+  if (SPELL_RESOLVE_EFFECTS[name]) return SPELL_RESOLVE_EFFECTS[name];
+  const clean = normalizeCardName(name);
+  if (clean !== name && SPELL_RESOLVE_EFFECTS[clean]) return SPELL_RESOLVE_EFFECTS[clean];
+  // Case-insensitive fallback (decklist may capitalize every word)
+  const lower = clean.toLowerCase();
+  for (const key of Object.keys(SPELL_RESOLVE_EFFECTS)) {
+    if (key.toLowerCase() === lower) return SPELL_RESOLVE_EFFECTS[key];
+  }
+  return null;
+}
 
 // ============================================================
 //  DEATH / LEAVES-PLAY TRIGGERS
@@ -44198,7 +44228,11 @@ function checkBattlefieldDeathWatchers(dyingCard, player) {
 
 // Add a death trigger to the stack
 function addDeathTrigger(card, player) {
-  const trigger = DEATH_TRIGGERS[card.name];
+  const trigger = DEATH_TRIGGERS[card.name] || DEATH_TRIGGERS[normalizeCardName(card.name)] || (() => {
+    const lower = card.name.toLowerCase();
+    for (const key of Object.keys(DEATH_TRIGGERS)) { if (key.toLowerCase() === lower) return DEATH_TRIGGERS[key]; }
+    return null;
+  })();
   if (trigger && trigger.type === 'self') {
     state.stack.push({
       id: state.nextId++,
@@ -45568,10 +45602,8 @@ function resolveStackItem(id, destination) {
       executeMillPick(item.player, item.cardObj.name);
     }
     // Auto-execute spell resolve effects (Gnaw to the Bone etc.)
-    if (typeof SPELL_RESOLVE_EFFECTS !== 'undefined') {
-      const spellFn = SPELL_RESOLVE_EFFECTS[item.cardObj.name];
-      if (spellFn) spellFn(item.player);
-    }
+    const spellFn = getSpellResolveEffect(item.cardObj.name);
+    if (spellFn) spellFn(item.player);
   }
 
   renderGame();
@@ -45613,10 +45645,8 @@ function resolveAndLog(id, destination) {
       executeMillPick(item.player, item.cardObj.name);
     }
     // Auto-execute spell resolve effects (Gnaw to the Bone etc.)
-    if (typeof SPELL_RESOLVE_EFFECTS !== 'undefined') {
-      const spellFn = SPELL_RESOLVE_EFFECTS[item.cardObj.name];
-      if (spellFn) spellFn(item.player);
-    }
+    const spellFn = getSpellResolveEffect(item.cardObj.name);
+    if (spellFn) spellFn(item.player);
   }
 
   renderGame();
