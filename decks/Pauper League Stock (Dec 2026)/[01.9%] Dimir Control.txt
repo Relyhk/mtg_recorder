@@ -1,0 +1,34 @@
+9 Island
+4 Baleful Strix
+4 Contaminated Aquifer
+4 Counterspell
+4 Lórien Revealed
+4 Plunder the Trollshaws
+4 Preordain
+4 Snuff Out
+3 Murmuring Mystic
+3 Thorn of the Black Rose
+2 Bojuka Bog
+2 Campfire
+2 Cast Down
+2 Cut Down
+2 Ice Tunnel
+2 Spell Pierce
+1 Dispel
+1 Extract a Confession
+1 Lose Focus
+1 Suffocating Fumes
+1 Swamp
+
+Sideboard:
+4 Annul
+4 Blue Elemental Blast
+2 Arms of Hadar
+2 Hydroblast
+1 Dispel
+1 Nihil Spellbomb
+1 Relic of Progenitus
+
+TOKENS
+CT:
+Bird Illusion

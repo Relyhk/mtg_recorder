@@ -1,0 +1,29 @@
+4 Bramble Wurm
+4 Candy Trail
+4 Cast Down
+4 Expedition Map
+4 Giant's Boulder
+4 Lembas
+4 Urza's Mine
+4 Urza's Power Plant
+4 Urza's Tower
+3 Bonder's Ornament
+3 Mulldrifter
+3 Prophetic Prism
+3 Relic of Progenitus
+2 Breath Weapon
+2 Crystal Grotto
+2 Ghostly Flicker
+2 Island
+2 Kaervek's Torch
+1 Bojuka Bog
+1 Haunted Fengraf
+
+Sideboard:
+3 Hydroblast
+2 Balustrade Spy
+2 Breath Weapon
+2 Coalition Honor Guard
+2 Pyroblast
+2 Tithing Blade
+2 Vandalblast

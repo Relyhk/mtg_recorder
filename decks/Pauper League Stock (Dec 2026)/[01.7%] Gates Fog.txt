@@ -1,0 +1,39 @@
+4 Eviscerator's Insight
+4 Explore
+4 Fanatical Offering
+4 Heap Gate
+4 Lembas
+4 Moment's Peace
+4 Weather the Storm
+3 Black Dragon Gate
+3 Golgari Rot Farm
+3 Ichor Wellspring
+3 Khalni Garden
+3 Manor Gate
+3 Swamp
+3 Tangle
+2 Bojuka Bog
+2 Crypt Rats
+2 Nihil Spellbomb
+1 Campfire
+1 Darkness
+1 Forest
+1 Respite
+1 Stream of Thought
+
+Sideboard:
+4 Blue Elemental Blast
+4 Red Elemental Blast
+2 Cut Down
+2 Heritage Reclamation
+1 Duress
+1 Faerie Macabre
+1 Murmuring Mystic
+
+TOKENS
+CT:
+Plant
+Bird Illusion
+NCT:
+Map
+Treasure

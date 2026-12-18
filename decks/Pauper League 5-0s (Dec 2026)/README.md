@@ -12,7 +12,7 @@ Tokens: taken from each card's Scryfall token links for main deck and sideboard.
 | [11.7%] Mono Red Madness.txt | Bong0411 | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-11-1311345) | none | 4 Tormod's Crypt | Blood (Voldaren Epicure) |
 | [10.7%] Dimir Faeries.txt | flower270 | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-12-0811345) | 2 Bojuka Bog | 2 Relic of Progenitus | none |
 | [07.8%] Mono-Blue Terror.txt | -Nicolo- | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-12-0411345) | none | 2 Tormod's Crypt | none |
-| [05.9%] Spy Combo.txt | nietoalcora | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-12-0411345) | none | 2 Nihil Spellbomb, 1 Faerie Macabre | Officer (Photosynthetic Physician); Eldrazi Spawn (Eldrazi Repurposer); Food (Generous Ent) |
+| [05.9%] Spy Combo.txt | supplied by Jeff (Dec 16; midrange build replacing nietoalcora's walls list) | Jeff | none | 2 Faerie Macabre | Food (Generous Ent) |
 | [05.0%] Mono Red Rally.txt | _Numsgil_ | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-12-0811345) | none | 4 Relic of Progenitus | Human Soldier (Rally at the Hornburg); Samurai (Experimental Synthesizer); Blood (Voldaren Epicure) |
 | [04.7%] Tron.txt | Lorenzo2000 | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-11-2211345) | 1 Bojuka Bog, 2 Soul-Guide Lantern | none | Eldrazi Spawn (Malevolent Rumble, Writhing Chrysalis); Food (Generous Ent) |
 | [04.2%] Boros Moxite.txt | viashinoperuano | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-11-2711345) | 2 Relic of Progenitus, 1 Bojuka Bog | 1 Relic of Progenitus | Robot (Melded Moxite); Clue (Thraben Inspector) |
@@ -35,6 +35,7 @@ Tokens: taken from each card's Scryfall token links for main deck and sideboard.
 | [00.9%] Jeskai Ephemerate.txt | kazuhiko | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-12-0511345) | 1 Dawnbringer Cleric, 1 Thraben Charm | 2 Relic of Progenitus | Bird Illusion (Murmuring Mystic) |
 | [00.6%] Gruul Ramp.txt | Cevdem | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-12-0811345) | none | 3 Relic of Progenitus | Eldrazi Spawn (Eldrazi Repurposer, Malevolent Rumble, Writhing Chrysalis); Treasure (Jewel Thief) |
 | [00.6%] Mono-Blue Faeries.txt | tedlyted | [Pauper League](https://www.mtgo.com/decklist/pauper-league-2026-11-2711345) | none | 4 Relic of Progenitus | none |
+| [00.7%] Monster Tron.txt | ovelha_aL | [Pauper League 2026-12-08](https://www.mtgo.com/decklist/pauper-league-2026-12-0811345) | 1 Bojuka Bog | 4 Rooftop Percher, 2 Relic of Progenitus | Eldrazi Spawn (Unfathomable Truths) |
 
 Notes:
 - Mono-White Aggro: MTGO lists "Darval, Whose Web Protects"; written as Spider-Man, Web-Slinger (same card) because the app's card database uses that name.
@@ -42,3 +43,5 @@ Notes:
 - Mono-Blue Terror is the Delver/Cryptic Serpent build; the Spellstutter/ninja Tolarian Terror list is filed as Mono-Blue Faeries.
 - No main-deck hate found in any 5-0 for: Mono Red Madness, Mono-Blue Terror, Spy Combo, Mono Red Rally, Elves, Bogles, Ruby Storm, Inside Out Combo, Familiars, Gruul Ramp, Mono-Blue Faeries. For those, the list with the heaviest sideboard hate was used.
 - Only one 5-0 in the sample for Bogles, Glintblade, Inside Out Combo, Grixis Control.
+- 2026-12-16: Spy Combo replaced at Jeff's request (the walls list was slower and lacked the midrange plan). Old file kept as decks/Spy Combo walls (replaced 2026-12-16).txt.bak (not in index.json).
+- Monster Tron (added 2026-12-18): the Maelstrom Colossus build. Only two Colossus 5-0s in leagues Nov 10 to Dec 16 (LuquetteCHQ Dec 5, ovelha_aL Dec 8); both run 1 main-deck Bojuka Bog, so the one with heavier sideboard hate was used. Its 0.7% label is its share of that 5-0 sample (2 of ~300), not an MTGGoldfish figure. The Dec 17 league page wouldn't load from MTGO.

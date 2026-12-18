@@ -1,0 +1,32 @@
+4 Ancient Stirrings
+4 Barrels of Blasting Jelly
+4 Boarding Party
+4 Bramble Wurm
+4 Expedition Map
+4 Giant's Boulder
+4 Maelstrom Colossus
+4 Unfathomable Truths
+4 Urza's Mine
+4 Urza's Power Plant
+4 Urza's Tower
+3 Annoyed Altisaur
+3 Brainstorm
+2 Breath Weapon
+2 Conduit Pylons
+2 Crop Rotation
+2 Forest
+1 Bojuka Bog
+1 Wooded Ridgeline
+
+Sideboard:
+4 Rooftop Percher
+2 Blue Elemental Blast
+2 Call Damage Control
+2 End the Festivities
+2 Relic of Progenitus
+2 Return to Dust
+1 Hydroblast
+
+TOKENS
+CT:
+Eldrazi Spawn

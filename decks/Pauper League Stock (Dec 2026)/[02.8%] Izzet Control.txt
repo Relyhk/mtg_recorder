@@ -1,0 +1,30 @@
+10 Snow-Covered Island
+4 Augur of Bolas
+4 Counterspell
+4 Galvanic Discharge
+4 Lórien Revealed
+4 Plunder the Trollshaws
+4 Preordain
+4 Skred
+4 Volatile Fjord
+3 Murmuring Mystic
+3 Snow-Covered Mountain
+3 Twinned Vision
+2 Breath Weapon
+2 Campfire
+2 Dispel
+2 Perilous Landscape
+1 Soul-Guide Lantern
+
+Sideboard:
+4 Pyroblast
+3 Annul
+2 Envelop
+2 Hydroblast
+2 Vandalblast
+1 Blue Elemental Blast
+1 Soul-Guide Lantern
+
+TOKENS
+CT:
+Bird Illusion

@@ -1,0 +1,36 @@
+10 Swamp
+4 Cast Down
+4 Defile
+4 Eviscerator's Insight
+4 Fanatical Offering
+4 Ichor Wellspring
+4 Khalni Garden
+3 Campfire
+3 Crypt Rats
+3 Nihil Spellbomb
+3 Troll of Khazad-dûm
+2 Desert
+2 Lembas
+2 Mycosynth Wellspring
+2 Tithing Blade
+1 Bojuka Bog
+1 Forest
+1 Sagu Wildling
+1 Snuff Out
+1 Toxin Analysis
+1 Witch's Cottage
+
+Sideboard:
+3 Rancid Earth
+3 Troublemaker Ouphe
+3 Weather the Storm
+2 Drown in Sorrow
+2 Duress
+2 Faerie Macabre
+
+TOKENS
+CT:
+Plant
+NCT:
+Map
+Clue
