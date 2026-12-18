@@ -4,11 +4,12 @@
 4 Scrapwork Mutt
 4 Molten Gatekeeper
 4 Town Greeter
-4 Circle of the Land Druid
+3 Circle of the Land Druid
 4 Generous Ent
-3 Gnaw to the Bone
+2 Gnaw to the Bone
 4 Dread Return
 4 Malevolent Rumble
+2 Winding Way
 3 Holdout Settlement
 3 Survivors' Encampment
 1 Haunted Mire
@@ -17,12 +18,14 @@
 4 Khalni Garden
 
 Sideboard:
-4 Ancient Grudge
-1 Gnaw To The Bone
-3 Rotten Reunion
-4 Fang Dragon
-2 Ray Of Revelation
-1 Flaring Pain
+3 Ancient Grudge
+1 Gnaw to the Bone
+1 Moment's Peace
+2 Masked Vandal
+3 Fang Dragon
+1 Faerie Macabre
+2 Rotten Reunion
+2 Winding Way
 
 TOKENS
 CT:
