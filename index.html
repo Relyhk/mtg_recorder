@@ -43888,10 +43888,14 @@ function getDredgeNumber(name) {
   return DREDGE_CARDS[name] || DREDGE_CARDS[normalizeCardName(name)] || 0;
 }
 
-// Get dredge-eligible cards in a player's graveyard
+// Get dredge-eligible cards in a player's graveyard (only if library can pay the cost)
 function getDredgeOptions(player) {
-  const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-  return gy.filter(c => getDredgeNumber(c.name) > 0);
+  const gy  = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+  const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
+  return gy.filter(c => {
+    const n = getDredgeNumber(c.name);
+    return n > 0 && lib.length >= n;
+  });
 }
 
 // Mill N cards from library to graveyard, returning array of milled card objects.
@@ -44151,6 +44155,64 @@ const SPELL_RESOLVE_EFFECTS = {
     if (player === 'hero') { state.heroLife += lifeGain; }
     else { state.oppLife += lifeGain; }
     logEvent(`Gnaw to the Bone: gain ${lifeGain} life (${creatureCount} creatures in GY)`);
+  },
+  'Winding Way': function(player) {
+    const lib  = player === 'hero' ? state.heroLibrary : state.oppLibrary;
+    const gy   = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+    const hand = player === 'hero' ? state.heroHand : state.oppHand;
+
+    // Reveal top 4
+    const revealed = [];
+    for (let i = 0; i < 4; i++) {
+      if (lib.length === 0) break;
+      const name = lib.shift();
+      const card = makeCard(name);
+      const autoZone = getCardCastableZone(card.name);
+      if (autoZone === 'graveyard') card.castableFrom = 'graveyard';
+      revealed.push(card);
+    }
+    if (revealed.length === 0) {
+      logEvent('Winding Way: library empty, nothing revealed');
+      return;
+    }
+
+    const revNames = revealed.map(c => c.name).join(', ');
+
+    // Count creatures and lands among revealed
+    const creatures = revealed.filter(c => getCardType(c.name) === 'Creature');
+    const lands     = revealed.filter(c => getCardType(c.name) === 'Land');
+
+    // Prompt user to choose creature or land
+    const choice = prompt(
+      `Winding Way reveals ${revealed.length}: ${revNames}\n\n` +
+      `Creatures (${creatures.length}): ${creatures.map(c => c.name).join(', ') || '(none)'}\n` +
+      `Lands (${lands.length}): ${lands.map(c => c.name).join(', ') || '(none)'}\n\n` +
+      `Choose type — 1 = Creature, 2 = Land:`,
+      creatures.length >= lands.length ? '1' : '2'
+    );
+
+    let chosenType, chosenLabel;
+    if (choice === '2') {
+      chosenType = 'Land';
+      chosenLabel = 'land';
+    } else {
+      chosenType = 'Creature';
+      chosenLabel = 'creature';
+    }
+
+    const toHand = revealed.filter(c => getCardType(c.name) === chosenType);
+    const toGY   = revealed.filter(c => getCardType(c.name) !== chosenType);
+
+    // Put chosen type in hand, rest in GY
+    for (const c of toHand) {
+      c.castableFrom = null;
+      hand.push(c);
+    }
+    for (const c of toGY) gy.push(c);
+
+    const handNames = toHand.map(c => c.name).join(', ') || '(none)';
+    const gyNames   = toGY.map(c => c.name).join(', ') || '(none)';
+    logEvent(`Winding Way (${chosenLabel}): reveals ${revealed.length}: ${revNames} → hand: ${handNames}, GY: ${gyNames}`);
   },
 };
 
@@ -47194,6 +47256,22 @@ function reconstructStateAtTurn(game, targetTurn) {
     for (const m of hlMatches) rs.heroLife += parseInt(m[1]);
     const olMatches = [...ev.text.matchAll(/\(OL([+-]\d+)\)/g)];
     for (const m of olMatches) rs.oppLife += parseInt(m[1]);
+
+    // Pre-process: Winding Way reveal descriptions contain commas and → separators
+    const windingMatch = ev.text.match(/^Winding Way \([^)]+\): reveals \d+:.+→ hand:\s*(.*?),?\s*GY:\s*(.*)$/i);
+    if (windingMatch) {
+      const handStr = windingMatch[1].trim();
+      const gyStr   = windingMatch[2].trim();
+      const hand = ev.player === 'hero' ? rs.heroHand : rs.oppHand;
+      const gy   = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
+      if (handStr && handStr !== '(none)') {
+        for (const cn of handStr.split(',').map(s => s.trim()).filter(Boolean)) hand.push(cn);
+      }
+      if (gyStr && gyStr !== '(none)') {
+        for (const cn of gyStr.split(',').map(s => s.trim()).filter(Boolean)) { if (!isToken(cn)) gy.push(cn); }
+      }
+      continue;
+    }
 
     // Pre-process: mill descriptions contain commas between milled card names
     // that would be incorrectly split as separate actions. Handle them here.
