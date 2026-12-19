@@ -43538,6 +43538,23 @@ function checkSpecificTriggers(event, ...args) {
 function applyTriggerResolveEffect(item) {
   if (item.isCard) return; // only for non-card ability triggers
 
+  // Unearth exile trigger — exile the unearthed creature from battlefield
+  if (item.unearthExileCardId) {
+    const bf = item.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+    const ex = item.player === 'hero' ? state.heroExile : state.oppExile;
+    const idx = bf.findIndex(c => c.id === item.unearthExileCardId);
+    if (idx !== -1) {
+      const card = bf.splice(idx, 1)[0];
+      card.unearthed = false;
+      card.tapped = false;
+      if (!card.isToken) {
+        ex.push(card);
+        logEvent(`${card.name} exiled (unearth end step)`);
+      }
+    }
+    return;
+  }
+
   // Check for rummage/loot ETB effects (e.g. "Melded Moxite ETB", "Bitter Reunion ETB")
   if (item.name && item.name.endsWith(' ETB')) {
     const cardName = item.name.replace(/ ETB$/, '');
@@ -44161,6 +44178,17 @@ const SPELL_RESOLVE_EFFECTS = {
     const gy   = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
     const hand = player === 'hero' ? state.heroHand : state.oppHand;
 
+    // Choose creature or land BEFORE revealing (per card text)
+    const choice = prompt('Winding Way — choose type before reveal:\n1 = Creature\n2 = Land', '1');
+    let chosenType, chosenLabel;
+    if (choice === '2') {
+      chosenType = 'Land';
+      chosenLabel = 'land';
+    } else {
+      chosenType = 'Creature';
+      chosenLabel = 'creature';
+    }
+
     // Reveal top 4
     const revealed = [];
     for (let i = 0; i < 4; i++) {
@@ -44172,34 +44200,11 @@ const SPELL_RESOLVE_EFFECTS = {
       revealed.push(card);
     }
     if (revealed.length === 0) {
-      logEvent('Winding Way: library empty, nothing revealed');
+      logEvent(`Winding Way (${chosenLabel}): library empty, nothing revealed`);
       return;
     }
 
     const revNames = revealed.map(c => c.name).join(', ');
-
-    // Count creatures and lands among revealed
-    const creatures = revealed.filter(c => getCardType(c.name) === 'Creature');
-    const lands     = revealed.filter(c => getCardType(c.name) === 'Land');
-
-    // Prompt user to choose creature or land
-    const choice = prompt(
-      `Winding Way reveals ${revealed.length}: ${revNames}\n\n` +
-      `Creatures (${creatures.length}): ${creatures.map(c => c.name).join(', ') || '(none)'}\n` +
-      `Lands (${lands.length}): ${lands.map(c => c.name).join(', ') || '(none)'}\n\n` +
-      `Choose type — 1 = Creature, 2 = Land:`,
-      creatures.length >= lands.length ? '1' : '2'
-    );
-
-    let chosenType, chosenLabel;
-    if (choice === '2') {
-      chosenType = 'Land';
-      chosenLabel = 'land';
-    } else {
-      chosenType = 'Creature';
-      chosenLabel = 'creature';
-    }
-
     const toHand = revealed.filter(c => getCardType(c.name) === chosenType);
     const toGY   = revealed.filter(c => getCardType(c.name) !== chosenType);
 
@@ -44342,18 +44347,21 @@ function unearthActivate(card, player) {
   if (idx === -1) return;
   gy.splice(idx, 1);
   card.castableFrom = null;
-  card.unearthed = true;
   card.tapped = false;
   // Determine subzone based on card type
   const cardType = getCardType(card.name);
   card.subzone = cardType === 'Creature' ? 'creature' : 'other';
-  (player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
+  // Push to stack so opponent can respond before it enters
+  const stackItem = {
+    id: card.id,
+    name: `Unearth ${card.name} (haste, exile at EOT)`,
+    player,
+    isCard: true,
+    cardObj: card,
+    unearth: true
+  };
+  state.stack.push(stackItem);
   logAction(`Unearth ${card.name} (haste, exile at EOT)`, player);
-  // Fire ETB triggers
-  addETBTrigger(card, player);
-  if (cardType === 'Creature') {
-    checkSpecificTriggers('creature_etb', card, player);
-  }
   renderGame();
 }
 
@@ -45243,23 +45251,20 @@ function advancePhase(doRender = true) {
     state.blockerAssignments = [];
   }
 
-  // Exile unearthed creatures at beginning of end step
+  // Unearth exile triggers go on the stack at beginning of end step
   if (state.phase === 'et') {
     for (const p of ['hero', 'opp']) {
       const bf = p === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-      const ex = p === 'hero' ? state.heroExile : state.oppExile;
-      const toExile = bf.filter(c => c.unearthed);
-      for (const card of toExile) {
-        const idx = bf.findIndex(c => c.id === card.id);
-        if (idx !== -1) {
-          bf.splice(idx, 1);
-          card.unearthed = false;
-          card.tapped = false;
-          if (!card.isToken) {
-            ex.push(card);
-            logEvent(`${card.name} exiled (unearth end step)`);
-          }
-        }
+      const unearthed = bf.filter(c => c.unearthed);
+      for (const card of unearthed) {
+        state.stack.push({
+          id: state.nextId++,
+          name: `Unearth exile — ${card.name}`,
+          player: p,
+          isCard: false,
+          cardObj: null,
+          unearthExileCardId: card.id
+        });
       }
     }
   }
@@ -45646,6 +45651,7 @@ function resolveStackItem(id, destination) {
       const etb = getCardETBTapped(card.name);
       if (etb === 'T') card.tapped = true;
       if (item.entersTapped) card.tapped = true;
+      if (item.unearth) card.unearthed = true;
       (item.player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
       addETBTrigger(card, item.player);
       if (getCardType(card.name) === 'Creature') {
@@ -45689,6 +45695,7 @@ function resolveAndLog(id, destination) {
       const etb = getCardETBTapped(card.name);
       if (etb === 'T') card.tapped = true;
       if (item.entersTapped) card.tapped = true;
+      if (item.unearth) card.unearthed = true;
       (item.player === 'hero' ? state.heroBattlefield : state.oppBattlefield).push(card);
       addETBTrigger(card, item.player);
       if (getCardType(card.name) === 'Creature') {
