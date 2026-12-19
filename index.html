@@ -35358,10 +35358,11 @@ function renderCombat() {
     return;
   }
   zone.classList.add('active');
-  // Show Attack All button only when there are untapped creatures that haven't attacked
+  // Show Attack All button only when active player has untapped creatures that haven't attacked
   if (attackAllBtn) {
-    const heroCreatures = state.heroBattlefield.filter(c => c.subzone === 'creature' && !c.tapped && !c.morphed);
-    const unattacked = heroCreatures.filter(c => !state.attackers.some(a => a.cardId === c.id));
+    const activeBf = state.activePlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+    const availableCreatures = activeBf.filter(c => c.subzone === 'creature' && !c.tapped && !c.morphed);
+    const unattacked = availableCreatures.filter(c => !state.attackers.some(a => a.cardId === c.id));
     attackAllBtn.style.display = unattacked.length > 0 ? 'inline-block' : 'none';
   }
   if (state.attackers.length === 0) {
@@ -37358,8 +37359,8 @@ function attackWithCreature(card, player) {
 }
 
 function attackWithAll() {
-  const player = 'hero';
-  const bf = state.heroBattlefield;
+  const player = state.activePlayer;
+  const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
   const creatures = bf.filter(c => c.subzone === 'creature' && !c.tapped && !c.morphed &&
     !state.attackers.some(a => a.cardId === c.id));
   if (creatures.length === 0) return;
