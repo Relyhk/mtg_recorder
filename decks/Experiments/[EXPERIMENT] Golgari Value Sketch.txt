@@ -1,10 +1,10 @@
 4 Lotleth Giant
 4 Stinkweed Imp
 4 Satyr Wayfinder
-4 Ceti Eel
+2 Ceti Eel
 4 HYDRA Troopers
-3 Scrapwork Mutt
-2 Chitin Gravestalker
+4 Scrapwork Mutt
+3 Chitin Gravestalker
 4 Town Greeter
 4 Generous Ent
 2 Gnaw to the Bone
