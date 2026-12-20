@@ -1,17 +1,16 @@
 4 Town Greeter
 4 Satyr Wayfinder
 4 HYDRA Troopers
-3 Evolution Witness
-2 Bannerhide Krushok
+1 Evolution Witness
 4 Ceti Eel
-2 Oroku Saki, Shredder Rising
-1 Bebop, Warthog Warrior
 4 Chitin Gravestalker
 4 Troll of Khazad-dûm
 4 Generous Ent
 2 Lotleth Giant
 4 Dread Return
 2 Gnaw to the Bone
+4 Malevolent Rumble
+3 Winding Way
 4 Haunted Mire
 5 Forest
 5 Swamp
@@ -22,5 +21,6 @@ Sideboard:
 TOKENS
 CT:
 Villain
+Eldrazi Spawn
 NCT:
 Food
