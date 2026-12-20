@@ -1,20 +1,19 @@
-4 Town Greeter
+4 Lotleth Giant
+4 Stinkweed Imp
 4 Satyr Wayfinder
-4 HYDRA Troopers
-1 Evolution Witness
 4 Ceti Eel
-4 Chitin Gravestalker
-4 Troll of Khazad-dûm
+4 HYDRA Troopers
+3 Chitin Gravestalker
+4 Town Greeter
 4 Generous Ent
-2 Lotleth Giant
-4 Dread Return
 2 Gnaw to the Bone
+4 Dread Return
 4 Malevolent Rumble
-3 Winding Way
-4 Haunted Mire
+3 Holdout Settlement
+3 Survivors' Encampment
+2 Haunted Mire
 5 Forest
-5 Swamp
-2 Jungle Hollow
+4 Khalni Garden
 
 Sideboard:
 
@@ -22,5 +21,6 @@ TOKENS
 CT:
 Villain
 Eldrazi Spawn
+Plant
 NCT:
 Food
