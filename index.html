@@ -37408,7 +37408,7 @@ function blockWithCreature(blocker, blockerPlayer, attackerCardId, attackerName)
     logAction(`Block ${attackerName} with ${displayName}`, blockerPlayer);
   }
 
-  state.blockerAssignments.push({ attackerCardId, attackerName, blockerName: displayName, blockerPlayer });
+  state.blockerAssignments.push({ attackerCardId, attackerName, blockerCardId: blocker.id, blockerName: displayName, blockerPlayer });
   renderGame();
 }
 
@@ -37797,12 +37797,72 @@ function advancePhase(doRender = true) {
 
   // Combat damage auto-calculation when moving to m2
   if (state.phase === 'm2' && state.attackers.length > 0) {
-    // Find unblocked attackers
+    const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
+    const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
+    const deaths = []; // {card, player} to move to GY after all damage
+
+    // --- Blocked combat: attacker vs blocker(s) ---
+    const blockedAttackerIds = [...new Set(state.blockerAssignments.map(b => b.attackerCardId))];
+    for (const attackerCardId of blockedAttackerIds) {
+      const attackerInfo = state.attackers.find(a => a.cardId === attackerCardId);
+      if (!attackerInfo) continue;
+      const atkBf = attackerInfo.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+      const attackerCard = atkBf.find(c => c.id === attackerCardId);
+      if (!attackerCard) continue;
+      const atkPT = getEffectivePT(attackerCard);
+
+      const blockers = state.blockerAssignments.filter(b => b.attackerCardId === attackerCardId);
+      let totalDamageToAttacker = 0;
+
+      // Gather blocker info
+      const blockerCards = [];
+      for (const b of blockers) {
+        const blkBf = b.blockerPlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+        const blockerCard = blkBf.find(c => c.id === b.blockerCardId);
+        if (!blockerCard) continue;
+        const blkPT = getEffectivePT(blockerCard);
+        blockerCards.push({ card: blockerCard, player: b.blockerPlayer, pt: blkPT });
+        if (blkPT) totalDamageToAttacker += blkPT.p;
+      }
+
+      if (blockerCards.length === 1) {
+        // Single blocker: auto-calculate
+        const blk = blockerCards[0];
+        if (atkPT && blk.pt && atkPT.p >= blk.pt.t) {
+          deaths.push({ card: blk.card, player: blk.player });
+        }
+      } else if (blockerCards.length > 1) {
+        // Multiple blockers: let user pick which die
+        const opts = blockerCards.map((b, i) => {
+          const ptStr = b.pt ? ` (${b.pt.p}/${b.pt.t})` : '';
+          return `${i}: ${b.card.name}${ptStr}`;
+        }).join('\n');
+        const atkStr = atkPT ? ` (${atkPT.p}/${atkPT.t})` : '';
+        const picks = prompt(
+          `${attackerInfo.name}${atkStr} is blocked by multiple creatures:\n${opts}\n\nEnter numbers of blockers that die (comma-separated), or leave empty for none:`,
+          ''
+        );
+        if (picks !== null && picks.trim() !== '') {
+          const indices = picks.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n));
+          for (const idx of indices) {
+            if (idx >= 0 && idx < blockerCards.length) {
+              deaths.push({ card: blockerCards[idx].card, player: blockerCards[idx].player });
+            }
+          }
+        }
+      }
+
+      // Check if attacker dies (total blocker power vs attacker toughness)
+      if (atkPT && totalDamageToAttacker >= atkPT.t) {
+        deaths.push({ card: attackerCard, player: attackerInfo.player });
+      }
+    }
+
+    // --- Unblocked combat: damage to defending player ---
     const unblocked = state.attackers.filter(a =>
       !state.blockerAssignments.some(b => b.attackerCardId === a.cardId)
     );
     if (unblocked.length > 0) {
-      // Calculate total unblocked power
       let totalDamage = 0;
       const damageDetails = [];
       for (const a of unblocked) {
@@ -37815,8 +37875,6 @@ function advancePhase(doRender = true) {
           damageDetails.push(`${a.name} (${power})`);
         }
       }
-      const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
-      const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
       if (totalDamage > 0) {
         const adjusted = prompt(
           `Deal combat damage? Unblocked:\n${damageDetails.join('\n')}\n\nTotal damage to ${defLabel}: ${totalDamage}\n\nAdjust if needed (trample, etc.) or OK to confirm:`,
@@ -37835,6 +37893,24 @@ function advancePhase(doRender = true) {
         }
       }
     }
+
+    // --- Move dead creatures to graveyard ---
+    if (deaths.length > 0) {
+      // Confirm deaths with user (they may want to adjust for pump spells, etc.)
+      const deathList = deaths.map(d => `${d.card.name} (${d.player === 'hero' ? 'Hero' : 'Opp'})`).join('\n');
+      const confirmDeaths = confirm(`Creatures that die in combat:\n${deathList}\n\nProceed?`);
+      if (confirmDeaths) {
+        for (const d of deaths) {
+          // Check card is still on battlefield (might have been removed by earlier death trigger)
+          const bf = d.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+          if (bf.find(c => c.id === d.card.id)) {
+            logAction(`${d.card.name} dies in combat`, d.player);
+            moveCard(d.card, d.player, 'battlefield', d.player, 'graveyard');
+          }
+        }
+      }
+    }
+
     // Clear declared attackers when combat ends
     state.attackers = [];
     state.blockerAssignments = [];
