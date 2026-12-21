@@ -1,0 +1,4 @@
+# Cards to track until they can be played on MTGO.
+# One card name per line, spelled as on Scryfall. Lines starting with # are ignored.
+# Every card in the decks/ folder is checked too, so a card that's already in a
+# decklist doesn't need to be listed here.
