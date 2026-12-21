@@ -36819,33 +36819,19 @@ const ETB_AUTO_EFFECTS = {
         createToken('Villain', player, { tapped: true });
         logAction('HYDRA Troopers creates a tapped 2/1 Villain token with menace', player);
       } else {
-        const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
-        const graveyard = gy;
-        const milled = [];
-        for (let i = 0; i < 2 && lib.length > 0; i++) {
-          const c = lib.pop();
-          graveyard.push(c);
-          autoCastableFlag(c, 'graveyard');
-          milled.push(c.name);
-        }
-        logAction(`HYDRA Troopers mills ${milled.join(', ')}`, player);
+        // Library holds card names; millCards takes from the top and makes card objects
+        const milled = millCards(player, 2).map(c => c.name);
+        logAction(`HYDRA Troopers mills ${milled.join(', ') || 'nothing (library empty)'}`, player);
       }
     }
   },
   'Ceti Eel': {
     description: 'Mill 2, then +1/+1 counter for each artifact/creature in GY',
-    onResolve: function(player) {
-      const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
+    onResolve: function(player, item) {
       const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
       const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-      // Mill 2
-      const milled = [];
-      for (let i = 0; i < 2 && lib.length > 0; i++) {
-        const c = lib.pop();
-        gy.push(c);
-        autoCastableFlag(c, 'graveyard');
-        milled.push(c.name);
-      }
+      // Mill 2 (library holds card names; millCards takes from the top and makes card objects)
+      const milled = millCards(player, 2).map(c => c.name);
       if (milled.length > 0) {
         logAction(`Ceti Eel mills ${milled.join(', ')}`, player);
       }
@@ -36856,7 +36842,8 @@ const ETB_AUTO_EFFECTS = {
       }).length;
       // Add +1/+1 counters to Ceti Eel on battlefield
       if (eligibleCount > 0) {
-        const eel = bf.find(c => c.name === 'Ceti Eel' || normalizeCardName(c.name) === 'Ceti Eel');
+        // The Eel whose trigger this is (falls back to any Ceti Eel)
+        const eel = (item && bf.find(c => c.id === item.sourceCardId)) || bf.find(c => normalizeCardName(c.name) === 'Ceti Eel');
         if (eel) {
           if (!eel.counters) eel.counters = {};
           eel.counters['+1/+1'] = (eel.counters['+1/+1'] || 0) + eligibleCount;
