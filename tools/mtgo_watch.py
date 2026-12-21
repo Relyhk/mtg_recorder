@@ -55,12 +55,13 @@ def get(url):
         except urllib.error.HTTPError as e:
             if e.code == 404:  # search with no matches
                 return {"data": []}
-            if attempt == 3:
+            if attempt == 3 or e.code not in (429, 500, 502, 503, 504):
                 raise
+            time.sleep(int(e.headers.get("Retry-After") or 0))
         except urllib.error.URLError:
             if attempt == 3:
                 raise
-        time.sleep(2 ** attempt)
+        time.sleep(2 ** (attempt + 1))
 
 
 def search(query):
@@ -69,7 +70,7 @@ def search(query):
     url = "https://api.scryfall.com/cards/search?unique=cards&q=" + urllib.parse.quote(query)
     while url:
         data = get(url)
-        time.sleep(0.12)  # Scryfall asks for 50-100 ms between requests
+        time.sleep(0.6)  # Scryfall allows about 2 search requests a second
         for card in data.get("data", []):
             names.add(card["name"].lower())
             for face in card.get("card_faces", []):
