@@ -43,4 +43,4 @@ Notes:
 - Izzet Control covers the Skred / Galvanic Discharge / Counterspell decks (Twinned Vision and Quick Study builds).
 - Simic Sojourners (Esper Sojourners, Make It So, Vizier of Tumbling Sands) is new: 5 5-0s, all Dec 11 to 17. The name is mine.
 - Typicality below ~0.95 means the archetype has no settled list (White Aggro, Turbo Fog, Ephemerate Tron, Tron, Familiars); treat those picks as one representative build.
-- Previous gauntlets are kept: "Pauper League 5-0s (Dec 2026)" (worst-case graveyard hate) and "Pauper League Average Decks".
+- This is the only gauntlet in the app. The previous ones ("Pauper League 5-0s (Dec 2026)" and "Pauper League Average Decks") were removed on 2026-12-21; they remain in git history.
