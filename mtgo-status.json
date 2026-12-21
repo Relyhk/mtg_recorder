@@ -1,5 +1,13 @@
 {
-  "checked": "2026-12-21",
-  "cards": {},
+  "cards": {
+    "Ceti Eel": {
+      "online": false,
+      "decks": [
+        "Experiments/[EXPERIMENT] Golgari Value Sketch.txt"
+      ],
+      "watchlist": true,
+      "first_seen_paper_only": "2026-12-21"
+    }
+  },
   "not_on_scryfall": []
 }

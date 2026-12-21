@@ -2,3 +2,4 @@
 # One card name per line, spelled as on Scryfall. Lines starting with # are ignored.
 # Every card in the decks/ folder is checked too, so a card that's already in a
 # decklist doesn't need to be listed here.
+Ceti Eel   # Star Trek Commander (Nov 2026), waiting on the MTGO commander backlog

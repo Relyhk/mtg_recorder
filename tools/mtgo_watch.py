@@ -2,8 +2,10 @@
 """Track cards that can't be played on MTGO yet.
 
 Checks every card in decks/**/*.txt plus the names in mtgo-watchlist.txt
-against Scryfall. A card counts as "on MTGO" once Scryfall lists any printing
-of it on MTGO (search operator in:mtgo). Results go to mtgo-status.json.
+against Scryfall. A card counts as "on MTGO" once any printing of it has an MTGO
+catalog id on Scryfall (mtgo_id). Scryfall's "games"/in:mtgo field is not
+enough: Commander precon sets waiting in the MTGO backlog (e.g. Star Trek
+Commander) are listed as MTGO games before the cards exist online. Results go to mtgo-status.json.
 
 Prints a Markdown report of cards that reached MTGO since the last run to
 the file named by --report (empty file if none), so the workflow can open
@@ -65,18 +67,23 @@ def get(url):
 
 
 def search(query):
-    """All oracle cards matching a Scryfall query, as a set of names (and face names)."""
-    names = set()
-    url = "https://api.scryfall.com/cards/search?unique=cards&q=" + urllib.parse.quote(query)
+    """Every printing matching a Scryfall query.
+
+    Returns (names, online): all card and face names seen, and the names
+    with at least one printing that has an MTGO id. Names are lowercased.
+    """
+    names, online = set(), set()
+    url = "https://api.scryfall.com/cards/search?unique=prints&q=" + urllib.parse.quote(query)
     while url:
         data = get(url)
         time.sleep(0.6)  # Scryfall allows about 2 search requests a second
         for card in data.get("data", []):
-            names.add(card["name"].lower())
-            for face in card.get("card_faces", []):
-                names.add(face["name"].lower())
+            card_names = {card["name"].lower()} | {f["name"].lower() for f in card.get("card_faces", [])}
+            names |= card_names
+            if card.get("mtgo_id") or card.get("mtgo_foil_id"):
+                online |= card_names
         url = data.get("next_page")
-    return names
+    return names, online
 
 
 def exact_or(names):
@@ -90,13 +97,14 @@ def main():
 
     decks = deck_cards()
     watch = watchlist_cards()
-    names = sorted(set(decks) | set(watch), key=str.lower)
+    basics = {"plains", "island", "swamp", "mountain", "forest", "wastes"}
+    names = sorted((set(decks) | set(watch)) - {n for n in decks if n.lower() in basics}, key=str.lower)
 
     exists, online = set(), set()
     for i in range(0, len(names), 30):
-        chunk = exact_or(names[i:i + 30])
-        exists |= search(chunk)
-        online |= search("in:mtgo " + chunk)
+        found, found_online = search(exact_or(names[i:i + 30]))
+        exists |= found
+        online |= found_online
 
     old = {}
     if os.path.exists(STATUS):
@@ -127,7 +135,7 @@ def main():
         cards[n] = entry
 
     with open(STATUS, "w", encoding="utf-8") as f:
-        json.dump({"checked": today, "cards": cards, "not_on_scryfall": unknown}, f, indent=2, ensure_ascii=False)
+        json.dump({"cards": cards, "not_on_scryfall": unknown}, f, indent=2, ensure_ascii=False)
         f.write("\n")
 
     with open(args.report, "w", encoding="utf-8") as f:
