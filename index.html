@@ -5804,7 +5804,7 @@ const CARD_TYPES = {
   "Ceta Disciple": "Creature|U",
   "Ceta Sanctuary": "Enchantment|U",
   "Cetavolver": "Creature|U",
-  "Ceti Eel": "Creature|B",
+  "Ceti Eel": "Creature|B|E",
   "Chain Assassination": "Instant|B",
   "Chain Devil": "Creature|B",
   "Chain Lightning": "Sorcery|R",
@@ -36096,7 +36096,12 @@ function applyTriggerResolveEffect(item) {
     // Check for auto ETB effects (Generous Ent, Lotleth Giant, Khalni Garden, etc.)
     const autoEffect = typeof getETBAutoEffect === 'function' ? getETBAutoEffect(cardName) : null;
     if (autoEffect) {
-      autoEffect.onResolve(item.player);
+      try {
+        autoEffect.onResolve(item.player);
+      } catch (e) {
+        console.error(`Auto ETB error for ${cardName}:`, e);
+        logAction(`${cardName} ETB effect error`, item.player);
+      }
       return;
     }
   }
@@ -36691,9 +36696,43 @@ const ETB_AUTO_EFFECTS = {
         for (let i = 0; i < 2 && lib.length > 0; i++) {
           const c = lib.pop();
           graveyard.push(c);
+          autoCastableFlag(c, 'graveyard');
           milled.push(c.name);
         }
         logAction(`HYDRA Troopers mills ${milled.join(', ')}`, player);
+      }
+    }
+  },
+  'Ceti Eel': {
+    description: 'Mill 2, then +1/+1 counter for each artifact/creature in GY',
+    onResolve: function(player) {
+      const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
+      const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+      const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+      // Mill 2
+      const milled = [];
+      for (let i = 0; i < 2 && lib.length > 0; i++) {
+        const c = lib.pop();
+        gy.push(c);
+        autoCastableFlag(c, 'graveyard');
+        milled.push(c.name);
+      }
+      if (milled.length > 0) {
+        logAction(`Ceti Eel mills ${milled.join(', ')}`, player);
+      }
+      // Count artifacts and creatures in GY (including just-milled cards)
+      const eligibleCount = gy.filter(c => {
+        const t = getCardType(c.name);
+        return t === 'Creature' || t === 'Artifact' || (t && t.includes('Artifact'));
+      }).length;
+      // Add +1/+1 counters to Ceti Eel on battlefield
+      if (eligibleCount > 0) {
+        const eel = bf.find(c => c.name === 'Ceti Eel' || normalizeCardName(c.name) === 'Ceti Eel');
+        if (eel) {
+          if (!eel.counters) eel.counters = {};
+          eel.counters['+1/+1'] = (eel.counters['+1/+1'] || 0) + eligibleCount;
+          logAction(`Ceti Eel gets ${eligibleCount} +1/+1 counter${eligibleCount !== 1 ? 's' : ''} (${eligibleCount} artifacts/creatures in GY)`, player);
+        }
       }
     }
   },
