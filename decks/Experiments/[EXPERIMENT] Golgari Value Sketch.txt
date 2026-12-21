@@ -1,10 +1,9 @@
-2 Lotleth Giant
+4 Lotleth Giant
 4 Stinkweed Imp
 4 Satyr Wayfinder
-4 Ceti Eel
-4 HYDRA Troopers
-3 Scrapwork Mutt
-3 Circle of the Land Druid
+4 Scrapwork Mutt
+4 Circle of the Land Druid
+4 Citi Eel
 4 Town Greeter
 4 Generous Ent
 3 Gnaw to the Bone
@@ -15,6 +14,7 @@
 2 Haunted Mire
 5 Forest
 4 Khalni Garden
+
 
 Sideboard:
 
