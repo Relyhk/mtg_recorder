@@ -39697,7 +39697,9 @@ function getActionsForCard(card, player, zone) {
     if (card.tapped) {
       actions.push({ label: 'Untap', fn: () => toggleTap(card, player) });
     } else {
-      actions.push({ label: 'Tap', fn: () => toggleTap(card, player) });
+      const colored = MANA_TAP_CREATURE.has(card.name) && !card.morphed;
+      if (colored) actions.push({ label: 'Tap: Colored mana (tap a creature)', fn: () => tapForColoredMana(card, player) });
+      actions.push({ label: colored && cardType === 'Land' ? 'Tap: Colorless mana' : 'Tap', fn: () => toggleTap(card, player) });
     }
     if (card.morphed) {
       actions.push({ label: `Flip: ${card.name}`, fn: () => flipMorph(card, player) });
@@ -39717,7 +39719,7 @@ function getActionsForCard(card, player, zone) {
     actions.push({ label: 'Return to Hand', fn: () => bounceCard(card, player) });
     actions.push({ label: 'Activated Ability', fn: () => activatedAbility(card, player) });
     actions.push({ label: 'Triggered Ability', fn: () => triggeredAbility(card, player) });
-    actions.push({ label: 'Mana Ability',      fn: () => manaAbility(card, player) });
+    if (!MANA_TAP_CREATURE.has(card.name)) actions.push({ label: 'Mana Ability',      fn: () => manaAbility(card, player) });
     if (state.phase === 'uk') {
       actions.push({ label: 'Upkeep Cost', fn: () => upkeepCost(card, player) });
     }
@@ -40329,49 +40331,34 @@ function triggeredAbility(card, player) {
   }, true);
 }
 
-// Lands whose mana ability requires tapping a creature you control
-const MANA_TAP_CREATURE = {
-  'Holdout Settlement': {
-    label: 'Tap a creature for mana (any color)',
-    filter: c => c.subzone === 'creature' && !c.tapped,
-  },
-  "Survivors' Encampment": {
-    label: 'Tap a creature for mana (any color)',
-    filter: c => c.subzone === 'creature' && !c.tapped,
-  },
-};
+// "{T}, Tap an untapped creature you control: Add one mana of any color."
+const MANA_TAP_CREATURE = new Set(['Holdout Settlement', "Survivors' Encampment", 'Jaspera Sentinel', 'Saruli Caretaker']);
+
+// Click the creature to tap (picked for you when there is only one)
+function tapForColoredMana(card, player) {
+  const step = {
+    label: `${card.name}: tap an untapped creature for colored mana`,
+    legal: (c, owner) => owner === player && isCreatureCard(c) && !c.tapped && c.id !== card.id,
+  };
+  if (legalTriggerPicks(step).length === 0) {
+    alert(`No untapped creature to tap for ${card.name}.`);
+    return;
+  }
+  chooseTriggerPicks([step], ([pick]) => {
+    if (!pick) return;
+    saveSnapshot();
+    card.tapped = true;
+    pick.card.tapped = true;
+    logAction(`${card.name} mana ability (colored, tapped ${pick.card.morphed ? 'Morph' : pick.card.name})`, player);
+    renderGame();
+  });
+}
 
 // "Whenever enchanted land is tapped for mana" triggers skip the stack, so they are
 // noted with the land's mana ability.
 const MANA_AURAS = { 'Fertile Ground': '+1 any', 'Market Festival': '+2 any', 'Utopia Sprawl': '+1 chosen color', 'Wild Growth': '+G' };
 
 function manaAbility(card, player) {
-  const tapCost = MANA_TAP_CREATURE[card.name];
-  if (tapCost) {
-    const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-    const eligible = bf.filter(tapCost.filter);
-    if (eligible.length === 0) {
-      alert(`No untapped creature to tap for ${card.name}.`);
-      return;
-    }
-    let choice;
-    if (eligible.length === 1) {
-      choice = 0;
-    } else {
-      const list = eligible.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
-      const input = prompt(`${tapCost.label}:\n${list}`, '1');
-      if (input === null) return;
-      choice = parseInt(input, 10) - 1;
-      if (isNaN(choice) || choice < 0 || choice >= eligible.length) return;
-    }
-    saveSnapshot();
-    const tapped = eligible[choice];
-    tapped.tapped = true;
-    card.tapped = true;
-    logAction(`${card.name} mana ability (tapped ${tapped.name})`, player);
-    renderGame();
-    return;
-  }
   saveSnapshot();
   const extra = [...state.heroBattlefield, ...state.oppBattlefield]
     .filter(c => c.attachedTo === card.id && MANA_AURAS[c.name]).map(c => `${MANA_AURAS[c.name]} ${c.name}`);
