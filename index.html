@@ -806,6 +806,8 @@ body {
 .targeting-annotation::placeholder { color: rgba(0,0,0,0.45); }
 .targeting-annotation.hidden { display: none; }
 
+body.targeting-active .stack-item { cursor: crosshair; outline: 1px dashed #c8a000; }
+body.targeting-active .stack-item button { pointer-events: none; opacity: 0.4; }
 body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed #c8a000; }
 
 /* Modal */
@@ -37056,6 +37058,19 @@ function targetFields(targets, annotation) {
   return { targets: refs, target: refs[0] || null, annotation: annotation || '' };
 }
 
+// Ref to something on the stack: zone 'stack', cardId is the stack item's id
+function makeStackRef(item) {
+  return { player: item.player, cardId: item.id, name: item.isCard ? item.cardObj.name : item.name,
+    zone: 'stack', zc: (item.cardObj && item.cardObj.zc) || 0 };
+}
+
+// The stack item a ref points at, or null if it has left the stack
+function getTargetStackItem(ref) {
+  if (!ref || ref.zone !== 'stack') return null;
+  const item = state.stack.find(s => s.id === ref.cardId);
+  return item && makeStackRef(item).zc === ref.zc ? item : null;
+}
+
 // The card a ref points at, or null if it has left that zone since (even if it came back)
 function getTargetCard(ref) {
   if (!ref || ref.cardId === null) return null;
@@ -37064,7 +37079,7 @@ function getTargetCard(ref) {
 }
 
 function targetStillLegal(ref) {
-  return !!ref && (ref.cardId === null || !!getTargetCard(ref));
+  return !!ref && (ref.cardId === null || !!getTargetCard(ref) || !!getTargetStackItem(ref));
 }
 
 // Target rules: each returns null if the ref is fine, or the reason it isn't.
@@ -37073,7 +37088,27 @@ const targetIsCreature = ref => {
   return card && isCreatureCard(card) ? null : 'must be a creature on the battlefield';
 };
 const targetIsPermanent = ref => ref.zone === 'battlefield' ? null : 'must be a permanent';
+// Unearthed cards and cards returning through a trigger sit on the stack but aren't spells
+const isSpellItem = item => !!item && item.isCard && !item.unearth && !item.entersTapped;
+const targetIsSpell = (what, pred = () => true) => ref => {
+  const item = getTargetStackItem(ref);
+  return isSpellItem(item) && pred(item.cardObj) ? null : `must be ${what} on the stack`;
+};
+const isType = (...types) => card => types.includes(getCardType(card.name));
+// Cards without a database entry (tokens, custom cards) count as any color
+const isColor = (name, color) => !getCardEntry(name) || cardColors(name).includes(color);
+
 const TARGET_RULES = {
+  spell: targetIsSpell('a spell'),
+  instantSpell: targetIsSpell('an instant', isType('Instant')),
+  sorcerySpell: targetIsSpell('a sorcery', isType('Sorcery')),
+  creatureSpell: targetIsSpell('a creature spell', isType('Creature')),
+  noncreatureSpell: targetIsSpell('a noncreature spell', card => getCardType(card.name) !== 'Creature'),
+  artifactOrEnchantmentSpell: targetIsSpell('an artifact or enchantment spell',
+    card => getCardType(card.name) === 'Enchantment' || isArtifactCard(card)),
+  spellOrPermanent: ref => (TARGET_RULES.spell(ref) && targetIsPermanent(ref)) ? 'must be a spell or a permanent' : null,
+  redSpellOrPermanent: ref => TARGET_RULES.spellOrPermanent(ref) || (isColor(ref.name, 'R') ? null : 'must be red'),
+  blueSpellOrPermanent: ref => TARGET_RULES.spellOrPermanent(ref) || (isColor(ref.name, 'U') ? null : 'must be blue'),
   any: ref => ref.cardId === null ? null : (targetIsCreature(ref) && 'must be a creature or player'),
   creature: targetIsCreature,
   permanent: targetIsPermanent,
@@ -37228,6 +37263,48 @@ const creatureDealsDamage = (sourceRule, targetRule, after) => ({
   },
 });
 
+// Counter the spell a ref points at, as part of a resolving spell or trigger
+function counterTarget(sourceName, ref) {
+  if (!ref) return;
+  if (!getTargetStackItem(ref)) { logEvent(`${sourceName}: ${ref.name} is no longer on the stack`); return; }
+  const item = removeUnresolved(ref.cardId);
+  logAction(`[${item.name} countered]`);
+}
+
+const counterSpell = rule => ({
+  steps: [{ rule, prompt: 'click a spell on the stack' }],
+  resolve: item => counterTarget(item.cardObj.name, item.target),
+});
+
+const counterUnlessPays = (rule, cost) => ({
+  ...counterSpell(rule),
+  resolve: item => {
+    if (!getTargetStackItem(item.target)) { counterTarget(item.cardObj.name, item.target); return; }
+    const who = item.target.player === 'hero' ? 'Hero' : 'Opp';
+    if (confirm(`${item.cardObj.name}: counter ${item.target.name}?\n\nOK = countered\nCancel = ${who} pays ${cost}`)) {
+      counterTarget(item.cardObj.name, item.target);
+    } else {
+      logEvent(`${who} pays ${cost} for ${item.target.name}`);
+    }
+  },
+});
+
+// Red/Blue Elemental Blast and friends: counter the spell or destroy the permanent, if it is that color
+const colorBlast = (rule, color) => ({
+  steps: [{ rule, prompt: 'click a spell on the stack or a permanent' }],
+  resolve: item => {
+    const ref = item.target;
+    const name = item.cardObj.name;
+    if (!ref) return;
+    if (!isColor(ref.name, color)) { logEvent(`${name}: no effect on ${ref.name}`); return; }
+    if (ref.zone === 'stack') { counterTarget(name, ref); return; }
+    const card = getTargetCard(ref);
+    if (!card) { logEvent(`${name}: ${ref.name} is gone`); return; }
+    logAction(`${card.name} dies`, ref.player);
+    moveCard(card, ref.player, 'battlefield', ref.player, 'graveyard');
+  },
+});
+
 const REANIMATE = { steps: [{ rule: 'yourGraveyardCreature', prompt: 'click a creature in your graveyard' }], resolve: reanimateTarget };
 
 // What each spell can target and what it does on resolution. Spells not listed keep the
@@ -37306,6 +37383,22 @@ const TARGETED_SPELLS = {
   'Fang Dragon': { resolve: (item, destination) => {
     if (destination === 'exile') dealDamage('Forktail Sweep', item.player, hitEachCreature(1, (c, p) => p !== item.player));
   } },
+
+  // Counterspells
+  'Counterspell':       counterSpell('spell'),
+  'Dispel':             counterSpell('instantSpell'),
+  'Envelop':            counterSpell('sorcerySpell'),
+  'Remove Soul':        counterSpell('creatureSpell'),
+  'Negate':             counterSpell('noncreatureSpell'),
+  'Annul':              counterSpell('artifactOrEnchantmentSpell'),
+  'Spell Pierce':       counterUnlessPays('noncreatureSpell', '{2}'),
+  'Bring the Ending':   counterUnlessPays('spell', '{2}'),
+  "It'll Quench Ya!":   counterUnlessPays('spell', '{2}'),
+  'Lose Focus':         counterUnlessPays('spell', '{2}'),
+  'Pyroblast':            colorBlast('spellOrPermanent', 'U'),
+  'Hydroblast':           colorBlast('spellOrPermanent', 'R'),
+  'Red Elemental Blast':  colorBlast('blueSpellOrPermanent', 'U'),
+  'Blue Elemental Blast': colorBlast('redSpellOrPermanent', 'R'),
 
   // Reanimation
   'Dread Return':   REANIMATE,
@@ -38569,6 +38662,11 @@ function renderStack() {
   [...state.stack].reverse().forEach(item => {
     const div = document.createElement('div');
     div.className = 'stack-item';
+    div.onclick = () => {
+      if (!targetingMode || targetingMode.cardCallback) return;
+      const ref = makeStackRef(item);
+      resolveTarget(ref.name, ref);
+    };
 
     const badge = document.createElement('span');
     badge.className = `stack-player-badge ${item.player}`;
@@ -38913,38 +39011,32 @@ function resolveAndLog(id, destination) {
   renderGame();
 }
 
-function fizzleStackItem(id) {
-  saveSnapshot();
+// Take an item off the stack without resolving it; its card goes to the graveyard (exile if flashed back)
+function removeUnresolved(id) {
   const idx = state.stack.findIndex(s => s.id === id);
-  if (idx === -1) return;
+  if (idx === -1) return null;
   const item = state.stack.splice(idx, 1)[0];
   if (item.isCard) {
-    if (item.flashback) {
-      autoCastableFlag(item.cardObj, 'exile');
-      (item.player === 'hero' ? state.heroExile : state.oppExile).push(item.cardObj);
-    } else {
-      autoCastableFlag(item.cardObj, 'graveyard');
-      (item.player === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(item.cardObj);
-    }
+    const zone = item.flashback ? 'exile' : 'graveyard';
+    item.cardObj.zc = (item.cardObj.zc || 0) + 1;
+    autoCastableFlag(item.cardObj, zone);
+    getZone(item.player, zone).push(item.cardObj);
   }
+  return item;
+}
+
+function fizzleStackItem(id) {
+  saveSnapshot();
+  const item = removeUnresolved(id);
+  if (!item) return;
   logEvent(`${item.name} fizzles`);
   renderGame();
 }
 
 function counterStackItem(id) {
   saveSnapshot();
-  const idx = state.stack.findIndex(s => s.id === id);
-  if (idx === -1) return;
-  const item = state.stack.splice(idx, 1)[0];
-  if (item.isCard) {
-    if (item.flashback) {
-      autoCastableFlag(item.cardObj, 'exile');
-      (item.player === 'hero' ? state.heroExile : state.oppExile).push(item.cardObj);
-    } else {
-      autoCastableFlag(item.cardObj, 'graveyard');
-      (item.player === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(item.cardObj);
-    }
-  }
+  const item = removeUnresolved(id);
+  if (!item) return;
   logAction(`[${item.name} countered]`);
   renderGame();
 }
@@ -40519,7 +40611,6 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
   if (a.match(/^.+ resolves$/)) return;
   if (a.match(/^.+ fizzles$/)) return;
-  if (a.match(/^\[.+countered\]$/)) return;
   if (a.match(/^.+ attacks?$/i)) return;
   if (a.match(/^Block /i)) return;
   if (a.match(/^.+ triggered$/)) return;
@@ -40529,6 +40620,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/^reveal /i) || a.match(/^reveals hand/i)) return; // "reveal X" / "reveals hand: ..."
   if (a.match(/^Flip /i)) return;                                // "Flip X" (morph flip)
   if (a.match(/^takes /i)) return;                               // "takes Monarch" (designation)
+  if (a.match(/^\w+ pays \{/)) return;                            // "Opp pays {2} for X"
+  if (a.match(/ (is gone|is no longer (on the stack|in the graveyard))$|: no effect on /)) return; // target vanished
   if (a.match(/ deals \d+ damage/)) return;                      // "Lightning Bolt deals 3 damage to X"
   if (a.match(/library empty/i)) return;                         // "X: library empty, nothing milled"
   if (a.match(/chose not to mill/i)) return;                     // "X: chose not to mill"
@@ -40544,6 +40637,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const otherGy = player === 'hero' ? rs.oppGraveyard : rs.heroGraveyard;
   const otherEx = player === 'hero' ? rs.oppExile : rs.heroExile;
   const otherHand = player === 'hero' ? rs.oppHand : rs.heroHand;
+
+  // [CARDNAME @ target countered]: a permanent spell was placed on the battlefield when it was cast
+  const counteredMatch = a.match(/^\[(.+?)(?: \(.*?\))*(?: @ .+)? countered\]$/);
+  if (counteredMatch) {
+    const cn = counteredMatch[1].trim();
+    if (removeBfCard(bf, cn)) gy.push(cn);
+    else if (removeBfCard(otherBf, cn)) otherGy.push(cn);
+    return;
+  }
 
   // draw CARDNAME
   const drawMatch = a.match(/^draw (.+?)(?:\s*\(.*\))?$/i);
