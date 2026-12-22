@@ -35860,9 +35860,11 @@ function renderZone(elementId, cards, player, zoneName, castableCards, hiddenHan
         ptBadge = `<span class="counter-badge pt-badge" style="background:#444;color:#888" title="P/T unknown — click to set">?/?</span>`;
       }
     }
+    const keywordBadges = zoneName === 'battlefield' && isCreatureCard(card)
+      ? getGrantedKeywords(card).map(k => `<span class="counter-badge" style="background:#47a;color:#fff" title="Gained from another effect or a condition">${escHtml(k)}</span>`).join('') : '';
     const damageBadge = zoneName === 'battlefield' && card.damage
       ? `<span class="counter-badge" style="background:#a33;color:#fff" title="Damage this turn">-${card.damage}</span>` : '';
-    const cardHtml = `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${zoneName}" onclick="cardClick(event, ${card.id}, '${player}', '${zoneName}')">${displayName}${badges}${enchantedBadge}${castableTag}${ratingBadge}${unearthBadge}${ptBadge}${damageBadge}</span>`;
+    const cardHtml = `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${zoneName}" onclick="cardClick(event, ${card.id}, '${player}', '${zoneName}')">${displayName}${badges}${enchantedBadge}${castableTag}${ratingBadge}${unearthBadge}${ptBadge}${keywordBadges}${damageBadge}</span>`;
     if (!hosted) return cardHtml;
     const attachHtml = hosted.map(a => {
       const aPlayer = state.heroBattlefield.find(c => c.id === a.id) ? 'hero' : 'opp';
@@ -36262,11 +36264,14 @@ function getBaseCreaturePT(name) {
   return pt ? { ...pt } : null;
 }
 
-// Get effective P/T for a card on the battlefield, integrating counters.
+// Get effective P/T for a card on the battlefield, integrating counters,
+// until-end-of-turn changes and static effects (STATIC_EFFECTS).
 // card.basePT can override the lookup (set via card menu for unknown creatures).
 function getEffectivePT(card) {
   let base = null;
-  if (card.basePT) {
+  if (card.morphed) {
+    base = { p: 2, t: 2 };
+  } else if (card.basePT) {
     base = { p: card.basePT.p, t: card.basePT.t };
   } else {
     base = getBaseCreaturePT(card.name);
@@ -36276,7 +36281,128 @@ function getEffectivePT(card) {
   const plus = counters['+1/+1'] || 0;
   const minus = counters['-1/-1'] || 0;
   const temp = card.tempPT || { p: 0, t: 0 }; // until end of turn
-  return { p: base.p + plus - minus + temp.p, t: base.t + plus - minus + temp.t };
+  const bonus = getStaticBonus(card);
+  return { p: base.p + plus - minus + temp.p + bonus.p, t: base.t + plus - minus + temp.t + bonus.t };
+}
+
+// ============================================================
+//  STATIC EFFECTS  (bonuses that apply only while a condition holds)
+// ============================================================
+// Worked out from the battlefield every time P/T is read and never stored, so a
+// bonus comes and goes with its condition and needs no undo or cleanup.
+// Covers the cards in decks/; add an entry when a new deck brings another one.
+//   affects(source, card, owner, cardOwner)  which creatures get it
+//   when(source, owner, card)                optional condition
+//   pt(source, owner, card)                  [power, toughness] bonus
+//   keywords                                 keywords granted, shown on the card
+const affectsSelf = (source, card) => source.id === card.id;
+const affectsHost = (source, card) => source.attachedTo === card.id;
+const affectsYourCreatures = (source, card, owner, cardOwner) => owner === cardOwner && isCreatureCard(card);
+
+// Permanents matching pred, other than the one with id exceptId. Face-down cards have no types but creature.
+const countPermanents = (players, pred, exceptId = null) =>
+  players.reduce((n, p) => n + getBattlefield(p).filter(c => c.id !== exceptId && pred(c)).length, 0);
+const faceUpArtifact = card => !card.morphed && isArtifactCard(card);
+const faceUpEnchantment = card => !card.morphed && isEnchantmentName(card.name);
+// A bestowed creature is an Aura, not a creature, while it is attached
+const unattachedCreature = card => isCreatureCard(card) && card.attachedTo == null;
+
+const attachedBonus = (p, t, keywords = []) => ({ affects: affectsHost, pt: () => [p, t], keywords });
+
+// Modified: it has a counter, Equipment, or an Aura its controller controls
+function isModified(card, owner) {
+  if (Object.values(card.counters || {}).some(n => n > 0)) return true;
+  return ['hero', 'opp'].some(p => getBattlefield(p).some(c => c.attachedTo === card.id &&
+    (p === owner || !isEnchantmentName(c.name))));
+}
+
+const STATIC_EFFECTS = {
+  // ---- on the creature itself ----
+  'Goblin Tomb Raider': { affects: affectsSelf, pt: () => [1, 0], keywords: ['haste'],
+    when: (source, owner) => countPermanents([owner], faceUpArtifact) > 0 },
+  'Magitek Infantry': { affects: affectsSelf, pt: () => [1, 0],
+    when: (source, owner) => countPermanents([owner], faceUpArtifact, source.id) > 0 },
+  'Leonardo, Big Brother': { affects: affectsSelf,
+    pt: (source, owner) => [countPermanents([owner], unattachedCreature, source.id), 0] },
+  'Skyward Spider': { affects: affectsSelf, keywords: ['flying'], when: isModified },
+
+  // ---- on your creatures ----
+  'Lumithread Field': { affects: affectsYourCreatures, pt: () => [0, 1] },
+
+  // ---- on the enchanted or equipped creature ----
+  'Ancestral Mask': { affects: affectsHost, pt: source => {
+    const n = 2 * countPermanents(['hero', 'opp'], faceUpEnchantment, source.id);
+    return [n, n];
+  } },
+  'Ethereal Armor': { affects: affectsHost, keywords: ['first strike'], pt: (source, owner) => {
+    const n = countPermanents([owner], faceUpEnchantment);
+    return [n, n];
+  } },
+  'Nyxborn Hydra': { affects: affectsHost, keywords: ['reach', 'trample'], pt: source => {
+    const n = (source.counters || {})['+1/+1'] || 0;
+    return [n, n];
+  } },
+  'Armadillo Cloak': attachedBonus(2, 2, ['trample']),
+  "Black Mage's Rod": attachedBonus(1, 0),
+  'Cartouche of Solidarity': attachedBonus(1, 1, ['first strike']),
+  'Hyena Umbra': attachedBonus(1, 1, ['first strike']),
+  'Lifelink': attachedBonus(0, 0, ['lifelink']),
+  'Mask of Law and Grace': attachedBonus(0, 0, ['pro-black', 'pro-red']),
+  'Ragged Short Spear': attachedBonus(2, 0),
+  'Rancor': attachedBonus(2, 0, ['trample']),
+  "Sentinel's Eyes": attachedBonus(1, 1, ['vigilance']),
+  'Shield of Duty and Reason': attachedBonus(0, 0, ['pro-green', 'pro-blue']),
+  'Solid Footing': attachedBonus(1, 1),
+};
+
+// Static effects applying to a battlefield card right now: [{ effect, source, owner }]
+function activeStaticEffects(card) {
+  const cardOwner = ['hero', 'opp'].find(p => getBattlefield(p).some(c => c.id === card.id));
+  if (!cardOwner) return [];
+  const active = [];
+  for (const owner of ['hero', 'opp']) {
+    for (const source of getBattlefield(owner)) {
+      const effect = !source.morphed && lookupCard(STATIC_EFFECTS, source.name);
+      if (!effect || !effect.affects(source, card, owner, cardOwner)) continue;
+      if (effect.when && !effect.when(source, owner, card)) continue;
+      active.push({ effect, source, owner });
+    }
+  }
+  return active;
+}
+
+function getStaticBonus(card) {
+  const bonus = { p: 0, t: 0 };
+  for (const { effect, source, owner } of activeStaticEffects(card)) {
+    if (!effect.pt) continue;
+    const [p, t] = effect.pt(source, owner, card);
+    bonus.p += p;
+    bonus.t += t;
+  }
+  return bonus;
+}
+
+// Keywords a card has gained from static effects or until end of turn (not its printed ones)
+function getGrantedKeywords(card) {
+  const granted = activeStaticEffects(card).flatMap(({ effect }) => effect.keywords || []);
+  return [...new Set([...granted, ...(card.tempKeywords || [])])];
+}
+
+// Creatures and tokens in decks/ with printed vigilance, which Solid Footing checks
+const VIGILANCE_CREATURES = new Set([
+  'Goliath Paladin', 'Imposing Vantasaur', 'Jewel Thief', 'Undergrowth Leopard', 'Warrior', 'Warrior Token',
+]);
+
+// P/T for combat damage, where p is the damage dealt: Solid Footing makes a
+// creature with vigilance assign damage equal to its toughness.
+function getCombatPT(card) {
+  const pt = getEffectivePT(card);
+  if (!pt) return null;
+  const hasVigilance = (!card.morphed && VIGILANCE_CREATURES.has(normalizeCardName(card.name)))
+    || getGrantedKeywords(card).includes('vigilance');
+  const usesToughness = hasVigilance && activeStaticEffects(card)
+    .some(({ source }) => normalizeCardName(source.name) === 'Solid Footing');
+  return usesToughness ? { p: pt.t, t: pt.t } : pt;
 }
 
 // ============================================================
@@ -37692,9 +37818,9 @@ function dealDamage(sourceName, player, hits, opts = {}) {
     logEvent(`${sourceName} deals ${amount} damage to ${target.name}`);
     damaged.push({ card, player: target.player, name: target.name });
   }
-  // Face-down cards are 2/2. Without P/T data the toughness is unknown, so ask anyway.
+  // Without P/T data the toughness is unknown, so ask anyway.
   const lethal = damaged.map(d => {
-    const pt = d.card.morphed ? { p: 2, t: 2 } : getEffectivePT(d.card);
+    const pt = getEffectivePT(d.card);
     return { ...d, toughness: pt ? pt.t : null };
   }).filter(d => d.toughness === null || d.card.damage >= d.toughness);
   if (lethal.length === 0) return;
@@ -37752,9 +37878,9 @@ const ARTIFACT_CREATURES_AND_LANDS = new Set([
   'Drossforge Bridge', 'Goldmire Bridge', 'Mistvault Bridge', 'Razortide Bridge', 'Rustvale Bridge', 'Silverbluff Bridge',
   'Slagwoods Bridge', 'Baleful Strix', 'Barkform Harvester', 'Clockwork Percussionist', 'Esper Sojourners', 'Frogmite',
   'Maelstrom Colossus', 'Magitek Infantry', 'Mechanized Ninja Cavalry', 'Molten Gatekeeper', 'Mukotai Ambusher',
-  'Myr Enforcer', 'Page, Loose Leaf', 'Refurbished Familiar', 'Scrapwork Mutt', 'Utrom Monitor', 'Robot',
+  'Myr Enforcer', 'Page, Loose Leaf', 'Refurbished Familiar', 'Scrapwork Mutt', 'Utrom Monitor', 'Robot', 'Clown Robot',
 ]);
-const isArtifactCard = card => getCardType(card.name) === 'Artifact' || NONCREATURE_TOKENS.has(card.name)
+const isArtifactCard = card => getCardType(card.name) === 'Artifact' || NONCREATURE_TOKENS.has(card.name.replace(/ Token$/, ''))
   || ARTIFACT_CREATURES_AND_LANDS.has(card.name);
 const SNOW_LANDS = new Set(['Glacial Floodplain', 'Ice Tunnel', 'Volatile Fjord']);
 const isSnow = name => name.startsWith('Snow-Covered ') || SNOW_LANDS.has(name);
@@ -37782,7 +37908,7 @@ const creatureDealsDamage = (sourceRule, targetRule, after) => ({
     if (!target) return;
     const source = getTargetCard(sourceRef);
     if (!source) { logEvent(`${item.cardObj.name}: ${sourceRef.name} is gone`); return; }
-    const pt = source.morphed ? { p: 2 } : getEffectivePT(source);
+    const pt = getEffectivePT(source);
     dealDamage(item.cardObj.name, item.player,
       [{ target, amount: pt ? pt.p : promptAmount(`${sourceRef.name}'s power?`, 0) }]);
     if (after) after(item);
@@ -38272,6 +38398,11 @@ function addTempPT(card, p, t) {
   card.tempPT = { p: cur.p + p, t: cur.t + t };
 }
 
+// Keyword gained until end of turn
+function addTempKeyword(card, keyword) {
+  card.tempKeywords = [...new Set([...(card.tempKeywords || []), keyword])];
+}
+
 // The name on the other side of a transforming double-faced card, or null
 function getOtherFace(name) {
   const front = lookupCard(FRONT_FACES, name);
@@ -38482,7 +38613,7 @@ function onNewTurn() {
   state.spellsThisTurn = 0;
   state.firstDayOfClass = { hero: 0, opp: 0 };
   for (const p of ['hero', 'opp']) {
-    for (const c of getBattlefield(p)) delete c.tempPT;
+    for (const c of getBattlefield(p)) { delete c.tempPT; delete c.tempKeywords; }
     for (const c of getZone(p, 'exile')) {
       if (c.playableUntil !== undefined && c.playableUntil < turnIndex()) {
         c.castableFrom = null;
@@ -38537,7 +38668,7 @@ function onBlockedCombatDamage() {
     const alive = foes.filter(f => findBattlefieldCard(f));
     if (!player || alive.length === 0) continue;
     const card = findBattlefieldCard(id);
-    const pt = getEffectivePT(card);
+    const pt = getCombatPT(card);
     if (!pt || pt.p <= 0) continue;
     checkSpecificTriggers('combat_damage_dealt', card, player, pt.p);
     checkSpecificTriggers('combat_damage_creature', card, player, alive);
@@ -38837,7 +38968,7 @@ Object.assign(ETB_AUTO_EFFECTS, {
     },
   },
   'Goblin Bushwhacker': { onResolve: player => {
-    for (const c of getBattlefield(player)) if (isCreatureCard(c)) addTempPT(c, 1, 0);
+    for (const c of getBattlefield(player)) if (isCreatureCard(c)) { addTempPT(c, 1, 0); addTempKeyword(c, 'haste'); }
     logAction('creatures get +1/+0 and haste (Goblin Bushwhacker)', player);
   } },
   'Journey to Nowhere': exilePermanentEffect('Journey to Nowhere: exile target creature', anyCreature),
@@ -38889,6 +39020,7 @@ Object.assign(ETB_AUTO_EFFECTS, {
     onResolve: (player, item, [pick]) => {
       if (!pick) return;
       addTempPT(pick.card, 1, 1);
+      addTempKeyword(pick.card, 'vigilance');
       logAction(`+1/+1 and vigilance on ${pick.card.name}`, player);
     },
   },
@@ -39376,6 +39508,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
     const front = getFrontFace(card.name);
     if (front !== card.name) { card.name = front; delete card.basePT; }
     delete card.tempPT;
+    delete card.tempKeywords;
     delete card.linkedExile;
     delete card.decayed;
     if (unearthExile) {
@@ -40012,7 +40145,7 @@ function advancePhase(doRender = true) {
       const atkBf = attackerInfo.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
       const attackerCard = atkBf.find(c => c.id === attackerCardId);
       if (!attackerCard) continue;
-      const atkPT = getEffectivePT(attackerCard);
+      const atkPT = getCombatPT(attackerCard);
 
       const blockers = state.blockerAssignments.filter(b => b.attackerCardId === attackerCardId);
       let totalDamageToAttacker = 0;
@@ -40023,7 +40156,7 @@ function advancePhase(doRender = true) {
         const blkBf = b.blockerPlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
         const blockerCard = blkBf.find(c => c.id === b.blockerCardId);
         if (!blockerCard) continue;
-        const blkPT = getEffectivePT(blockerCard);
+        const blkPT = getCombatPT(blockerCard);
         blockerCards.push({ card: blockerCard, player: b.blockerPlayer, pt: blkPT });
         if (blkPT) totalDamageToAttacker += blkPT.p;
       }
@@ -40072,7 +40205,7 @@ function advancePhase(doRender = true) {
         const bf = a.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
         const card = bf.find(c => c.id === a.cardId);
         if (card) {
-          const pt = getEffectivePT(card);
+          const pt = getCombatPT(card);
           const power = pt ? pt.p : 0;
           totalDamage += power;
           damageDetails.push(`${a.name} (${power})`);
@@ -40094,7 +40227,7 @@ function advancePhase(doRender = true) {
             logAction(`Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})`, state.activePlayer);
             for (const a of unblocked) {
               const atkCard = findBattlefieldCard(a.cardId);
-              const pt = atkCard ? getEffectivePT(atkCard) : null;
+              const pt = atkCard ? getCombatPT(atkCard) : null;
               if (atkCard && (!pt || pt.p > 0)) onCombatDamageToPlayer(atkCard, a.player, pt ? pt.p : 0);
             }
             onPlayerHitInCombat(state.activePlayer);
