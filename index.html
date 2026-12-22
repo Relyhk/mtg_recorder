@@ -38129,6 +38129,7 @@ const ALT_CASTS = {
   'Vitu-Ghazi Inspector': { mode: 'evidence', label: 'Cast collecting evidence', words: /evidence/i },
   'Lose Focus': { mode: 'replicated', label: 'Cast with Replicate', words: /replicat/i },
   'Stream of Thought': { mode: 'replicated', label: 'Cast with Replicate', words: /replicat/i },
+  'Crossover Collaboration': { mode: 'teamwork', label: 'Cast with Teamwork', words: /teamwork/i },
 };
 
 function castWithMode(card, player, alt) {
@@ -38700,6 +38701,14 @@ Object.assign(SPELL_RESOLVE_EFFECTS, {
   'Glimpse the Impossible': player => {
     for (const card of exileTopPlayable(player, 3, 'Glimpse the Impossible', turnIndex())) card.glimpsed = true;
   },
+  "Wrenn's Resolve": player => { exileTopPlayable(player, 2, "Wrenn's Resolve", endOfNextTurn(player)); },
+  'Reckless Impulse': player => { exileTopPlayable(player, 2, 'Reckless Impulse', endOfNextTurn(player)); },
+  'Crossover Collaboration': (player, item) => {
+    exileTopPlayable(player, 2, 'Crossover Collaboration', endOfNextTurn(player));
+    if (item.cardObj.castMode !== 'teamwork') return;
+    createToken('Treasure', player);
+    logAction('creates a Treasure token', player);
+  },
   'First Day of Class': player => {
     state.firstDayOfClass[player]++;
     const [card] = promptDiscardFromHand(player, 1, true) || [];
@@ -39250,14 +39259,16 @@ function getActionsForCard(card, player, zone) {
     actions.push({ label: 'Mana Ability',      fn: () => manaAbility(card, player) });
   }
   if (zone === 'exile') {
+    // Lands can always be played from here, also when they were exiled by hand and never marked
+    if (cardType === 'Land') {
+      actions.push({ label: `Play Land: ${displayName}`, fn: () => playLandFromExile(card, player), warn: !inMainPhase });
+    }
     if (card.castableFrom === 'exile') {
       actions.push({ label: '✦ Unmark Castable', fn: () => toggleCastable(card, player, null) });
     } else {
       actions.push({ label: '✦ Mark Castable (Plot/etc)', fn: () => toggleCastable(card, player, 'exile') });
     }
-    if (card.castableFrom === 'exile' && cardType === 'Land') {
-      actions.push({ label: `Play Land: ${displayName}`, fn: () => playLandFromExile(card, player), warn: !inMainPhase });
-    } else if (card.castableFrom === 'exile') {
+    if (card.castableFrom === 'exile' && cardType !== 'Land') {
       actions.push({ label: '🔮 Cast to Stack', fn: () => castFromExile(card, player) });
     }
     actions.push({ label: 'Return to Hand', fn: () => exileToHand(card, player) });
