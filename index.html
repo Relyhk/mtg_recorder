@@ -36839,6 +36839,7 @@ function checkSpecificTriggers(event, ...args) {
 // Apply auto-resolve effects for specific card triggers (e.g. life loss)
 function applyTriggerResolveEffect(item) {
   if (item.isCard) return; // only for non-card ability triggers
+  if (item.ability) { resolveListedAbility(item); return; }
 
   // Unearth exile trigger — exile the unearthed creature from battlefield
   if (item.unearthExileCardId) {
@@ -37747,8 +37748,26 @@ const targetIsSpell = (what, pred = () => true) => ref => {
   return isSpellItem(item) && pred(item.cardObj) ? null : `must be ${what} on the stack`;
 };
 const isType = (...types) => card => types.includes(getCardType(card.name));
-// Cards without a database entry (tokens, custom cards) count as any color
-const isColor = (name, color) => !getCardEntry(name) || cardColors(name).includes(color);
+// Color letters of a card or token; null when unknown
+function knownColors(name) {
+  if (name === 'Morph') return '';
+  if (getCardEntry(name)) return cardColors(name);
+  const token = TOKEN_COLORS[name.replace(/ Token$/, '')];
+  return token === undefined ? null : token;
+}
+// Cards of unknown color (custom cards) count as any color
+const isColor = (name, color) => { const known = knownColors(name); return known === null || known.includes(color); };
+const isNotColor = (name, color) => { const known = knownColors(name); return known === null || !known.includes(color); };
+// A permanent matching pred(card, controller, caster)
+const targetIsPermanentThat = (what, pred) => (ref, player) => {
+  const card = ref.zone === 'battlefield' && getTargetCard(ref);
+  return card && pred(card, ref.player, player) ? null : `must be ${what}`;
+};
+const isLandCard = card => card.subzone === 'land' || (!card.morphed && getCardType(card.name) === 'Land');
+const isArtifactOrEnchantment = card => faceUpArtifact(card) || faceUpEnchantment(card);
+const LEGENDARY_CREATURES = new Set(['Leonardo, Big Brother', 'Page, Loose Leaf']); // in decks/
+
+const isCutDownSize = card => { const pt = getEffectivePT(card); return !pt || pt.p + pt.t <= 5; };
 
 const TARGET_RULES = {
   spell: targetIsSpell('a spell'),
@@ -37761,6 +37780,24 @@ const TARGET_RULES = {
   spellOrPermanent: ref => (TARGET_RULES.spell(ref) && targetIsPermanent(ref)) ? 'must be a spell or a permanent' : null,
   redSpellOrPermanent: ref => TARGET_RULES.spellOrPermanent(ref) || (isColor(ref.name, 'R') ? null : 'must be red'),
   blueSpellOrPermanent: ref => TARGET_RULES.spellOrPermanent(ref) || (isColor(ref.name, 'U') ? null : 'must be blue'),
+  player: ref => ref.cardId === null ? null : 'must be a player',
+  artifact: targetIsPermanentThat('an artifact', c => faceUpArtifact(c)),
+  theirArtifact: targetIsPermanentThat("an artifact you don't control", (c, owner, player) => faceUpArtifact(c) && owner !== player),
+  noncreatureArtifact: targetIsPermanentThat('a noncreature artifact', c => faceUpArtifact(c) && !isCreatureCard(c)),
+  artifactOrEnchantment: targetIsPermanentThat('an artifact or enchantment', c => isArtifactOrEnchantment(c)),
+  artifactOrCreature: targetIsPermanentThat('an artifact or creature', c => faceUpArtifact(c) || isCreatureCard(c)),
+  land: targetIsPermanentThat('a land', c => isLandCard(c)),
+  nonlegendaryCreature: targetIsPermanentThat('a nonlegendary creature',
+    c => isCreatureCard(c) && (c.morphed || !LEGENDARY_CREATURES.has(c.name))),
+  nonblackCreature: targetIsPermanentThat('a nonblack creature', c => isCreatureCard(c) && (c.morphed || isNotColor(c.name, 'B'))),
+  smallCreature: targetIsPermanentThat('a creature with total power and toughness 5 or less', c => isCreatureCard(c) && isCutDownSize(c)),
+  attackingCreature: targetIsPermanentThat('an attacking creature', c => state.attackers.some(a => a.cardId === c.id)),
+  // Origin of Metalbending
+  artifactEnchantmentOrYourCreature: targetIsPermanentThat('an artifact, an enchantment or your creature',
+    (c, owner, player) => isArtifactOrEnchantment(c) || (isCreatureCard(c) && owner === player)),
+  // Heritage Reclamation
+  artifactEnchantmentOrGraveyardCard: ref => ref.zone === 'graveyard' ? null
+    : TARGET_RULES.artifactOrEnchantment(ref) && 'must be an artifact, an enchantment or a card in a graveyard',
   any: ref => ref.cardId === null ? null : (targetIsCreature(ref) && 'must be a creature or player'),
   creature: targetIsCreature,
   permanent: targetIsPermanent,
@@ -37818,15 +37855,51 @@ function dealDamage(sourceName, player, hits, opts = {}) {
     logEvent(`${sourceName} deals ${amount} damage to ${target.name}`);
     damaged.push({ card, player: target.player, name: target.name });
   }
-  // Without P/T data the toughness is unknown, so ask anyway.
-  const lethal = damaged.map(d => {
+  settleDeaths(sourceName, damaged, opts);
+}
+
+const INDESTRUCTIBLE = new Set(['Darksteel Citadel', 'Drossforge Bridge', 'Goldmire Bridge', 'Mistvault Bridge',
+  'Razortide Bridge', 'Rustvale Bridge', 'Silverbluff Bridge', 'Slagwoods Bridge']);
+const isIndestructible = card => !card.morphed && INDESTRUCTIBLE.has(card.name) || getGrantedKeywords(card).includes('indestructible');
+
+// Destroy a permanent as part of a resolving spell or ability. Returns false if it survived.
+function destroyPermanent(card, player) {
+  const name = card.morphed ? 'Morph' : card.name;
+  if (isIndestructible(card)) { logEvent(`${name} is indestructible`); return false; }
+  for (const p of ['hero', 'opp']) {
+    const umbra = getBattlefield(p).find(c => c.attachedTo === card.id && c.name === 'Hyena Umbra');
+    if (!umbra) continue;
+    card.damage = 0;
+    logAction(`${umbra.name} dies`, p); // umbra armor: destroyed instead
+    moveCard(umbra, p, 'battlefield', p, 'graveyard');
+    return false;
+  }
+  logAction(`${card.name} dies`, player);
+  moveCard(card, player, 'battlefield', player, 'graveyard');
+  return true;
+}
+
+function exilePermanent(card, player) {
+  logAction(`Exile ${card.name}`, player);
+  moveCard(card, player, 'battlefield', player, 'exile');
+}
+
+// Ask about the affected creatures ([{ card, player, name }]) that now have lethal damage or
+// no toughness left, and remove the ones that die. Creatures of unknown toughness are always asked about.
+function settleDeaths(sourceName, affected, opts = {}) {
+  const lethal = affected.map(d => {
     const pt = getEffectivePT(d.card);
     return { ...d, toughness: pt ? pt.t : null };
-  }).filter(d => d.toughness === null || d.card.damage >= d.toughness);
+  }).filter(d => {
+    if (d.toughness !== null && d.toughness <= 0) return true;
+    if (d.toughness !== null && !(d.card.damage >= d.toughness)) return false;
+    if (isIndestructible(d.card)) { logEvent(`${d.name} is indestructible`); return false; }
+    return true;
+  });
   if (lethal.length === 0) return;
 
   const verb = opts.exile ? 'Exile' : 'Destroy';
-  const describe = d => `${d.name} (${d.player === 'hero' ? 'Hero' : 'Opp'}): ${d.card.damage} damage, toughness ${d.toughness === null ? 'unknown' : d.toughness}`;
+  const describe = d => `${d.name} (${playerLabel(d.player)}): ${d.card.damage ? `${d.card.damage} damage, ` : ''}toughness ${d.toughness === null ? 'unknown' : d.toughness}`;
   let dying = [];
   if (confirm(`${sourceName}\n${lethal.map(describe).join('\n')}\n\n${verb}${lethal.length > 1 ? ' all of them' : ''}?`)) {
     dying = lethal;
@@ -37834,10 +37907,31 @@ function dealDamage(sourceName, player, hits, opts = {}) {
     dying = lethal.filter(d => confirm(`${describe(d)}\n\n${verb}?`));
   }
   for (const d of dying) {
-    logAction(opts.exile ? `Exile ${d.card.name}` : `${d.card.name} dies`, d.player);
-    moveCard(d.card, d.player, 'battlefield', d.player, opts.exile ? 'exile' : 'graveyard');
+    if (!getBattlefield(d.player).includes(d.card)) continue;
+    if (opts.exile) exilePermanent(d.card, d.player);
+    else if (d.toughness !== null && d.toughness <= 0) {
+      logAction(`${d.card.name} dies`, d.player); // not destruction, so nothing replaces it
+      moveCard(d.card, d.player, 'battlefield', d.player, 'graveyard');
+    } else destroyPermanent(d.card, d.player);
   }
 }
+
+// -n/-n until end of turn to every target, then check for deaths
+function shrinkCreatures(sourceName, refs, n) {
+  const affected = [];
+  for (const ref of refs) {
+    const card = getTargetCard(ref);
+    if (!card) { logEvent(`${sourceName}: ${ref.name} is gone`); continue; }
+    if (n > 0) addTempPT(card, -n, -n);
+    affected.push({ card, player: ref.player, name: ref.name });
+  }
+  if (affected.length === 0) return;
+  logEvent(`${sourceName}: ${affected.map(d => d.name).join(' and ')} ${affected.length > 1 ? 'get' : 'gets'} -${n}/-${n}`);
+  settleDeaths(sourceName, affected);
+}
+
+// Refs to every creature matching pred(card, controller)
+const eachCreature = pred => hitEachCreature(0, pred).map(h => h.target);
 
 // Every creature matching pred, as damage hits
 function hitEachCreature(amount, pred = () => true) {
@@ -37866,7 +37960,7 @@ function promptAmount(message, fallback) {
 }
 
 const wasKicked = item => /kick/i.test(item.annotation);
-const wasBargained = item => /bargain/i.test(item.annotation);
+const wasBargained = item => item.cardObj.castMode === 'bargained';
 const creaturesOf = player => getBattlefield(player).filter(isCreatureCard);
 // CARD_TYPES has no subtypes or second card types, so the ones damage spells ask about are
 // listed here for the cards and tokens in decks/.
@@ -37952,10 +38046,69 @@ const colorBlast = (rule, color) => ({
     if (ref.zone === 'stack') { counterTarget(name, ref); return; }
     const card = getTargetCard(ref);
     if (!card) { logEvent(`${name}: ${ref.name} is gone`); return; }
-    logAction(`${card.name} dies`, ref.player);
-    moveCard(card, ref.player, 'battlefield', ref.player, 'graveyard');
+    destroyPermanent(card, ref.player);
   },
 });
+
+// Do something to every target that is still there: act(card, controller, item)
+const actOnTargets = (steps, act, after) => ({
+  steps: steps.map(step => typeof step === 'string' ? { rule: step } : step),
+  resolve: item => {
+    let legal = item.targets.length === 0;
+    for (const ref of item.targets) {
+      const card = getTargetCard(ref);
+      if (!card) { logEvent(`${item.cardObj.name}: ${ref.name} is gone`); continue; }
+      legal = true;
+      act(card, ref.player, item, ref);
+    }
+    if (after && legal) after(item);
+  },
+});
+const destroyTarget = (rule, after) => actOnTargets([rule], destroyPermanent, after);
+
+const shrinkAll = (n, pred, after) => ({ resolve: item => {
+  shrinkCreatures(item.cardObj.name, eachCreature((c, p) => pred(c, p, item)), n);
+  if (after) after(item);
+} });
+
+// "Destroy target artifact you don't control", overloaded when cast without a target
+const VANDALBLAST = {
+  steps: [{ rule: 'theirArtifact', prompt: 'click an artifact, or No Target to overload' }],
+  resolve: item => {
+    const player = opponentOf(item.player);
+    if (item.target) { destroyTarget('theirArtifact').resolve(item); return; }
+    for (const card of getBattlefield(player).filter(faceUpArtifact)) destroyPermanent(card, player);
+  },
+};
+
+// The controller of a destroyed land may put a basic land onto the battlefield tapped
+function searchBasicToBattlefield(player, source) {
+  const lib = libraryOf(player);
+  const names = [...new Set(lib.filter(isBasicLandName))].sort();
+  const picked = pickFromList(`${source}: ${playerLabel(player)} may search for a basic land`, names.map(name => ({ name })), true);
+  if (picked) {
+    lib.splice(lib.indexOf(picked.name), 1);
+    logAction(`${picked.name} [put into play]`, player);
+    putOntoBattlefield(makeCard(picked.name), player, 'land', { tapped: true });
+  }
+  shuffle(lib);
+  logAction('shuffle library', player);
+}
+
+// Each opponent sacrifices a creature; with evidence, one with the greatest power
+function resolveEdict(item) {
+  const player = opponentOf(item.player);
+  let choices = creaturesOf(player);
+  if (item.cardObj.castMode === 'evidence') {
+    const power = c => { const pt = getEffectivePT(c); return pt ? pt.p : 0; };
+    const most = Math.max(...choices.map(power));
+    choices = choices.filter(c => power(c) === most);
+  }
+  if (choices.length === 0) { logEvent(`${item.cardObj.name}: no creature to sacrifice`); return; }
+  const picked = choices.length === 1 ? choices[0]
+    : pickFromList(`${item.cardObj.name}: ${playerLabel(player)} sacrifices`, choices, false);
+  if (picked) sacrificePermanent(picked, player);
+}
 
 const REANIMATE = { steps: [{ rule: 'yourGraveyardCreature', prompt: 'click a creature in your graveyard' }], resolve: reanimateTarget };
 
@@ -37976,20 +38129,46 @@ const TARGETED_SPELLS = {
     return typed ? parseInt(typed[0], 10) : promptAmount("Kaervek's Torch: X?", 1);
   }, { hint: 'type X' }),
   'Firebending Lesson': damageTarget('creature', item => wasKicked(item) ? 5 : 2, { hint: 'type "kicked" for 5' }),
-  'Torch the Tower':    damageTarget('creature', item => wasBargained(item) ? 3 : 2, { hint: 'type "bargained" for 3', exile: true }),
+  'Torch the Tower':    {
+    steps: [{ rule: 'creature' }],
+    hint: 'type "bargained" for 3',
+    resolve: item => {
+      if (!item.target) return;
+      dealDamage('Torch the Tower', item.player, [{ target: item.target, amount: wasBargained(item) ? 3 : 2 }], { exile: true });
+      if (wasBargained(item)) arrangeTop(item.player, 1, 'Torch the Tower', 'scry');
+    },
+  },
   'Galvanic Discharge': damageTarget('creature', () => promptAmount('Galvanic Discharge: energy to pay (you get 3)?', 3)),
   'Skred':              damageTarget('creature', item => getBattlefield(item.player).filter(c => isSnow(c.name)).length),
 
-  // Modal: the damage mode applies to a creature, anything else is resolved by hand
-  'Suplex': { steps: [{ rule: 'permanent' }], resolve: item => {
-    if (item.target && !targetIsCreature(item.target)) dealDamage('Suplex', item.player, [{ target: item.target, amount: 3 }], { exile: true });
+  // Modal: what you click decides the mode
+  'Suplex': { steps: [{ rule: 'artifactOrCreature' }], resolve: item => {
+    const card = getTargetCard(item.target);
+    if (!card) return;
+    if (!isCreatureCard(card) || (faceUpArtifact(card) && confirm(`Suplex: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 3 damage`))) {
+      exilePermanent(card, item.target.player);
+    } else dealDamage('Suplex', item.player, [{ target: item.target, amount: 3 }], { exile: true });
   } },
-  'Thraben Charm': { steps: [{}], resolve: item => {
-    if (item.target && !targetIsCreature(item.target)) {
+  'Thraben Charm': { steps: [{ prompt: 'click a creature, an enchantment, or a player to exile their graveyard' }], resolve: item => {
+    if (!item.target) return;
+    if (item.target.cardId === null) {
+      const { player } = item.target;
+      for (const card of graveyardWithout(player, item)) graveyardToExile(card, player);
+    } else if (!targetIsCreature(item.target)) {
       dealDamage('Thraben Charm', item.player, [{ target: item.target, amount: 2 * creaturesOf(item.player).length }]);
+    } else {
+      const card = item.target.zone === 'battlefield' && getTargetCard(item.target);
+      if (card && faceUpEnchantment(card)) destroyPermanent(card, item.target.player);
     }
   } },
-  'Cast into the Fire': { steps: [{ rule: 'permanent' }, { rule: 'creature', prompt: 'click a second creature, or No Target' }], resolve: item => {
+  'Cast into the Fire': { steps: [{ rule: 'artifactOrCreature' }, { rule: 'creature', prompt: 'click a second creature, or No Target' }], resolve: item => {
+    const [first] = item.targets;
+    const card = getTargetCard(first);
+    if (card && faceUpArtifact(card) && item.targets.length === 1
+      && (!isCreatureCard(card) || confirm(`Cast into the Fire: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 1 damage`))) {
+      exilePermanent(card, first.player);
+      return;
+    }
     dealDamage('Cast into the Fire', item.player,
       item.targets.filter(t => !targetIsCreature(t)).map(target => ({ target, amount: 1 })));
   } },
@@ -38002,12 +38181,11 @@ const TARGETED_SPELLS = {
     dealDamage('Searing Blaze', item.player,
       [{ target: makeTargetRef(item.target.player), amount }, { target: item.target, amount }]);
   } },
-  'Smash to Smithereens': { steps: [{ rule: 'permanent', prompt: 'click an artifact' }], resolve: item => {
+  'Smash to Smithereens': { steps: [{ rule: 'artifact', prompt: 'click an artifact' }], resolve: item => {
     const card = getTargetCard(item.target);
     if (!card) return;
     const owner = item.target.player;
-    logAction(`${card.name} dies`, owner);
-    moveCard(card, owner, 'battlefield', owner, 'graveyard');
+    destroyPermanent(card, owner);
     dealDamage('Smash to Smithereens', item.player, [{ target: makeTargetRef(owner), amount: 3 }]);
   } },
 
@@ -38035,6 +38213,67 @@ const TARGETED_SPELLS = {
   'Fang Dragon': { resolve: (item, destination) => {
     if (destination === 'exile') dealDamage('Forktail Sweep', item.player, hitEachCreature(1, (c, p) => p !== item.player));
   } },
+
+  // Destroy or exile
+  'Cast Down':        destroyTarget('nonlegendaryCreature'),
+  'Cut Down':         { ...destroyTarget('smallCreature'), resolve: item => {
+    const card = getTargetCard(item.target);
+    if (card && !isCutDownSize(card)) { logEvent(`Cut Down: no effect on ${item.target.name}`); return; } // grew in response
+    destroyTarget('smallCreature').resolve(item);
+  } },
+  'Snuff Out':        destroyTarget('nonblackCreature'),
+  "Ride's End":       actOnTargets(['creature'], exilePermanent),
+  'Dispatch':         actOnTargets(['creature'], (card, owner, item) => {
+    if (getBattlefield(item.player).filter(isArtifactCard).length >= 3) exilePermanent(card, owner);
+    else if (!card.tapped) toggleTapped(card, owner);
+  }),
+  'Extract a Confession': { resolve: resolveEdict },
+  'Ancient Grudge':   destroyTarget('artifact'),
+  'Vandalblast':      VANDALBLAST,
+  'Dust to Dust':     actOnTargets(['artifact', { rule: 'artifact', prompt: 'click a second artifact' }], exilePermanent),
+  'Return to Dust':   actOnTargets(['artifactOrEnchantment',
+    { rule: 'artifactOrEnchantment', prompt: 'main phase: click a second one, or No Target' }], exilePermanent),
+  'Heritage Reclamation': actOnTargets(['artifactEnchantmentOrGraveyardCard'], (card, owner, item, ref) => {
+    if (ref.zone === 'battlefield') { destroyPermanent(card, owner); return; }
+    graveyardToExile(card, owner);
+    drawCards(item.player, 1, 'Heritage Reclamation');
+  }),
+  'Origin of Metalbending': actOnTargets(['artifactEnchantmentOrYourCreature'], (card, owner, item) => {
+    const canGrow = isCreatureCard(card) && owner === item.player;
+    if (canGrow && (!isArtifactOrEnchantment(card) || !confirm(`Origin of Metalbending: destroy your ${card.name}?\n\nOK = destroy\nCancel = +1/+1 counter and indestructible`))) {
+      growCreature(card, 1, item.player);
+      addTempKeyword(card, 'indestructible');
+    } else destroyPermanent(card, owner);
+  }),
+  'Siege Smash': actOnTargets(['artifactOrCreature'], (card, owner) => {
+    if (faceUpArtifact(card) && (!isCreatureCard(card) || confirm(`Siege Smash: destroy ${card.name}?\n\nOK = destroy\nCancel = +3/+2 and trample`))) {
+      destroyPermanent(card, owner);
+    } else {
+      addTempPT(card, 3, 2);
+      addTempKeyword(card, 'trample');
+      logEvent(`Siege Smash: ${card.name} gets +3/+2`);
+    }
+  }),
+  'Cleansing Wildfire': actOnTargets(['land'], (card, owner) => {
+    destroyPermanent(card, owner);
+    searchBasicToBattlefield(owner, 'Cleansing Wildfire');
+  }, item => drawCards(item.player, 1, 'Cleansing Wildfire')),
+  'Rancid Earth': destroyTarget('land', item => {
+    if (graveyardWithout(item.player, item).length < 7) return;
+    dealDamage('Rancid Earth', item.player,
+      [{ target: makeTargetRef('hero'), amount: 1 }, { target: makeTargetRef('opp'), amount: 1 }, ...hitEachCreature(1)]);
+  }),
+
+  // -X/-X until end of turn
+  'Defile': { steps: [{ rule: 'creature' }], resolve: item => {
+    if (item.target) shrinkCreatures('Defile', [item.target], getBattlefield(item.player).filter(c => SWAMP_LANDS.has(c.name) || c.name === 'Snow-Covered Swamp').length);
+  } },
+  'Arms of Hadar': { steps: [{ rule: 'player', prompt: 'click Hero or Opp' }], resolve: item => {
+    if (item.target) shrinkCreatures('Arms of Hadar', eachCreature((c, p) => p === item.target.player), 2);
+  } },
+  'Drown in Sorrow':   shrinkAll(2, () => true, item => arrangeTop(item.player, 1, 'Drown in Sorrow', 'scry')),
+  'Holy Light':        shrinkAll(1, c => c.morphed || isNotColor(c.name, 'W')),
+  'Suffocating Fumes': shrinkAll(1, (c, p, item) => p !== item.player),
 
   // Counterspells
   'Counterspell':       counterSpell('spell'),
@@ -38065,6 +38304,81 @@ const TARGETED_SPELLS = {
 function resolveTargetedSpell(item, destination) {
   const spec = lookupCard(TARGETED_SPELLS, item.cardObj.name);
   if (spec) spec.resolve({ targets: [], target: null, annotation: '', ...item }, destination);
+}
+
+// ============================================================
+//  ACTIVATED ABILITIES THAT DEAL DAMAGE OR DESTROY
+// ============================================================
+// Shown in the card menu. Targets are picked first, then costs are paid: tap, sacrificeSelf,
+// sacrifice (a filter for what to sacrifice), x (asks for X). Mana is not tracked, only shown in the label.
+// resolve(item, targets) runs when the ability resolves from the stack.
+const FLYING_CREATURES = new Set([
+  'Akroan Skyguard', 'Baleful Strix', 'Balustrade Spy', 'Faerie Macabre', 'Faerie Seer', 'Fang Dragon', 'Glint Hawk',
+  'Insectile Aberration', 'Kor Skyfisher', 'Mulldrifter', 'Refurbished Familiar', 'Rooftop Percher', 'Sagu Wildling',
+  'Sneaky Snacker', 'Spellstutter Sprite', 'Stinkweed Imp', 'Stormshriek Feral', 'Utrom Monitor',
+  'Bird Illusion', 'Insect',
+]);
+const hasFlying = card => (!card.morphed && FLYING_CREATURES.has(card.name.replace(/ Token$/, '')))
+  || getGrantedKeywords(card).includes('flying');
+
+const abilityDamage = amount => item => {
+  if (item.target) dealDamage(item.sourceCardName, item.player, [{ target: item.target, amount }]);
+};
+const abilityDestroy = item => {
+  if (!item.target) return;
+  const card = getTargetCard(item.target);
+  if (card) destroyPermanent(card, item.target.player);
+  else logEvent(`${item.sourceCardName}: ${item.target.name} is gone`);
+};
+
+const ACTIVATED_ABILITIES = {
+  'Makeshift Munitions': { label: '{1}, sacrifice: 1 damage', steps: [{ rule: 'any' }],
+    sacrifice: c => isCreatureCard(c) || faceUpArtifact(c), resolve: abilityDamage(1) },
+  'Barrels of Blasting Jelly': { label: '{5}, tap, sacrifice: 5 damage', steps: [{ rule: 'creature' }],
+    tap: true, sacrificeSelf: true, resolve: abilityDamage(5) },
+  'Desert': { label: 'Tap: 1 damage to attacker', steps: [{ rule: 'attackingCreature' }], tap: true, resolve: abilityDamage(1) },
+  'Scattershot Archer': { label: 'Tap: 1 damage to each flyer', tap: true,
+    resolve: item => dealDamage('Scattershot Archer', item.player, hitEachCreature(1, hasFlying)) },
+  'Krark-Clan Shaman': { label: 'Sacrifice artifact: 1 damage to each nonflyer', sacrifice: faceUpArtifact,
+    resolve: item => dealDamage('Krark-Clan Shaman', item.player, hitEachCreature(1, c => !hasFlying(c))) },
+  'Crypt Rats': { label: '{X}: X damage to everything', x: true,
+    resolve: item => dealDamage('Crypt Rats', item.player,
+      [{ target: makeTargetRef('hero'), amount: item.x }, { target: makeTargetRef('opp'), amount: item.x }, ...hitEachCreature(item.x)]) },
+  "Giant's Boulder": { label: '{7}, tap, sacrifice: destroy', steps: [{ rule: 'permanent' }],
+    tap: true, sacrificeSelf: true, resolve: abilityDestroy },
+  'Undergrowth Leopard': { label: '{1}, sacrifice: destroy', steps: [{ rule: 'artifactOrEnchantment' }],
+    sacrificeSelf: true, resolve: abilityDestroy },
+  'Gorilla Shaman': { label: '{X}{X}{1}: destroy artifact', steps: [{ rule: 'noncreatureArtifact' }], resolve: abilityDestroy },
+};
+
+function activateListedAbility(card, player, ability) {
+  chooseTargets(`${card.name}: ${ability.label}`, ability.steps || [], player, (target, targets) => {
+    const x = ability.x ? promptAmount(`${card.name}: X?`, 1) : 0;
+    if (ability.x && x === 0) return;
+    let fodder = null;
+    if (ability.sacrifice) {
+      const choices = getBattlefield(player).filter(ability.sacrifice);
+      if (choices.length === 0) { alert(`${card.name}: nothing to sacrifice.`); return; }
+      fodder = pickFromList(`${card.name}: sacrifice (Cancel to back out)`, choices, false);
+      if (!fodder) return;
+    }
+    saveSnapshot();
+    const notes = [x ? `X=${x}` : '', fodder ? `sacrificed ${fodder.name}` : ''].filter(Boolean).join('; ');
+    const base = `${card.name} activated${notes ? ` (${notes})` : ''}`;
+    const notation = target ? `${base} @ ${target}` : base;
+    // The ability goes on the stack first, so triggers from paying its costs land above it
+    pushTrigger(notation, player, { sourceCardId: card.id, sourceCardName: card.name, ability: true, x, ...targetFields(targets) });
+    logAction(notation, player);
+    if (ability.tap) card.tapped = true;
+    if (fodder) sacrificePermanent(fodder, player);
+    if (ability.sacrificeSelf) sacrificePermanent(card, player);
+    renderGame();
+  });
+}
+
+function resolveListedAbility(item) {
+  const ability = lookupCard(ACTIVATED_ABILITIES, item.sourceCardName);
+  if (ability) ability.resolve(item);
 }
 
 // ============================================================
@@ -38251,6 +38565,9 @@ const ETB_CONDITIONS = {
 const ALT_CASTS = {
   'Mulldrifter': { mode: 'evoked', label: 'Cast with Evoke', words: /evoke/i },
   'Goblin Bushwhacker': { mode: 'kicked', label: 'Cast with Kicker', words: /kick/i },
+  'Firebending Lesson': { mode: 'kicked', label: 'Cast with Kicker', words: /kick/i },
+  'Torch the Tower': { mode: 'bargained', label: 'Cast with Bargain', words: /bargain/i },
+  'Extract a Confession': { mode: 'evidence', label: 'Cast collecting evidence', words: /evidence/i },
   'Troublemaker Ouphe': { mode: 'bargained', label: 'Cast with Bargain', words: /bargain/i },
   'Vitu-Ghazi Inspector': { mode: 'evidence', label: 'Cast collecting evidence', words: /evidence/i },
   'Lose Focus': { mode: 'replicated', label: 'Cast with Replicate', words: /replicat/i },
@@ -39340,6 +39657,10 @@ function getActionsForCard(card, player, zone) {
         actions.push({ label: 'Craft with creature', fn: () => craftTithingBlade(card, player), warn: !inMainPhase });
       }
       actions.push({ label: `Transform: ${getOtherFace(card.name)}`, fn: () => transformPermanent(card, player) });
+    }
+    const listed = !card.morphed && lookupCard(ACTIVATED_ABILITIES, card.name);
+    if (listed) {
+      actions.unshift({ label: `✦ ${listed.label}`, fn: () => activateListedAbility(card, player, listed), warn: !!listed.tap && card.tapped });
     }
     actions.push({ label: 'Sacrifice', fn: () => sacrificeCard(card, player) });
     actions.push({ label: 'Destroy', fn: () => destroyCard(card, player) });
@@ -42338,6 +42659,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/^takes /i)) return;                               // "takes Monarch" (designation)
   if (a.match(/^\w+ pays \{/)) return;                            // "Opp pays {2} for X"
   if (a.match(/ (is gone|is no longer (on the stack|in the graveyard))$|: no effect on /)) return; // target vanished
+  if (a.match(/ gets? [+-]\d|is indestructible$|: no creature to sacrifice$/)) return;
+  if (a.match(/ activated \(/)) return;                          // "X activated (sacrificed Y) @ Z"
   if (a.match(/ deals \d+ damage/)) return;                      // "Lightning Bolt deals 3 damage to X"
   if (a.match(/library empty/i)) return;                         // "X: library empty, nothing milled"
   if (a.match(/chose not to mill/i)) return;                     // "X: chose not to mill"
