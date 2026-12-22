@@ -1235,6 +1235,9 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
 </head>
 <script>
 const CARD_TYPES = {
+  // Back faces that triggers turn a permanent into
+  "Consuming Sepulcher": "Artifact|B",
+  "Insectile Aberration": "Creature|U",
   "\"2 Seconds After Opening the Tuna Can\"": "Sorcery|W",
   "\"Ach! Hans, Run!\"": "Enchantment|GR",
   "\"Brims\" Barone, Midway Mobster": "Creature|BW",
@@ -4055,7 +4058,7 @@ const CARD_TYPES = {
   "Black Hole": "Sorcery|B",
   "Black Knight": "Creature|B",
   "Black Lotus": "Artifact|",
-  "Black Mage's Rod": "Artifact|B",
+  "Black Mage's Rod": "Artifact|B|E",
   "Black Mana Battery": "Artifact|",
   "Black Market": "Enchantment|B",
   "Black Market Connections": "Enchantment|B",
@@ -17851,7 +17854,7 @@ const CARD_TYPES = {
   "Lothl\u00f3rien Blade": "Artifact|",
   "Lothl\u00f3rien Lookout": "Creature|G",
   "Lotho, Corrupt Shirriff": "Creature|BW",
-  "Lotleth Giant": "Creature|B",
+  "Lotleth Giant": "Creature|B|E",
   "Lotleth Troll": "Creature|BG",
   "Lotus Bloom": "Artifact|",
   "Lotus Blossom": "Artifact|",
@@ -34820,6 +34823,11 @@ let state = {
   heroDrawnThisTurn: 0,
   oppDrawnThisTurn: 0,
 
+  // Trigger bookkeeping: storm count, First Day of Class resolutions this turn, combats to skip
+  spellsThisTurn: 0,
+  firstDayOfClass: { hero: 0, opp: 0 },
+  skipCombat: { hero: 0, opp: 0 },
+
   // Designations: null, 'hero', or 'opp'
   monarch: null,
   initiative: null,
@@ -35601,7 +35609,10 @@ function cancelTargeting() {
   if (mode && mode.onCancel) mode.onCancel();
 }
 
+let snapshotsPaused = false; // true while a trigger resolves, so it undoes as one step
+
 function saveSnapshot() {
+  if (snapshotsPaused) return;
   snapshots.push(JSON.parse(JSON.stringify(state)));
 }
 
@@ -35779,14 +35790,19 @@ function loadPTCache() {
 }
 loadPTCache();
 
+// Mana values from the same Scryfall lookup, for cards not in CARD_MV
+const MV_CACHE = {};
+try { Object.assign(MV_CACHE, JSON.parse(localStorage.getItem('mtg_mv_cache') || '{}')); } catch (e) { /* ignore */ }
+
 function savePTCache() {
+  try { localStorage.setItem('mtg_mv_cache', JSON.stringify(MV_CACHE)); } catch (e) { /* ignore */ }
   try { localStorage.setItem('mtg_pt_cache', JSON.stringify(PT_CACHE)); } catch (e) { /* ignore */ }
 }
 
 // Fetch P/T from Scryfall for a list of card names.
 // Uses the /cards/collection endpoint (up to 75 per request).
 async function fetchPTFromScryfall(names) {
-  const unique = [...new Set(names)].filter(n => !PT_CACHE[n]);
+  const unique = [...new Set(names)].filter(n => !PT_CACHE[n] && MV_CACHE[n] === undefined);
   if (unique.length === 0) return;
   // Batch into groups of 75 (Scryfall limit)
   for (let i = 0; i < unique.length; i += 75) {
@@ -35801,11 +35817,14 @@ async function fetchPTFromScryfall(names) {
       if (!resp.ok) continue;
       const data = await resp.json();
       for (const card of (data.data || [])) {
-        if (card.power !== undefined && card.toughness !== undefined) {
+        // Decklists name a double-faced or adventure card by its front face
+        for (const face of (card.card_faces || [card])) {
+          if (card.cmc !== undefined && face.name !== undefined) MV_CACHE[face.name] = card.cmc;
+          if (face.power === undefined || face.toughness === undefined) continue;
           // Handle */N or N/* (variable P/T) — store as 0
-          const p = card.power === '*' ? 0 : parseInt(card.power) || 0;
-          const t = card.toughness === '*' ? 0 : parseInt(card.toughness) || 0;
-          PT_CACHE[card.name] = { p, t };
+          const p = face.power === '*' ? 0 : parseInt(face.power) || 0;
+          const t = face.toughness === '*' ? 0 : parseInt(face.toughness) || 0;
+          PT_CACHE[face.name] = { p, t };
         }
       }
       // Respect Scryfall rate limit (100ms between requests)
@@ -35828,8 +35847,16 @@ async function prefetchDeckPT() {
 }
 
 // Get base P/T for a creature. Returns {p, t} or null.
+// Stats of tokens and back faces that triggers make, which Scryfall's lookup by name misses
+const TRIGGER_PT = {
+  'Plant': { p: 0, t: 1 }, 'Eldrazi Spawn': { p: 0, t: 1 }, 'Wizard': { p: 0, t: 1 },
+  'Bird Illusion': { p: 1, t: 1 }, 'Warrior': { p: 1, t: 1 }, 'Robot': { p: 1, t: 1 }, 'Hero Token': { p: 1, t: 1 },
+  'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Zombie': { p: 2, t: 2 },
+  'Skeleton': { p: 4, t: 1 }, 'Insectile Aberration': { p: 3, t: 2 },
+};
+
 function getBaseCreaturePT(name) {
-  const pt = lookupCard(PT_CACHE, name);
+  const pt = lookupCard(PT_CACHE, name) || lookupCard(TRIGGER_PT, name);
   return pt ? { ...pt } : null;
 }
 
@@ -35846,7 +35873,8 @@ function getEffectivePT(card) {
   const counters = card.counters || {};
   const plus = counters['+1/+1'] || 0;
   const minus = counters['-1/-1'] || 0;
-  return { p: base.p + plus - minus, t: base.t + plus - minus };
+  const temp = card.tempPT || { p: 0, t: 0 }; // until end of turn
+  return { p: base.p + plus - minus + temp.p, t: base.t + plus - minus + temp.t };
 }
 
 // ============================================================
@@ -35925,11 +35953,6 @@ function opponentOf(player) {
   return player === 'hero' ? 'opp' : 'hero';
 }
 
-function changeLife(player, delta) {
-  if (player === 'hero') state.heroLife += delta;
-  else state.oppLife += delta;
-}
-
 function findBattlefieldCard(cardId) {
   for (const p of ['hero', 'opp']) {
     const c = getBattlefield(p).find(x => x.id === cardId);
@@ -35947,7 +35970,7 @@ function addCounters(card, type, n) {
 // and fire its enter triggers.
 function putOntoBattlefield(card, player, subzone, opts = {}) {
   card.subzone = subzone || inferSubzone(card.name);
-  if (getCardETBTapped(card.name) === 'T' || opts.tapped) card.tapped = true;
+  if (entersTapped(card, player) || opts.tapped) card.tapped = true;
   if (opts.unearth) card.unearthed = true;
   getBattlefield(player).push(card);
   fireEnterTriggers(card, player);
@@ -35963,8 +35986,16 @@ function createToken(name, player, opts = {}) {
 }
 
 function fireEnterTriggers(card, player) {
+  // Goes on first, so the enter trigger above it resolves before the sacrifice
+  if (card.castMode === 'evoked') {
+    pushTrigger(`${card.name} evoke — sacrifice`, player, { effect: 'evoke', sourceCardId: card.id, sourceCardName: card.name });
+  }
   addETBTrigger(card, player);
-  if (isCreatureCard(card)) checkSpecificTriggers('creature_etb', card, player);
+  if (!isCreatureCard(card)) return;
+  checkSpecificTriggers('creature_etb', card, player);
+  for (let i = 0; i < state.firstDayOfClass[player]; i++) {
+    pushTrigger(`First Day of Class — ${card.morphed ? 'Morph' : card.name}`, player, { effect: 'firstDay', sourceCardId: card.id });
+  }
 }
 
 // Called while the card is still on the battlefield, so watchers that
@@ -35973,7 +36004,7 @@ function fireLeaveTriggers(card, player, toZone) {
   const creature = isCreatureCard(card);
   if (!card.morphed) {
     if (hasCardFlag(card.name, 'L')) {
-      pushTrigger(`${card.name} LTB`, player, { sourceCardId: card.id, sourceCardName: card.name, leaveTrigger: 'L' });
+      pushTrigger(`${card.name} LTB`, player, { sourceCardId: card.id, sourceCardName: card.name, leaveTrigger: 'L', linkedExile: card.linkedExile });
     }
     if (toZone === 'graveyard') {
       const dtrig = getDeathTrigger(card.name);
@@ -35994,6 +36025,8 @@ function fireLeaveTriggers(card, player, toZone) {
 // Push an ETB trigger onto the stack for a card entering the battlefield
 function addETBTrigger(card, player) {
   if (card.morphed) return; // face-down creatures have no abilities
+  const condition = lookupCard(ETB_CONDITIONS, card.name);
+  if (condition && !condition(card)) return;
   const millE = getMillETBEffect(card.name);
   const hasMillETB = millE && (millE.type === 'etb_mill_pick' || millE.type === 'etb_mill_optional');
   const rEffect = getRummageEffect(card.name);
@@ -36011,18 +36044,23 @@ function addETBTrigger(card, player) {
 //
 // Each entry: { name, zone, event, check(...eventArgs, cardOwner),
 //               checkPerCopy?(copy, ...eventArgs), triggerName,
-//               onResolve?(owner, stackItem) }
+//               targets?(owner, stackItem), onResolve?(owner, stackItem, picks),
+//               extra?(copy, ...eventArgs) }   extra: fields stored on the stack item
 // zone: 'battlefield' | 'graveyard' | 'exile' | 'stack'
 // Events and their arguments:
 //   spell_cast            (stackItem, castingPlayer)
 //   card_drawn            (drawingPlayer)
 //   card_cycled           (card, player)
+//   card_discarded        (card, player)       fires before the card moves; cycling counts
 //   creature_etb          (card, player)
 //   creature_ltb          (card, player)       fires before the card leaves
 //   creature_dies         (card, player)       fires before the card leaves
 //   permanent_sacrificed  (card, player)
 //   upkeep                (activePlayer)
+//   attacks               (card, player)
 //   combat_damage_player  (attackingCard, attackingPlayer)
+//   combat_damage_creature (card, player, ids of the creatures it fought)
+//   combat_damage_dealt   (card, player, amount)   to a player or a creature
 // Without onResolve the trigger goes on the stack for you to resolve by hand.
 
 const youCast = (pred) => (stackItem, castingPlayer, cardOwner) =>
@@ -36033,23 +36071,29 @@ const cardColors = name => { const e = getCardEntry(name); return e ? (e.split('
 const yours = (card, player, cardOwner) => player === cardOwner;
 const notSelf = (copy, card) => copy.id !== card.id;
 const isSelf = (copy, card) => copy.id === card.id;
+const hasCreatureCardAbove = (card, player) => {
+  const gy = getZone(player, 'graveyard');
+  const above = gy[gy.findIndex(c => c.id === card.id) + 1];
+  return !!above && getCardType(above.name) === 'Creature';
+};
 
 const SPECIFIC_TRIGGERS = [
   // ---- spells cast ----
   { name: 'Guttersnipe', zone: 'battlefield', event: 'spell_cast',
     check: youCast(isInstantOrSorcery), triggerName: 'Guttersnipe deals 2 damage',
-    onResolve: owner => changeLife(opponentOf(owner), -2) },
+    onResolve: owner => adjustLife(opponentOf(owner), -2) },
   { name: 'Kessig Flamebreather', zone: 'battlefield', event: 'spell_cast',
     check: youCast(isNoncreatureSpell), triggerName: 'Kessig Flamebreather deals 1 damage',
-    onResolve: owner => changeLife(opponentOf(owner), -1) },
+    onResolve: owner => adjustLife(opponentOf(owner), -1) },
   { name: 'Seeker of the Way', zone: 'battlefield', event: 'spell_cast',
-    check: youCast(isNoncreatureSpell), triggerName: 'Seeker of the Way prowess +1/+1 & lifelink' },
+    check: youCast(isNoncreatureSpell), triggerName: 'Seeker of the Way prowess +1/+1 & lifelink',
+    onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c) addTempPT(c, 1, 1); } },
   { name: 'Murmuring Mystic', zone: 'battlefield', event: 'spell_cast',
     check: youCast(isInstantOrSorcery), triggerName: 'Murmuring Mystic creates a Bird Illusion',
     onResolve: owner => createToken('Bird Illusion', owner) },
   { name: "God-Pharaoh's Faithful", zone: 'battlefield', event: 'spell_cast',
     check: youCast(n => /[UBR]/.test(cardColors(n))), triggerName: "God-Pharaoh's Faithful gain 1",
-    onResolve: owner => changeLife(owner, 1) },
+    onResolve: owner => adjustLife(owner, 1) },
   { name: 'Aurora Eidolon', zone: 'graveyard', event: 'spell_cast',
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Aurora Eidolon may return to hand' },
   { name: 'Sandstorm Eidolon', zone: 'graveyard', event: 'spell_cast',
@@ -36064,6 +36108,27 @@ const SPECIFIC_TRIGGERS = [
     triggerName: 'Eldrazi Repurposer cast — create an Eldrazi Spawn',
     onResolve: owner => createToken('Eldrazi Spawn', owner) },
 
+  // Heroic and ward look at the spell's targets
+  ...['Akroan Skyguard', 'Lagonna-Band Trailblazer'].map(name => ({
+    name, zone: 'battlefield', event: 'spell_cast', triggerName: `${name} heroic +1/+1 counter`,
+    check: (stackItem, caster, cardOwner) => caster === cardOwner,
+    checkPerCopy: (copy, stackItem) => isSpellTarget(stackItem, copy),
+    onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) })),
+  ...[['Armored Armadillo', 1], ['Skyward Spider', 2], ['Tolarian Terror', 2]].map(([name, cost]) => ({
+    name, zone: 'battlefield', event: 'spell_cast', triggerName: `${name} ward {${cost}}`,
+    check: (stackItem, caster, cardOwner) => caster !== cardOwner,
+    checkPerCopy: (copy, stackItem) => isSpellTarget(stackItem, copy),
+    extra: (copy, stackItem) => ({ wardedSpellId: stackItem.id }),
+    onResolve: (owner, item) => {
+      const spell = state.stack.find(s => s.id === item.wardedSpellId);
+      if (!spell) return;
+      if (confirm(`${name}: pay {${cost}} for ward? Cancel counters ${spell.name}.`)) logAction(`pays ward {${cost}}`, spell.player);
+      else counterStackItem(spell.id);
+    } })),
+  { name: "Black Mage's Rod", zone: 'battlefield', event: 'spell_cast',
+    check: youCast(isNoncreatureSpell), checkPerCopy: copy => copy.attachedTo != null,
+    triggerName: "Black Mage's Rod deals 1 damage", onResolve: owner => adjustLife(opponentOf(owner), -1) },
+
   // ---- draws ----
   { name: 'Sneaky Snacker', zone: 'graveyard', event: 'card_drawn',
     check: (drawPlayer, cardOwner) => drawPlayer === cardOwner &&
@@ -36075,78 +36140,130 @@ const SPECIFIC_TRIGGERS = [
   // ---- cycling ----
   { name: 'Drannith Healer', zone: 'battlefield', event: 'card_cycled',
     check: yours, checkPerCopy: notSelf, triggerName: 'Drannith Healer gain 1',
-    onResolve: owner => changeLife(owner, 1) },
+    onResolve: owner => adjustLife(owner, 1) },
   { name: 'Drannith Stinger', zone: 'battlefield', event: 'card_cycled',
     check: yours, checkPerCopy: notSelf, triggerName: 'Drannith Stinger deals 1 damage',
-    onResolve: owner => changeLife(opponentOf(owner), -1) },
-  { name: 'Horror of the Broken Lands', zone: 'battlefield', event: 'card_cycled',
-    check: yours, checkPerCopy: notSelf, triggerName: 'Horror of the Broken Lands +2/+1' },
+    onResolve: owner => adjustLife(opponentOf(owner), -1) },
+  { name: 'Horror of the Broken Lands', zone: 'battlefield', event: 'card_discarded',
+    check: yours, checkPerCopy: notSelf, triggerName: 'Horror of the Broken Lands +2/+1',
+    onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c) addTempPT(c, 2, 1); } },
   { name: 'Vizier of Tumbling Sands', zone: 'graveyard', event: 'card_cycled',
-    check: yours, checkPerCopy: isSelf, triggerName: 'Vizier of Tumbling Sands — untap target permanent' },
+    check: yours, checkPerCopy: isSelf, triggerName: 'Vizier of Tumbling Sands — untap target permanent',
+    targets: () => [{ label: 'Vizier of Tumbling Sands: untap target permanent', legal: card => card.tapped }],
+    onResolve: (owner, item, [pick]) => { if (pick) toggleTapped(pick.card, owner); } },
   { name: 'Esper Sojourners', zone: 'graveyard', event: 'card_cycled',
-    check: yours, checkPerCopy: isSelf, triggerName: 'Esper Sojourners — tap or untap target permanent' },
+    check: yours, checkPerCopy: isSelf, triggerName: 'Esper Sojourners — tap or untap target permanent',
+    targets: () => [{ label: 'Esper Sojourners: tap or untap target permanent', optional: true, legal: () => true }],
+    onResolve: (owner, item, [pick]) => { if (pick) toggleTapped(pick.card, owner); } },
 
   // ---- creatures entering ----
   { name: 'Molten Gatekeeper', zone: 'battlefield', event: 'creature_etb',
     check: yours, checkPerCopy: notSelf, triggerName: 'Molten Gatekeeper deals 1 damage',
-    onResolve: owner => changeLife(opponentOf(owner), -1) },
+    onResolve: owner => adjustLife(opponentOf(owner), -1) },
   { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_etb',
     check: yours, checkPerCopy: notSelf, triggerName: 'Lunarch Veteran gain 1',
-    onResolve: owner => changeLife(owner, 1) },
+    onResolve: owner => adjustLife(owner, 1) },
 
   // ---- creatures leaving / dying ----
   { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_ltb',
     check: yours, checkPerCopy: notSelf, triggerName: 'Lunarch Veteran gain 1 (creature left)',
-    onResolve: owner => changeLife(owner, 1) },
+    onResolve: owner => adjustLife(owner, 1) },
   { name: 'Sadistic Glee', zone: 'battlefield', event: 'creature_dies',
     check: () => true, triggerName: 'Sadistic Glee +1/+1 counter',
     onResolve: (owner, item) => {
       const aura = findBattlefieldCard(item.sourceCardId);
-      addCounters(aura && aura.attachedTo != null ? findBattlefieldCard(aura.attachedTo) : null, '+1/+1', 1);
+      growCreature(aura && aura.attachedTo != null ? findBattlefieldCard(aura.attachedTo) : null, 1, owner);
     } },
   { name: 'Sylvok Lifestaff', zone: 'battlefield', event: 'creature_dies',
     check: () => true, checkPerCopy: (copy, card) => copy.attachedTo === card.id,
-    triggerName: 'Sylvok Lifestaff gain 3', onResolve: owner => changeLife(owner, 3) },
+    triggerName: 'Sylvok Lifestaff gain 3', onResolve: owner => adjustLife(owner, 3) },
   { name: 'Blood Artist', zone: 'battlefield', event: 'creature_dies',
     check: () => true, triggerName: 'Blood Artist drain 1',
-    onResolve: owner => { changeLife(opponentOf(owner), -1); changeLife(owner, 1); } },
+    onResolve: owner => { adjustLife(opponentOf(owner), -1); adjustLife(owner, 1); } },
   { name: 'Zulaport Cutthroat', zone: 'battlefield', event: 'creature_dies',
     check: yours, triggerName: 'Zulaport Cutthroat drain 1',
-    onResolve: owner => { changeLife(opponentOf(owner), -1); changeLife(owner, 1); } },
+    onResolve: owner => { adjustLife(opponentOf(owner), -1); adjustLife(owner, 1); } },
   { name: 'Bastion of Remembrance', zone: 'battlefield', event: 'creature_dies',
     check: yours, triggerName: 'Bastion of Remembrance drain 1',
-    onResolve: owner => { changeLife(opponentOf(owner), -1); changeLife(owner, 1); } },
+    onResolve: owner => { adjustLife(opponentOf(owner), -1); adjustLife(owner, 1); } },
 
   // ---- sacrifice ----
   { name: 'Mortician Beetle', zone: 'battlefield', event: 'permanent_sacrificed',
     check: card => isCreatureCard(card), triggerName: 'Mortician Beetle +1/+1 counter',
-    onResolve: (owner, item) => addCounters(findBattlefieldCard(item.sourceCardId), '+1/+1', 1) },
+    onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
   { name: 'Gixian Infiltrator', zone: 'battlefield', event: 'permanent_sacrificed',
     check: yours, checkPerCopy: notSelf, triggerName: 'Gixian Infiltrator +1/+1 counter',
-    onResolve: (owner, item) => addCounters(findBattlefieldCard(item.sourceCardId), '+1/+1', 1) },
+    onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
   { name: 'Writhing Chrysalis', zone: 'battlefield', event: 'permanent_sacrificed',
     check: (card, player, cardOwner) => player === cardOwner && /Eldrazi|Writhing Chrysalis/.test(card.name),
     checkPerCopy: notSelf, triggerName: 'Writhing Chrysalis +1/+1 counter',
-    onResolve: (owner, item) => addCounters(findBattlefieldCard(item.sourceCardId), '+1/+1', 1) },
+    onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
 
   // ---- upkeep ----
   { name: 'Delver of Secrets', zone: 'battlefield', event: 'upkeep',
-    check: (active, cardOwner) => active === cardOwner, triggerName: 'Delver of Secrets — look at top card' },
-  { name: 'Tithing Blade', zone: 'battlefield', event: 'upkeep',
-    check: (active, cardOwner) => active === cardOwner, triggerName: 'Tithing Blade drain 1',
-    onResolve: owner => { changeLife(opponentOf(owner), -1); changeLife(owner, 1); } },
+    check: (active, cardOwner) => active === cardOwner, triggerName: 'Delver of Secrets — look at top card',
+    onResolve: (owner, item) => {
+      const delver = findBattlefieldCard(item.sourceCardId);
+      const top = libraryOf(owner)[0];
+      if (!delver || !top) return;
+      if (!isInstantOrSorcery(top)) alert(`Delver of Secrets: top card is ${top}. No flip.`);
+      else if (confirm(`Delver of Secrets: top card is ${top}. Reveal it and transform?`)) {
+        logAction(`reveal ${top}`, owner);
+        transformCard(delver, 'Insectile Aberration', owner);
+      }
+    } },
+  // Only while the creature card is directly above it (graveyard order: last = top)
+  { name: 'Death Spark', zone: 'graveyard', event: 'upkeep',
+    check: (active, cardOwner) => active === cardOwner,
+    checkPerCopy: (copy, active) => hasCreatureCardAbove(copy, active), triggerName: 'Death Spark — may pay {1} to return to hand',
+    onResolve: (owner, item) => {
+      const card = getZone(owner, 'graveyard').find(c => c.id === item.sourceCardId);
+      if (card && hasCreatureCardAbove(card, owner) && confirm('Death Spark: pay {1} to return it to your hand?')) graveyardToHand(card, owner);
+    } },
+  { name: 'Consuming Sepulcher', zone: 'battlefield', event: 'upkeep', // back of Tithing Blade
+    check: (active, cardOwner) => active === cardOwner, triggerName: 'Consuming Sepulcher drain 1',
+    onResolve: owner => { adjustLife(opponentOf(owner), -1); adjustLife(owner, 1); } },
 
-  // ---- combat damage to a player ----
+  // ---- attacking ----
+  { name: 'Deftblade Elite', zone: 'battlefield', event: 'attacks',
+    check: yours, checkPerCopy: isSelf, triggerName: 'Deftblade Elite provoke',
+    targets: owner => [{ label: 'Deftblade Elite: untap a creature and make it block', optional: true, legal: ownCreature(opponentOf(owner)) }],
+    onResolve: (owner, item, [pick]) => {
+      if (!pick) return;
+      pick.card.tapped = false;
+      if (state.attackers.some(a => a.cardId === item.sourceCardId)) {
+        blockWithCreature(pick.card, pick.player, item.sourceCardId, 'Deftblade Elite');
+      }
+    } },
+
+  // ---- combat damage ----
+  ...['Armadillo Cloak', 'Spirit Link'].map(name => ({
+    name, zone: 'battlefield', event: 'combat_damage_dealt', triggerName: `${name} gain life`,
+    check: () => true, checkPerCopy: (copy, card) => copy.attachedTo === card.id,
+    extra: (copy, card, player, amount) => ({ amount }),
+    onResolve: (owner, item) => adjustLife(owner, item.amount) })),
+  { name: 'Stinkweed Imp', zone: 'battlefield', event: 'combat_damage_creature',
+    check: () => true, checkPerCopy: isSelf, triggerName: 'Stinkweed Imp destroys the creature it damaged',
+    extra: (copy, card, player, foes) => ({ foes }),
+    onResolve: (owner, item) => {
+      const foes = item.foes.map(findBattlefieldCard).filter(Boolean);
+      const foe = foes.length > 1 ? pickFromList('Stinkweed Imp: which creature did it damage', foes, true) : foes[0];
+      if (!foe) return;
+      const player = getBattlefield('hero').includes(foe) ? 'hero' : 'opp';
+      logAction(`${foe.morphed ? 'Morph' : foe.name} dies`, player);
+      moveCard(foe, player, 'battlefield', player, 'graveyard');
+    } },
   { name: 'Ninja of the Deep Hours', zone: 'battlefield', event: 'combat_damage_player',
     check: yours, checkPerCopy: isSelf, triggerName: 'Ninja of the Deep Hours draw',
     onResolve: owner => { const c = drawCard(owner); if (c) logAction(`Ninja of the Deep Hours: draw ${c.name}`, owner); } },
   { name: 'Moon-Circuit Hacker', zone: 'battlefield', event: 'combat_damage_player',
     check: yours, checkPerCopy: isSelf, triggerName: 'Moon-Circuit Hacker — may draw (then discard unless it entered this turn)' },
   { name: 'Okiba-Gang Shinobi', zone: 'battlefield', event: 'combat_damage_player',
-    check: yours, checkPerCopy: isSelf, triggerName: 'Okiba-Gang Shinobi — opponent discards two' },
+    check: yours, checkPerCopy: isSelf, triggerName: 'Okiba-Gang Shinobi — opponent discards two',
+    onResolve: owner => discardCards(opponentOf(owner), 2) },
   { name: 'Oroku Saki, Shredder Rising', zone: 'battlefield', event: 'combat_damage_player',
     check: yours, checkPerCopy: isSelf, triggerName: 'Oroku Saki — draw a card, lose 1 life',
-    onResolve: owner => { const c = drawCard(owner); changeLife(owner, -1); if (c) logAction(`Oroku Saki: draw ${c.name}`, owner); } },
+    onResolve: owner => { const c = drawCard(owner); adjustLife(owner, -1); if (c) logAction(`Oroku Saki: draw ${c.name}`, owner); } },
 ];
 
 function getTriggerZoneCards(zoneName, owner) {
@@ -36159,6 +36276,7 @@ function getTriggerZoneCards(zoneName, owner) {
 
 // Fire every watcher trigger for a game event (see the event list above).
 function checkSpecificTriggers(event, ...args) {
+  if (event === 'spell_cast') onSpellCast(...args);
   for (const trigger of SPECIFIC_TRIGGERS) {
     if (trigger.event !== event) continue;
     for (const owner of ['hero', 'opp']) {
@@ -36182,6 +36300,7 @@ function checkSpecificTriggers(event, ...args) {
           pushTrigger(trigger.triggerName, owner, {
             sourceCardId: copy.id, sourceCardName: copy.name,
             watcher: { name: trigger.name, event: trigger.event },
+            ...(trigger.extra ? trigger.extra(copy, ...args) : {}),
           });
         }
       }
@@ -36207,6 +36326,13 @@ function applyTriggerResolveEffect(item) {
         logEvent(`${card.name} exiled (unearth end step)`);
       }
     }
+    return;
+  }
+
+  // Venture, cascade, storm copies, rebound, ... (TRIGGER_EFFECTS)
+  if (item.effect) {
+    const handler = getTriggerHandler(item);
+    if (handler) handler.onResolve(item.player, item, item.picks || []);
     return;
   }
 
@@ -36247,7 +36373,7 @@ function applyTriggerResolveEffect(item) {
     const autoEffect = typeof getETBAutoEffect === 'function' ? getETBAutoEffect(cardName) : null;
     if (autoEffect) {
       try {
-        autoEffect.onResolve(item.player, item);
+        autoEffect.onResolve(item.player, item, item.picks || []);
       } catch (e) {
         console.error(`Auto ETB error for ${cardName}:`, e);
         logAction(`${cardName} ETB effect error`, item.player);
@@ -36260,16 +36386,16 @@ function applyTriggerResolveEffect(item) {
   if (item.watcher) {
     const trigger = SPECIFIC_TRIGGERS.find(t => t.name === item.watcher.name && t.event === item.watcher.event);
     if (trigger && trigger.onResolve) {
-      trigger.onResolve(item.player, item);
+      trigger.onResolve(item.player, item, item.picks || []);
     }
     return;
   }
 
   // Leave-the-battlefield / dies effects (Rancor, Outlaw Medic, ...)
   if (item.leaveTrigger && item.sourceCardName) {
-    const leave = LEAVE_AUTO_EFFECTS[item.sourceCardName];
-    if (leave && leave[item.leaveTrigger]) {
-      try { leave[item.leaveTrigger](item.player, item); }
+    const leave = getTriggerHandler(item);
+    if (leave) {
+      try { leave.onResolve(item.player, item, item.picks || []); }
       catch (e) { console.error(`Leave trigger error for ${item.sourceCardName}:`, e); logAction(`${item.name} effect error`, item.player); }
     }
     return;
@@ -36340,8 +36466,9 @@ const RUMMAGE_EFFECTS = {
   // Careful Study — draw 2, discard 2
   'Careful Study':         { type: 'spell_loot', discardCount: 2, drawCount: 2, optional: false },
 
-  // Bitter Reunion — ETB draw 1 then discard 1 (loot pattern on ETB)
-  'Bitter Reunion':        { type: 'etb_loot', discardCount: 1, drawCount: 1, optional: false },
+  // Bitter Reunion, Ragged Short Spear — ETB may discard 1, if you do draw 2
+  'Bitter Reunion':        { type: 'etb_rummage', discardCount: 1, drawCount: 2, optional: true },
+  'Ragged Short Spear':    { type: 'etb_rummage', discardCount: 1, drawCount: 2, optional: true },
 };
 
 // Look up rummage effect for a card name (tries normalized name too)
@@ -36826,9 +36953,9 @@ const ETB_AUTO_EFFECTS = {
     description: 'Each opponent loses 1 life, create a Blood token',
     onResolve: function(player) {
       // Opponent loses 1 life
-      changeLife(opponentOf(player), -1);
+      adjustLife(opponentOf(player), -1);
       createToken('Blood', player);
-      logAction('Voldaren Epicure: opp loses 1 life, create Blood token', player);
+      logAction('creates a Blood token', player);
     }
   },
   'HYDRA Troopers': {
@@ -36858,8 +36985,7 @@ const ETB_AUTO_EFFECTS = {
       }
       // Count artifacts and creatures in GY (including just-milled cards)
       const eligibleCount = gy.filter(c => {
-        const t = getCardType(c.name);
-        return t === 'Creature' || t === 'Artifact' || (t && t.includes('Artifact'));
+        return getCardType(c.name) === 'Creature' || isArtifactCard(c);
       }).length;
       // Add +1/+1 counters to Ceti Eel on battlefield
       if (eligibleCount > 0) {
@@ -36886,17 +37012,15 @@ function getETBAutoEffect(name) {
 // Spec fields: draw, gain, loseOpp (opponent loses life), tokens [names],
 //              monarch, initiative
 function runSimpleEffect(cardName, spec, player) {
-  const parts = [];
-  if (spec.gain) { changeLife(player, spec.gain); parts.push(`gain ${spec.gain}`); }
-  if (spec.loseOpp) { changeLife(opponentOf(player), -spec.loseOpp); parts.push(`opponent loses ${spec.loseOpp}`); }
-  for (const t of (spec.tokens || [])) { createToken(t, player); parts.push(`create ${t}`); }
-  if (spec.monarch) { state.monarch = player; parts.push('become the monarch'); }
-  if (spec.initiative) { state.initiative = player; parts.push('take the initiative (venture manually)'); }
-  for (let i = 0; i < (spec.draw || 0); i++) {
-    const c = drawCard(player);
-    parts.push(c ? `draw ${c.name}` : 'draw (library empty)');
+  if (spec.gain) adjustLife(player, spec.gain);
+  if (spec.loseOpp) adjustLife(opponentOf(player), -spec.loseOpp);
+  for (const t of (spec.tokens || [])) {
+    createToken(t, player);
+    logAction(`creates a ${t} token`, player);
   }
-  logAction(`${cardName}: ${parts.join(', ')}`, player);
+  if (spec.monarch) becomeMonarch(player);
+  if (spec.initiative) takeInitiative(player);
+  drawCards(player, spec.draw || 0, cardName);
 }
 
 const SIMPLE_ETB_EFFECTS = {
@@ -36972,7 +37096,7 @@ const LEAVE_AUTO_EFFECTS = {
     const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
     lib.push(card.name);
     shuffle(lib);
-    logAction('Lembas shuffled into library', player);
+    logAction('shuffle Lembas into library', player);
   } },
 };
 
@@ -37456,6 +37580,929 @@ function getDeathTrigger(name) {
 }
 
 // ============================================================
+//  TRIGGER DATA  (mana values, types, token stats)
+// ============================================================
+// CARD_TYPES keeps one type per card and no mana value. These tables cover
+// what the triggers below also need, for the cards in decks/.
+const CARD_MV_LISTS = {
+  0: [
+    "Lotus Petal",
+  ],
+  1: [
+    "Abundant Growth", "Ancient Stirrings", "Annul", "Arbor Elf", "Armored Armadillo",
+    "Barrels of Blasting Jelly", "Blood Fountain", "Blue Elemental Blast", "Brainstorm", "Campfire",
+    "Candy Trail", "Cartouche of Solidarity", "Chain Lightning", "Clockwork Percussionist", "Crop Rotation",
+    "Cut Down", "Dark Ritual", "Darkness", "Death Spark", "Defile", "Deftblade Elite", "Delver of Secrets",
+    "Dispatch", "Dispel", "Duress", "Electrickery", "Elvish Mystic", "Emerge Unscathed", "End the Festivities",
+    "Envelop", "Ephemerate", "Ethereal Armor", "Expedition Map", "Experimental Synthesizer", "Faerie Seer",
+    "Faithless Looting", "Firebending Lesson", "Fyndhorn Elves", "Galvanic Blast", "Galvanic Discharge",
+    "Giant's Boulder", "Gladecover Scout", "Glint Hawk", "Goblin Bushwhacker", "Goblin Tomb Raider",
+    "God-Pharaoh's Faithful", "Gorilla Shaman", "Gut Shot", "Hallow", "Homestead Courage", "Horrific Assault",
+    "Hydroblast", "Hyena Umbra", "Jaspera Sentinel", "Kaervek's Torch", "Krark-Clan Shaman",
+    "Lagonna-Band Trailblazer", "Lava Dart", "Lifelink", "Lightning Bolt", "Llanowar Elves",
+    "Magitek Infantry", "Mask of Law and Grace", "Mental Note", "Nihil Spellbomb", "Novice Inspector",
+    "Nyxborn Hydra", "Ponder", "Preordain", "Pyroblast", "Quirion Ranger", "Rancor", "Red Elemental Blast",
+    "Relic of Progenitus", "Rotten Reunion", "Sacred Cat", "Saruli Caretaker", "Scattershot Archer",
+    "Sentinel's Eyes", "Sewer-veillance Cam", "Shield of Duty and Reason", "Skred", "Sleep of the Dead",
+    "Slippery Bogle", "Solid Footing", "Songs of the Damned", "Soul-Guide Lantern", "Spell Pierce",
+    "Spirit Link", "Stream of Thought", "Tamiyo's Safekeeping", "Thought Scour", "Thraben Inspector",
+    "Torch the Tower", "Toxin Analysis", "Utopia Sprawl", "Vandalblast", "Voldaren Epicure", "Wild Growth",
+  ],
+  2: [
+    "Accursed Marauder", "Akroan Skyguard", "Ancient Grudge", "Augur of Bolas", "Baleful Strix",
+    "Benevolent Blessing", "Bitter Reunion", "Black Mage's Rod", "Bring the Ending", "Burning-Tree Emissary",
+    "Cabal Ritual", "Call Damage Control", "Cast Down", "Cast into the Fire", "Circle of the Land Druid",
+    "Cleansing Wildfire", "Clowning Around", "Contentious Plan", "Counterspell", "Cryogen Relic",
+    "Desperate Ritual", "Drannith Healer", "Drannith Stinger", "Environmental Sciences",
+    "Eviscerator's Insight", "Experimental Augury", "Explore", "Extract a Confession", "Fallaji Archaeologist",
+    "Fanatical Offering", "Fertile Ground", "First Day of Class", "Flaring Pain", "Gatecreeper Vine",
+    "Gixian Infiltrator", "Goblin Anarchomancer", "Grab the Prize", "Heritage Reclamation", "Highway Robbery",
+    "Ichor Wellspring", "It'll Quench Ya!", "Journey to Nowhere", "Kor Skyfisher", "Land Grant", "Lembas",
+    "Lose Focus", "Lumithread Field", "Makeshift Munitions", "Malevolent Rumble", "Manamorphose",
+    "Masked Vandal", "Mechanized Ninja Cavalry", "Melded Moxite", "Mesmeric Fiend", "Moment's Peace",
+    "Monstrous Emergence", "Mycosynth Wellspring", "Negate", "Origin of Metalbending", "Outlaw Medic",
+    "Overgrown Battlement", "Page, Loose Leaf", "Pentad Prism", "Plunder the Trollshaws", "Priest of Titania",
+    "Prologue to Phyresis", "Prophetic Prism", "Pursue the Past", "Ragged Short Spear",
+    "Rally at the Hornburg", "Ram Through", "Reckless Impulse", "Reckoner's Bargain", "Remove Soul", "Respite",
+    "Satyr Wayfinder", "Scrapwork Mutt", "Searing Blaze", "Siege Smash", "Silhana Ledgewalker",
+    "Skyward Spider", "Smash to Smithereens", "Snap", "Sneaky Snacker", "Spellstutter Sprite",
+    "Standard Bearer", "Sunscape Familiar", "Suplex", "Tangle", "Temur Battle Rage", "Thornscape Familiar",
+    "Thraben Charm", "Tithing Blade", "Town Greeter", "Troublemaker Ouphe", "Twinned Vision",
+    "Undergrowth Leopard", "Unexpected Fangs", "Vitu-Ghazi Inspector", "Wall of Roots", "Weather the Storm",
+    "Winding Way", "Wrenn's Resolve",
+  ],
+  3: [
+    "Ancestral Mask", "Armadillo Cloak", "Barkform Harvester", "Bender's Waterskin", "Bonder's Ornament",
+    "Breath Weapon", "Crossover Collaboration", "Crypt Rats", "Drown in Sorrow", "Dust to Dust",
+    "Eldrazi Repurposer", "Esper Sojourners", "Faerie Macabre", "Fiery Cannonade", "Fiery Temper",
+    "Ghostly Flicker", "Glimpse the Impossible", "Gnaw to the Bone", "Guardians' Pledge", "Guttersnipe",
+    "Holy Light", "How to Start a Riot", "Infectious Inquiry", "Jewel Thief", "Kruphix's Insight",
+    "Lead the Stampede", "Leonardo, Big Brother", "Molten Gatekeeper", "Pop Quiz", "Prismatic Strands",
+    "Pulse of Murasa", "Rancid Earth", "Reaping the Graves", "Rowan's Grim Search", "Seething Song",
+    "Steady Progress", "Stinkweed Imp", "Suffocating Fumes", "Timberwatch Elf", "Twitch",
+    "Union of the Third Path", "Vizier of Tumbling Sands",
+  ],
+  4: [
+    "Archaeomancer", "Arms of Hadar", "Balustrade Spy", "Bannerhide Krushok", "Big Score", "Ceti Eel",
+    "Coalition Honor Guard", "Deem Inferior", "Deep Analysis", "Dread Return", "Guardian of the Guildpact",
+    "Late to Dinner", "Make It So", "Market Festival", "Mukotai Ambusher", "Murmuring Mystic",
+    "Ninja of the Deep Hours", "Primordial Pachyderm", "Ramosian Rally", "Refurbished Familiar",
+    "Return to Dust", "Search Party Captain", "Snuff Out", "Stonehorn Dignitary", "Thorn of the Black Rose",
+    "Writhing Chrysalis",
+  ],
+  5: [
+    "Avenging Hunter", "Goliath Paladin", "Horror of the Broken Lands", "Lórien Revealed", "Monstrous Carabid",
+    "Mulldrifter", "Okiba-Gang Shinobi", "Ride's End", "Rooftop Percher", "Sagu Wildling", "Seize the Storm",
+    "Spinewoods Paladin", "Stormshriek Feral", "Street Wraith", "Thoughtcast", "Unfathomable Truths",
+    "Utrom Monitor", "Vivisurgeon's Insight",
+  ],
+  6: [
+    "Boarding Party", "Chitin Gravestalker", "Fireblast", "Generous Ent", "Imposing Vantasaur",
+    "Salt Road Packbeast", "Troll of Khazad-dûm",
+  ],
+  7: [
+    "Annoyed Altisaur", "Bramble Wurm", "Cryptic Serpent", "Dread Linnorm", "Fang Dragon", "Lotleth Giant",
+    "Myr Enforcer", "Tolarian Terror",
+  ],
+  8: [
+    "Maelstrom Colossus",
+  ],
+};
+// Enchantments whose CARD_TYPES entry only says Creature
+const ALSO_ENCHANTMENT = new Set([
+  "Nyxborn Hydra",
+]);
+const FAERIES = new Set([
+  "Barkform Harvester", "Faerie Macabre", "Faerie Seer", "Masked Vandal", "Rooftop Percher", "Sneaky Snacker",
+  "Spellstutter Sprite",
+]);
+const FOREST_LANDS = new Set([
+  "Forest", "Gingerbread Cabin", "Haunted Mire", "Snow-Covered Forest", "Tangled Islet", "Wooded Ridgeline",
+]);
+const SWAMP_LANDS = new Set([
+  "Contaminated Aquifer", "Haunted Mire", "Ice Tunnel", "Swamp", "Witch's Cottage",
+]);
+const CARD_MV = {};
+for (const [mv, names] of Object.entries(CARD_MV_LISTS)) for (const n of names) CARD_MV[n] = Number(mv);
+
+// Mana value of a nonland card: table first, then what Scryfall told us, then ask.
+function getManaValue(name) {
+  if (getCardType(name) === 'Land') return 0;
+  const known = lookupCard(CARD_MV, name) ?? lookupCard(MV_CACHE, name);
+  if (known !== undefined) return known;
+  const input = parseInt(prompt(`Mana value of ${name}?`, '0'), 10);
+  return isNaN(input) ? 0 : input;
+}
+
+const isEnchantmentName = name => getCardType(name) === 'Enchantment' || ALSO_ENCHANTMENT.has(normalizeCardName(name));
+const isBasicLandName = name => lookupCard(BASIC_LAND_MANA, name) !== undefined;
+const isGateName = name => /\bGate$|gate$/.test(normalizeCardName(name)) && getCardType(name) === 'Land';
+
+// Lands that enter untapped only with three or more other lands of a type
+const UNTAPPED_WITH_THREE = { 'Gingerbread Cabin': FOREST_LANDS, "Witch's Cottage": SWAMP_LANDS };
+
+// Does this card enter tapped? (called before it joins the battlefield)
+function entersTapped(card, player) {
+  if (card.morphed) return false;
+  if (getCardETBTapped(card.name) === 'T') return true;
+  const landType = lookupCard(UNTAPPED_WITH_THREE, card.name);
+  return !!landType && getBattlefield(player).filter(c => c.id !== card.id && landType.has(c.name)).length < 3;
+}
+
+// Enter triggers with a condition: no trigger at all when it is not met
+const ETB_CONDITIONS = {
+  'Gingerbread Cabin': card => !card.tapped,
+  "Witch's Cottage": card => !card.tapped,
+  'Goblin Bushwhacker': card => card.castMode === 'kicked',
+  'Troublemaker Ouphe': card => card.castMode === 'bargained',
+  'Vitu-Ghazi Inspector': card => card.castMode === 'evidence',
+};
+
+// Alternative ways to cast from hand that a trigger cares about. Each one is
+// a menu entry; writing the word in the cast annotation works too.
+const ALT_CASTS = {
+  'Mulldrifter': { mode: 'evoked', label: 'Cast with Evoke', words: /evoke/i },
+  'Goblin Bushwhacker': { mode: 'kicked', label: 'Cast with Kicker', words: /kick/i },
+  'Troublemaker Ouphe': { mode: 'bargained', label: 'Cast with Bargain', words: /bargain/i },
+  'Vitu-Ghazi Inspector': { mode: 'evidence', label: 'Cast collecting evidence', words: /evidence/i },
+  'Lose Focus': { mode: 'replicated', label: 'Cast with Replicate', words: /replicat/i },
+  'Stream of Thought': { mode: 'replicated', label: 'Cast with Replicate', words: /replicat/i },
+};
+
+function castWithMode(card, player, alt) {
+  castToStack(card, player);
+  card.castMode = alt.mode;
+  document.getElementById('targeting-annotation').value = alt.mode;
+}
+
+// ============================================================
+//  TRIGGER HELPERS
+// ============================================================
+const playerLabel = player => player === 'hero' ? 'Hero' : 'Opp';
+// Graveyard cards a resolving spell can use: not the spell itself, which is already there
+const graveyardWithout = (player, item) => getZone(player, 'graveyard').filter(c => !item || !item.cardObj || c.id !== item.cardObj.id);
+const libraryOf = player => getZone(player, 'library');
+const listNames = cards => cards.map(c => c.name).join(', ');
+
+// What triggers write to the log is read back by processResumeAction, so each
+// zone change uses one of its phrases ("draw X (source)", "Exile X from graveyard",
+// "Return X to hand", ...). Plain remarks start in lower case, with lists in
+// parentheses, and are skipped there.
+function logMill(source, player, cards) {
+  const text = cards.length ? `${source} mills ${cards.length}: ${listNames(cards)}` : `${source}: library empty, nothing milled`;
+  // "mills N: ..." has to start its own segment, which belongs to the active player unless prefixed
+  logEvent(player === state.activePlayer ? text : `${player}: ${text}`);
+  state.lastLogPlayer = player;
+}
+
+// Put n +1/+1 counters on a permanent and log the total
+function growCreature(card, n, player) {
+  if (!card) return;
+  addCounters(card, '+1/+1', n);
+  logAction(`${card.name} +${n} +1/+1 (${card.counters['+1/+1']} total)`, player);
+}
+
+// Turns count up by one for every player's turn, so "until the end of your
+// next turn" can be stored as a number.
+function turnIndex() {
+  return state.turn * 2 + (state.activePlayer === 'opp' ? 1 : 0);
+}
+
+function endOfNextTurn(player) {
+  let t = turnIndex() + 1;
+  while (t % 2 !== (player === 'opp' ? 1 : 0)) t++;
+  return t;
+}
+
+// Pick one card from a list by number. Returns the card, or null for none.
+function pickFromList(label, cards, optional) {
+  if (cards.length === 0) return null;
+  const list = cards.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+  const input = prompt(`${label}${optional ? ' (0 = none)' : ''}:\n${list}`, '1');
+  return cards[parseInt(input, 10) - 1] || null;
+}
+
+// Pick up to max cards from a list, as comma-separated numbers.
+function pickSeveral(label, cards, max) {
+  if (cards.length === 0) return [];
+  const list = cards.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+  const input = prompt(`${label} (numbers, e.g. "1, 3"; blank = none):\n${list}`, '') || '';
+  const picks = [...new Set((input.match(/\d+/g) || []).map(Number))];
+  return picks.map(n => cards[n - 1]).filter(Boolean).slice(0, max);
+}
+
+// Scry / surveil / "look at the top N". Cards you leave out go to the bottom
+// (scry) or the graveyard (surveil).
+function arrangeTop(player, n, source, verb) {
+  const lib = libraryOf(player);
+  const top = lib.slice(0, n);
+  if (top.length === 0) return;
+  const where = verb === 'surveil' ? 'graveyard' : 'bottom';
+  const all = top.map((_, i) => i + 1).join(', ');
+  const input = prompt(`${source}: ${verb} ${n}\n${top.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\n` +
+    `Numbers to keep on top, first one on top. Any you leave out go to the ${where}:`, all);
+  const keep = input === null ? top.map((_, i) => i)
+    : [...new Set((input.match(/\d+/g) || []).map(x => x - 1))].filter(i => top[i] !== undefined);
+  const kept = keep.map(i => top[i]);
+  const rest = top.filter((_, i) => !keep.includes(i));
+  lib.splice(0, top.length, ...kept);
+  const buried = verb === 'surveil' ? rest.map(name => makeCard(name)) : [];
+  for (const card of buried) {
+    autoCastableFlag(card, 'graveyard');
+    getZone(player, 'graveyard').push(card);
+  }
+  if (verb !== 'surveil') lib.push(...rest);
+  const parts = [];
+  if (kept.length) parts.push(`${kept.join(', ')} on top`);
+  if (rest.length && verb !== 'surveil') parts.push(`${rest.join(', ')} to bottom`);
+  logAction(`${verb} ${n}${parts.length ? ` (${parts.join('; ')})` : ''}`, player);
+  if (buried.length) logMill(source, player, buried);
+}
+
+// Search the library for one matching card, put it into hand, then shuffle.
+function tutorToHand(player, source, what, filter) {
+  const lib = libraryOf(player);
+  const names = [...new Set(lib.filter(filter))].sort();
+  const picked = pickFromList(`${source}: search for ${what}`, names.map(name => ({ name })), true);
+  if (picked) {
+    lib.splice(lib.indexOf(picked.name), 1);
+    getZone(player, 'hand').push(makeCard(picked.name));
+  }
+  shuffle(lib);
+  logAction(`search, ${picked ? `${picked.name} to hand` : 'no card taken'}, shuffle library`, player);
+}
+
+function drawCards(player, n, source) {
+  for (let i = 0; i < n; i++) {
+    const { card, dredged } = drawWithDredgeOption(player);
+    if (card) logAction(`draw ${card.name} (${source})`, player);
+    else if (!dredged) logAction(`no card to draw (${source})`, player);
+  }
+}
+
+function sacrificePermanent(card, player) {
+  logAction(`Sac ${card.name}`, player);
+  checkSpecificTriggers('permanent_sacrificed', card, player);
+  moveCard(card, player, 'battlefield', player, 'graveyard');
+}
+
+function discardCards(player, n) {
+  const chosen = promptDiscardFromHand(player, n, false) || [];
+  for (const card of chosen) discardToGY(card, player);
+  return chosen.length;
+}
+
+// Exile the top n cards and mark them playable through the given turn
+function exileTopPlayable(player, n, source, untilTurn) {
+  const cards = libraryOf(player).splice(0, n).map(name => makeCard(name));
+  for (const card of cards) {
+    card.castableFrom = 'exile';
+    card.playableUntil = untilTurn;
+    getZone(player, 'exile').push(card);
+    logAction(`Exile ${card.name} from library (${source})`, player);
+  }
+  return cards;
+}
+
+function addTempPT(card, p, t) {
+  const cur = card.tempPT || { p: 0, t: 0 };
+  card.tempPT = { p: cur.p + p, t: cur.t + t };
+}
+
+// Turn a double-faced permanent over; moveCard restores the front face
+function transformCard(card, backName, player) {
+  logAction(`${card.name} transforms into ${backName}`, player);
+  card.frontName = card.name;
+  card.name = backName;
+}
+
+function graveyardToHand(card, player) {
+  moveCard(card, player, 'graveyard', player, 'hand');
+  logAction(`Return ${card.name} to hand`, player);
+}
+
+function graveyardToExile(card, player) {
+  moveCard(card, player, 'graveyard', player, 'exile');
+  logAction(`Exile ${card.name} from graveyard`, player);
+}
+
+// Exile a permanent or card and remember it on the source, for "until this leaves"
+function exileWithSource(item, pick, fromZone) {
+  moveCard(pick.card, pick.player, fromZone, pick.player, 'exile');
+  logAction(`Exile ${pick.card.name}`, pick.player);
+  const source = findBattlefieldCard(item.sourceCardId);
+  if (source) source.linkedExile = { cardId: pick.card.id, player: pick.player };
+}
+
+function returnLinkedExile(item, toZone) {
+  const link = item.linkedExile;
+  const card = link && getZone(link.player, 'exile').find(c => c.id === link.cardId);
+  if (!card) { logEvent(`${item.sourceCardName}: no exiled card to return`); return; }
+  card.subzone = inferSubzone(card.name);
+  moveCard(card, link.player, 'exile', link.player, toZone);
+  logAction(toZone === 'hand' ? `Return ${card.name} to hand from exile` : `${card.name} returns to battlefield from exile`, link.player);
+}
+
+function toggleTapped(card, player) {
+  card.tapped = !card.tapped;
+  logAction(`${card.tapped ? 'tap' : 'untap'} ${card.name}`, player);
+}
+
+function becomeMonarch(player) {
+  state.monarch = player;
+  logAction('becomes the monarch', player);
+}
+
+function takeInitiative(player) {
+  state.initiative = player;
+  logAction('takes the initiative', player);
+  pushTrigger('Initiative — venture into Undercity', player, { effect: 'venture' });
+}
+
+// ============================================================
+//  TRIGGERS WITH TARGETS
+// ============================================================
+// A trigger entry may have targets(player, item): an array of steps, each
+//   { label, zones?, legal(card, owner), optional?, player? }
+// or a function of the picks so far that returns a step (or null to skip it).
+// zones defaults to the battlefield; player: true asks for a player instead.
+// Clicking Resolve asks for each pick, then the trigger resolves with them.
+// Cancel leaves the trigger on the stack.
+function legalTriggerPicks(step) {
+  const picks = [];
+  for (const player of ['hero', 'opp']) {
+    for (const zone of step.zones || ['battlefield']) {
+      const cards = zone === 'stack'
+        ? state.stack.filter(s => s.isCard && s.player === player).map(s => s.cardObj)
+        : getZone(player, zone);
+      for (const card of cards) {
+        if (step.legal(card, player)) picks.push({ card, player, zone });
+      }
+    }
+  }
+  return picks;
+}
+
+function chooseTriggerPicks(steps, done, picks = []) {
+  if (picks.length === steps.length) { done(picks); return; }
+  let step = steps[picks.length];
+  if (typeof step === 'function') step = step(picks);
+  const next = pick => chooseTriggerPicks(steps, done, [...picks, pick]);
+  const legal = !step ? [] : step.player ? null : legalTriggerPicks(step);
+  if (legal && legal.length === 0) { next(null); return; }
+  if (legal && legal.length === 1 && !step.optional) { next(legal[0]); return; }
+
+  enterTargetingMode(step.label + (step.optional ? ' (or No Target)' : ''), (name, ref) => {
+    if (!ref) next(null);
+    else next(step.player ? { player: ref.player } : legal.find(l => l.card.id === ref.cardId));
+  }, false, { accept: ref => {
+    if (step.player) return ref.cardId === null ? null : 'pick Hero or Opp';
+    return legal.some(l => l.card.id === ref.cardId) ? null : 'not a legal choice';
+  } });
+}
+
+// The table entry that resolves a trigger: { targets?, onResolve(player, item, picks) }
+function getTriggerHandler(item) {
+  if (item.isCard) return null;
+  if (item.effect) return TRIGGER_EFFECTS[item.effect] || null;
+  if (item.watcher) return SPECIFIC_TRIGGERS.find(t => t.name === item.watcher.name && t.event === item.watcher.event) || null;
+  if (item.leaveTrigger) {
+    const entry = (lookupCard(LEAVE_AUTO_EFFECTS, item.sourceCardName) || {})[item.leaveTrigger];
+    return typeof entry === 'function' ? { onResolve: entry } : entry || null;
+  }
+  if (item.name.endsWith(' ETB')) return getETBAutoEffect(item.name.replace(/ ETB$/, ''));
+  return null;
+}
+
+// Resolve button for triggers. Everything the trigger does is one undo step.
+function resolveTrigger(id) {
+  const item = state.stack.find(s => s.id === id);
+  if (!item) return;
+  const handler = getTriggerHandler(item);
+  const steps = handler && handler.targets ? handler.targets(item.player, item) : [];
+  chooseTriggerPicks(steps, picks => {
+    if (!state.stack.includes(item)) return;
+    saveSnapshot();
+    snapshotsPaused = true;
+    try {
+      item.picks = picks;
+      resolveAndLog(id, null);
+    } finally {
+      snapshotsPaused = false;
+    }
+  });
+}
+
+// ============================================================
+//  GAME EVENTS THAT CREATE TRIGGERS
+// ============================================================
+// Runs for every spell, before the watcher triggers
+function onSpellCast(stackItem, player) {
+  const card = stackItem.cardObj;
+  if (!card) return;
+  const spellsBefore = state.spellsThisTurn++;
+  delete card.glimpsed;
+  delete card.playableUntil;
+  const alt = lookupCard(ALT_CASTS, card.name);
+  if (alt && alt.words.test(stackItem.annotation || '')) card.castMode = alt.mode;
+  else card.castMode = null;
+
+  if (card.castMode === 'bargained') {
+    const fodder = getBattlefield(player).filter(c => c.isToken || isArtifactCard(c) || isEnchantmentName(c.name));
+    const picked = pickFromList('Bargain: sacrifice', fodder, false);
+    if (picked) sacrificePermanent(picked, player);
+    else card.castMode = null;
+  } else if (card.castMode === 'evidence') {
+    const gy = getZone(player, 'graveyard');
+    const picked = pickSeveral('Collect evidence 6: exile from graveyard', gy, gy.length);
+    const total = picked.reduce((sum, c) => sum + getManaValue(c.name), 0);
+    if (total >= 6) {
+      for (const c of picked) graveyardToExile(c, player);
+    } else {
+      alert(`Total mana value is ${total}, so no evidence was collected.`);
+      card.castMode = null;
+    }
+  } else if (card.castMode === 'replicated') {
+    const copies = parseInt(prompt(`${card.name}: how many times was replicate paid?`, '1'), 10) || 0;
+    if (copies > 0) pushTrigger(`${card.name} replicate — ${copies} cop${copies === 1 ? 'y' : 'ies'}`, player, { effect: 'copies', spell: card.name, copies });
+  }
+
+  if (STORM_CARDS.has(card.name) && spellsBefore > 0) {
+    pushTrigger(`${card.name} storm — ${spellsBefore} cop${spellsBefore === 1 ? 'y' : 'ies'}`, player, { effect: 'copies', spell: card.name, copies: spellsBefore });
+  }
+  if (CASCADE_CARDS.has(card.name)) {
+    pushTrigger(`${card.name} cascade`, player, { effect: 'cascade', spell: card.name });
+  }
+}
+
+const STORM_CARDS = new Set(['Reaping the Graves', 'Weather the Storm']);
+const CASCADE_CARDS = new Set(['Annoyed Altisaur', 'Boarding Party', 'Maelstrom Colossus']);
+
+// Does this spell target that permanent?
+function isSpellTarget(stackItem, card) {
+  return (stackItem.targets || [stackItem.target]).some(t => t && t.zone === 'battlefield' && t.cardId === card.id);
+}
+
+// Start of a turn: things that lasted "this turn" end
+function onNewTurn() {
+  state.heroDrawnThisTurn = 0;
+  state.oppDrawnThisTurn = 0;
+  state.spellsThisTurn = 0;
+  state.firstDayOfClass = { hero: 0, opp: 0 };
+  for (const p of ['hero', 'opp']) {
+    for (const c of getBattlefield(p)) delete c.tempPT;
+    for (const c of getZone(p, 'exile')) {
+      if (c.playableUntil !== undefined && c.playableUntil < turnIndex()) {
+        c.castableFrom = null;
+        delete c.playableUntil;
+      }
+    }
+  }
+}
+
+function onUpkeep(player) {
+  for (const card of getZone(player, 'exile')) {
+    if (!card.rebound) continue;
+    card.rebound = false;
+    pushTrigger(`${card.name} rebound`, player, { effect: 'rebound', sourceCardId: card.id, sourceCardName: card.name });
+  }
+  if (state.initiative === player) {
+    pushTrigger('Initiative — venture into Undercity', player, { effect: 'venture' });
+  }
+}
+
+function onEndStep() {
+  for (const p of ['hero', 'opp']) {
+    if (getZone(p, 'exile').some(c => c.glimpsed)) {
+      pushTrigger('Glimpse the Impossible — unplayed cards to graveyard', p, { effect: 'glimpse' });
+    }
+  }
+}
+
+// Combat damage dealt to a player by one unblocked attacker
+function onCombatDamageToPlayer(card, player, amount) {
+  checkSpecificTriggers('combat_damage_player', card, player);
+  checkSpecificTriggers('combat_damage_dealt', card, player, amount);
+}
+
+// Monarch and initiative move to the player whose creatures connected
+function onPlayerHitInCombat(attackingPlayer) {
+  const defender = opponentOf(attackingPlayer);
+  if (state.monarch === defender) pushTrigger('Combat damage — become the monarch', attackingPlayer, { effect: 'monarch' });
+  if (state.initiative === defender) pushTrigger('Combat damage — take the initiative', attackingPlayer, { effect: 'initiative' });
+}
+
+// Blocked creatures and blockers, before the dead ones leave
+function onBlockedCombatDamage() {
+  const fights = new Map(); // creature id -> ids it fought
+  for (const b of state.blockerAssignments) {
+    for (const [a, z] of [[b.attackerCardId, b.blockerCardId], [b.blockerCardId, b.attackerCardId]]) {
+      fights.set(a, [...(fights.get(a) || []), z]);
+    }
+  }
+  for (const [id, foes] of fights) {
+    const player = ['hero', 'opp'].find(p => getBattlefield(p).some(c => c.id === id));
+    const alive = foes.filter(f => findBattlefieldCard(f));
+    if (!player || alive.length === 0) continue;
+    const card = findBattlefieldCard(id);
+    const pt = getEffectivePT(card);
+    if (!pt || pt.p <= 0) continue;
+    checkSpecificTriggers('combat_damage_dealt', card, player, pt.p);
+    checkSpecificTriggers('combat_damage_creature', card, player, alive);
+  }
+}
+
+// End of combat: decayed attackers are sacrificed
+function onEndOfCombat() {
+  for (const a of state.attackers) {
+    const card = findBattlefieldCard(a.cardId);
+    if (card && card.decayed) {
+      pushTrigger(`${card.name} decayed — sacrifice`, a.player, { effect: 'decayed', sourceCardId: card.id, sourceCardName: card.name });
+    }
+  }
+}
+
+// ============================================================
+//  TRIGGER EFFECTS NOT TIED TO ONE CARD'S ENTER / LEAVE
+// ============================================================
+const UNDERCITY_LEADS_TO = {
+  'Secret Entrance': ['Forge', 'Lost Well'],
+  'Forge': ['Trap!', 'Arena'],
+  'Lost Well': ['Arena', 'Stash'],
+  'Trap!': ['Archives'],
+  'Arena': ['Archives', 'Catacombs'],
+  'Stash': ['Catacombs'],
+  'Archives': ['Throne of the Dead Three'],
+  'Catacombs': ['Throne of the Dead Three'],
+};
+
+const anyCreature = card => isCreatureCard(card);
+const ownCreature = player => (card, owner) => owner === player && isCreatureCard(card);
+
+const UNDERCITY_EFFECTS = {
+  'Secret Entrance': { onResolve: player => tutorToHand(player, 'Secret Entrance', 'a basic land', isBasicLandName) },
+  'Forge': {
+    targets: () => [{ label: 'Forge: two +1/+1 counters on target creature', legal: anyCreature }],
+    onResolve: (player, item, [pick]) => { if (pick) growCreature(pick.card, 2, player); },
+  },
+  'Lost Well': { onResolve: player => arrangeTop(player, 2, 'Lost Well', 'scry') },
+  'Trap!': {
+    targets: () => [{ label: 'Trap!: target player loses 5 life', player: true }],
+    onResolve: (player, item, [pick]) => { if (pick) adjustLife(pick.player, -5); },
+  },
+  'Arena': {
+    targets: () => [{ label: 'Arena: goad target creature', legal: anyCreature }],
+    onResolve: (player, item, [pick]) => { if (pick) logAction(`goad ${pick.card.name}`, player); },
+  },
+  'Stash': { onResolve: player => runSimpleEffect('Stash', { tokens: ['Treasure'] }, player) },
+  'Archives': { onResolve: player => runSimpleEffect('Archives', { draw: 1 }, player) },
+  'Catacombs': { onResolve: player => runSimpleEffect('Catacombs', { tokens: ['Skeleton'] }, player) },
+  'Throne of the Dead Three': { onResolve: player => {
+    const lib = libraryOf(player);
+    const top = lib.slice(0, 10);
+    const creatures = top.filter(n => getCardType(n) === 'Creature').map(name => ({ name }));
+    logAction(`reveal top ten (${top.join(', ')})`, player);
+    const picked = pickFromList('Throne of the Dead Three: put a creature onto the battlefield', creatures, false);
+    if (picked) {
+      lib.splice(lib.indexOf(picked.name), 1);
+      const card = putOntoBattlefield(makeCard(picked.name), player, 'creature');
+      logAction(`${card.name} [put into play]`, player);
+      growCreature(card, 3, player);
+    }
+    shuffle(lib);
+  } },
+};
+
+// Keyed by the effect field of a stack item
+const TRIGGER_EFFECTS = {
+  venture: { onResolve: player => {
+    const key = player === 'hero' ? 'heroDungeonRoom' : 'oppDungeonRoom';
+    const next = UNDERCITY_LEADS_TO[state[key]] || ['Secret Entrance'];
+    const room = next.length === 1 ? next[0]
+      : (pickFromList(`${playerLabel(player)} ventures to`, next.map(name => ({ name })), false) || { name: next[0] }).name;
+    state[key] = room;
+    logAction(`ventures → ${room}`, player);
+    pushTrigger(`Undercity: ${room}`, player, { effect: 'room', room });
+  } },
+  room: {
+    targets: (player, item) => UNDERCITY_EFFECTS[item.room].targets ? UNDERCITY_EFFECTS[item.room].targets(player, item) : [],
+    onResolve: (player, item, picks) => UNDERCITY_EFFECTS[item.room].onResolve(player, item, picks),
+  },
+  monarch: { onResolve: player => becomeMonarch(player) },
+  initiative: { onResolve: player => takeInitiative(player) },
+  copies: { onResolve: (player, item) => {
+    const effect = getSpellResolveEffect(item.spell);
+    logAction(`copies: ${item.copies} (${item.spell})`, player);
+    if (!effect) return; // the targets of the copies are resolved by hand
+    for (let i = 0; i < item.copies; i++) effect(player);
+  } },
+  cascade: { onResolve: (player, item) => {
+    const lib = libraryOf(player);
+    const limit = getManaValue(item.spell);
+    const exiled = [];
+    let hit = null;
+    while (lib.length && !hit) {
+      const name = lib.shift();
+      if (getCardType(name) !== 'Land' && getManaValue(name) < limit) hit = name;
+      else exiled.push(name);
+    }
+    logAction(`cascade ${hit ? `hits ${hit}` : 'misses'}${exiled.length ? ` (past ${exiled.join(', ')})` : ''}`, player);
+    const cast = hit && confirm(`Cascade hits ${hit}. Cast it without paying its mana cost?`);
+    if (hit && !cast) exiled.push(hit);
+    lib.push(...shuffle(exiled));
+    if (!cast) return;
+    const card = makeCard(hit);
+    card.castableFrom = 'exile';
+    getZone(player, 'exile').push(card);
+    castFromExile(card, player);
+  } },
+  rebound: { onResolve: (player, item) => {
+    const card = getZone(player, 'exile').find(c => c.id === item.sourceCardId);
+    if (!card) return;
+    if (confirm(`Cast ${card.name} from exile (rebound)?`)) castFromExile(card, player);
+    else card.castableFrom = null;
+  } },
+  evoke: { onResolve: (player, item) => {
+    const card = getBattlefield(player).find(c => c.id === item.sourceCardId && c.castMode === 'evoked');
+    if (card) sacrificePermanent(card, player);
+  } },
+  decayed: { onResolve: (player, item) => {
+    const card = getBattlefield(player).find(c => c.id === item.sourceCardId);
+    if (card) sacrificePermanent(card, player);
+  } },
+  glimpse: { onResolve: player => {
+    for (const card of getZone(player, 'exile').filter(c => c.glimpsed)) {
+      moveCard(card, player, 'exile', player, 'graveyard');
+      logAction(`${card.name} to GY from exile`, player);
+      createToken('Eldrazi Spawn', player);
+      logAction('creates a 0/1 Eldrazi Spawn token', player);
+    }
+  } },
+  firstDay: { onResolve: (player, item) => {
+    growCreature(findBattlefieldCard(item.sourceCardId), 1, player);
+  } },
+};
+
+// ============================================================
+//  SPELLS THAT SET UP OR COPY TRIGGERS
+// ============================================================
+Object.assign(SPELL_RESOLVE_EFFECTS, {
+  'Weather the Storm': player => adjustLife(player, 3),
+  'Reaping the Graves': player => {
+    const creatures = getZone(player, 'graveyard').filter(c => getCardType(c.name) === 'Creature');
+    const card = pickFromList('Reaping the Graves: return a creature card to hand', creatures, false);
+    if (card) graveyardToHand(card, player);
+  },
+  'Stream of Thought': (player, item) => {
+    const who = confirm(`Stream of Thought: OK = ${playerLabel(player)} mills four, Cancel = ${playerLabel(opponentOf(player))} mills four`)
+      ? player : opponentOf(player);
+    logMill('Stream of Thought', who, millCards(who, 4));
+    const back = pickSeveral('Shuffle up to four cards into your library', graveyardWithout(player, item), 4);
+    for (const card of back) {
+      const gy = getZone(player, 'graveyard');
+      gy.splice(gy.indexOf(card), 1);
+      libraryOf(player).push(card.name);
+      logAction(`shuffle ${card.name} into library`, player);
+    }
+    shuffle(libraryOf(player));
+  },
+  'Glimpse the Impossible': player => {
+    for (const card of exileTopPlayable(player, 3, 'Glimpse the Impossible', turnIndex())) card.glimpsed = true;
+  },
+  'First Day of Class': player => {
+    state.firstDayOfClass[player]++;
+    const [card] = promptDiscardFromHand(player, 1, true) || [];
+    if (!card) return;
+    discardToGY(card, player);
+    drawCards(player, 1, 'Learn');
+  },
+  'Rotten Reunion': (player, item) => {
+    const cards = ['hero', 'opp'].flatMap(p => graveyardWithout(p, item).map(card => ({ card, player: p, name: `${card.name} (${playerLabel(p)})` })));
+    const pick = pickFromList('Rotten Reunion: exile a card from a graveyard', cards, true);
+    if (pick) graveyardToExile(pick.card, pick.player);
+    createToken('Zombie', player).decayed = true;
+    logAction('creates a 2/2 Zombie token', player);
+  },
+});
+
+// ============================================================
+//  ENTER AND LEAVE TRIGGERS THAT NEED A CHOICE
+// ============================================================
+const returnToHandEffect = (label, legal, optional) => ({
+  targets: player => [{ label, optional, legal: (card, owner) => owner === player && legal(card) }],
+  onResolve: (player, item, [pick]) => {
+    if (!pick) return;
+    logAction(`${pick.card.name} returns to hand`, player);
+    moveCard(pick.card, player, 'battlefield', player, 'hand');
+  },
+});
+
+const creatureToLibraryTop = {
+  targets: player => [{ label: 'Creature card from your graveyard to the top of your library', optional: true,
+    zones: ['graveyard'], legal: (card, owner) => owner === player && getCardType(card.name) === 'Creature' }],
+  onResolve: (player, item, [pick]) => {
+    if (!pick) return;
+    const gy = getZone(player, 'graveyard');
+    gy.splice(gy.indexOf(pick.card), 1);
+    libraryOf(player).unshift(pick.card.name);
+    logAction(`${pick.card.name} to top of library`, player);
+  },
+};
+
+const tapOrUntapEffect = (what, legal) => ({
+  targets: () => [{ label: `Tap or untap target ${what}`, optional: true, legal }],
+  onResolve: (player, item, [pick]) => { if (pick) toggleTapped(pick.card, player); },
+});
+
+const exilePermanentEffect = (label, legal) => ({
+  targets: player => [{ label, legal: (card, owner) => legal(card, owner, player) }],
+  onResolve: (player, item, [pick]) => { if (pick) exileWithSource(item, pick, 'battlefield'); },
+});
+
+const playTopCardEffect = { onResolve: (player, item) => exileTopPlayable(player, 1, item.sourceCardName, turnIndex()) };
+
+const searchBasicEffect = name => ({ onResolve: player => tutorToHand(player, name, 'a basic land', isBasicLandName) });
+
+Object.assign(ETB_AUTO_EFFECTS, {
+  'Accursed Marauder': {
+    targets: player => [player, opponentOf(player)].map(p => ({
+      label: `${playerLabel(p)} sacrifices a nontoken creature`, legal: (card, owner) => owner === p && isCreatureCard(card) && !card.isToken })),
+    onResolve: (player, item, picks) => { for (const pick of picks) if (pick) sacrificePermanent(pick.card, pick.player); },
+  },
+  'Archaeomancer': {
+    targets: player => [{ label: 'Return an instant or sorcery card to hand', zones: ['graveyard'],
+      legal: (card, owner) => owner === player && isInstantOrSorcery(card.name) }],
+    onResolve: (player, item, [pick]) => { if (pick) graveyardToHand(pick.card, player); },
+  },
+  'Augur of Bolas': { onResolve: player => {
+    const lib = libraryOf(player);
+    const top = lib.splice(0, 3);
+    const legal = top.filter(isInstantOrSorcery).map(name => ({ name }));
+    const picked = legal.length ? pickFromList(`Augur of Bolas sees ${top.join(', ')}. Take`, legal, true)
+      : void alert(`Augur of Bolas sees ${top.join(', ')}. No instant or sorcery.`);
+    if (picked) {
+      top.splice(top.indexOf(picked.name), 1);
+      getZone(player, 'hand').push(makeCard(picked.name));
+    }
+    lib.push(...top);
+    if (picked) logAction(`reveal ${picked.name}, ${picked.name} to hand`, player);
+    logAction(`rest to bottom (${top.join(', ') || 'none'})`, player);
+  } },
+  'Balustrade Spy': {
+    targets: () => [{ label: 'Balustrade Spy: target player mills until a land', player: true }],
+    onResolve: (player, item, [pick]) => {
+      const who = pick ? pick.player : player;
+      const milled = [];
+      while (libraryOf(who).length) {
+        milled.push(...millCards(who, 1));
+        if (getCardType(milled[milled.length - 1].name) === 'Land') break;
+      }
+      logMill('Balustrade Spy', who, milled);
+    },
+  },
+  "Black Mage's Rod": { onResolve: (player, item) => {
+    const hero = createToken('Hero Token', player);
+    const rod = findBattlefieldCard(item.sourceCardId);
+    logAction('Hero Token [put into play]', player);
+    if (!rod) return;
+    rod.attachedTo = hero.id;
+    logAction("Black Mage's Rod enchants Hero Token", player);
+  } },
+  'Candy Trail': { onResolve: player => arrangeTop(player, 2, 'Candy Trail', 'scry') },
+  'Conduit Pylons': { onResolve: player => arrangeTop(player, 1, 'Conduit Pylons', 'surveil') },
+  'Crystal Grotto': { onResolve: player => arrangeTop(player, 1, 'Crystal Grotto', 'scry') },
+  'Experimental Synthesizer': playTopCardEffect,
+  'Faerie Seer': { onResolve: player => arrangeTop(player, 2, 'Faerie Seer', 'scry') },
+  'Fallaji Archaeologist': { onResolve: (player, item) => {
+    const milled = millCards(player, 3);
+    logMill('Fallaji Archaeologist', player, milled);
+    const legal = milled.filter(c => !['Creature', 'Land'].includes(getCardType(c.name)));
+    const picked = pickFromList(`Fallaji Archaeologist milled ${listNames(milled)}. Take`, legal, true);
+    if (picked) graveyardToHand(picked, player);
+    else growCreature(findBattlefieldCard(item.sourceCardId), 1, player);
+  } },
+  'Gatecreeper Vine': { onResolve: player =>
+    tutorToHand(player, 'Gatecreeper Vine', 'a basic land or Gate', n => isBasicLandName(n) || isGateName(n)) },
+  "Giant's Boulder": { onResolve: player => arrangeTop(player, 2, "Giant's Boulder", 'scry') },
+  'Gingerbread Cabin': { onResolve: player => runSimpleEffect('Gingerbread Cabin', { tokens: ['Food'] }, player) },
+  'Glint Hawk': {
+    targets: player => [{ label: 'Return an artifact to hand, or No Target to sacrifice Glint Hawk', optional: true,
+      legal: (card, owner) => owner === player && isArtifactCard(card) }],
+    onResolve: (player, item, [pick]) => {
+      const hawk = findBattlefieldCard(item.sourceCardId);
+      if (pick) {
+        logAction(`${pick.card.name} returns to hand`, player);
+        moveCard(pick.card, player, 'battlefield', player, 'hand');
+      } else if (hawk) sacrificePermanent(hawk, player);
+    },
+  },
+  'Goblin Bushwhacker': { onResolve: player => {
+    for (const c of getBattlefield(player)) if (isCreatureCard(c)) addTempPT(c, 1, 0);
+    logAction('creatures get +1/+0 and haste (Goblin Bushwhacker)', player);
+  } },
+  'Journey to Nowhere': exilePermanentEffect('Journey to Nowhere: exile target creature', anyCreature),
+  'Kor Skyfisher': returnToHandEffect('Kor Skyfisher: return a permanent to hand', () => true),
+  'Lembas': { onResolve: player => {
+    arrangeTop(player, 1, 'Lembas', 'scry');
+    drawCards(player, 1, 'Lembas');
+  } },
+  'Masked Vandal': {
+    targets: player => [
+      { label: 'Masked Vandal: exile an artifact or enchantment', optional: true,
+        legal: (card, owner) => owner !== player && (isArtifactCard(card) || isEnchantmentName(card.name)) },
+      ([target]) => target && { label: 'Masked Vandal: exile a creature card from your graveyard', optional: true, zones: ['graveyard'],
+        legal: (card, owner) => owner === player && getCardType(card.name) === 'Creature' },
+    ],
+    onResolve: (player, item, [target, cost]) => {
+      if (!target || !cost) return;
+      graveyardToExile(cost.card, player);
+      logAction(`Exile ${target.card.name}`, target.player);
+      moveCard(target.card, target.player, 'battlefield', target.player, 'exile');
+    },
+  },
+  'Mesmeric Fiend': { onResolve: (player, item) => {
+    const opp = opponentOf(player);
+    const hand = getZone(opp, 'hand');
+    logAction(`reveals hand (${listNames(hand)})`, opp);
+    const card = pickFromList('Mesmeric Fiend: exile a nonland card', hand.filter(c => getCardType(c.name) !== 'Land'), false);
+    if (card) exileWithSource(item, { card, player: opp }, 'hand');
+  } },
+  'Mortuary Mire': creatureToLibraryTop,
+  "Witch's Cottage": creatureToLibraryTop,
+  'Mycosynth Wellspring': searchBasicEffect('Mycosynth Wellspring'),
+  'Refurbished Familiar': { onResolve: player => {
+    if (discardCards(opponentOf(player), 1) === 0) drawCards(player, 1, 'Refurbished Familiar');
+  } },
+  'Rooftop Percher': {
+    targets: () => [
+      { label: 'Rooftop Percher: exile a card from a graveyard', optional: true, zones: ['graveyard'], legal: () => true },
+      ([first]) => first && { label: 'Rooftop Percher: exile a second card', optional: true, zones: ['graveyard'], legal: card => card.id !== first.card.id },
+    ],
+    onResolve: (player, item, picks) => {
+      const cards = picks.filter(Boolean);
+      for (const p of cards) graveyardToExile(p.card, p.player);
+      adjustLife(player, 3);
+    },
+  },
+  'Sandstone Bridge': {
+    targets: () => [{ label: 'Sandstone Bridge: target creature gets +1/+1 and vigilance', legal: anyCreature }],
+    onResolve: (player, item, [pick]) => {
+      if (!pick) return;
+      addTempPT(pick.card, 1, 1);
+      logAction(`+1/+1 and vigilance on ${pick.card.name}`, player);
+    },
+  },
+  'Sewer-veillance Cam': tapOrUntapEffect('creature', anyCreature),
+  'Soul-Guide Lantern': {
+    targets: () => [{ label: 'Soul-Guide Lantern: exile a card from a graveyard', zones: ['graveyard'], legal: () => true }],
+    onResolve: (player, item, [pick]) => { if (pick) graveyardToExile(pick.card, pick.player); },
+  },
+  'Spellstutter Sprite': {
+    targets: player => {
+      const x = getBattlefield(player).filter(c => FAERIES.has(c.name) && !c.morphed).length;
+      return [{ label: `Spellstutter Sprite: counter a spell with mana value ${x} or less`, optional: true, zones: ['stack'],
+        legal: card => isSpellItem(state.stack.find(s => s.cardObj === card)) && getManaValue(card.name) <= x }];
+    },
+    onResolve: (player, item, [pick]) => {
+      const spell = pick && state.stack.find(s => s.cardObj === pick.card);
+      if (spell) counterTarget('Spellstutter Sprite', makeStackRef(spell));
+    },
+  },
+  'Stonehorn Dignitary': { onResolve: player => {
+    state.skipCombat[opponentOf(player)]++;
+    logAction(`next combat skipped (${playerLabel(opponentOf(player))})`, player);
+  } },
+  'Tithing Blade': {
+    targets: player => [{ label: `${playerLabel(opponentOf(player))} sacrifices a creature`, legal: ownCreature(opponentOf(player)) }],
+    onResolve: (player, item, [pick]) => { if (pick) sacrificePermanent(pick.card, pick.player); },
+  },
+  'Troublemaker Ouphe': exilePermanentEffect('Troublemaker Ouphe: exile an artifact or enchantment',
+    (card, owner, player) => owner !== player && (isArtifactCard(card) || isEnchantmentName(card.name))),
+  'Vitu-Ghazi Inspector': {
+    targets: () => [{ label: 'Vitu-Ghazi Inspector: +1/+1 counter on target creature', legal: anyCreature }],
+    onResolve: (player, item, [pick]) => {
+      if (pick) growCreature(pick.card, 1, player);
+      adjustLife(player, 2);
+    },
+  },
+});
+for (const name of ['Azorius Chancery', 'Boros Garrison', 'Dimir Aqueduct', 'Golgari Rot Farm', 'Gruul Turf',
+  'Izzet Boilerworks', 'Orzhov Basilica', 'Rakdos Carnarium', 'Selesnya Sanctuary', 'Simic Growth Chamber']) {
+  ETB_AUTO_EFFECTS[name] = returnToHandEffect(`${name}: return a land to hand`, card => card.subzone === 'land' || getCardType(card.name) === 'Land');
+}
+
+Object.assign(LEAVE_AUTO_EFFECTS, {
+  'Clockwork Percussionist': { D: player => exileTopPlayable(player, 1, 'Clockwork Percussionist', endOfNextTurn(player)) },
+  'Esper Sojourners': { D: tapOrUntapEffect('permanent', () => true) },
+  'Experimental Synthesizer': { L: playTopCardEffect },
+  'Journey to Nowhere': { L: (player, item) => returnLinkedExile(item, 'battlefield') },
+  'Mesmeric Fiend': { L: (player, item) => returnLinkedExile(item, 'hand') },
+  'Mycosynth Wellspring': { D: searchBasicEffect('Mycosynth Wellspring') },
+  'Nihil Spellbomb': { D: player => { if (confirm('Nihil Spellbomb: pay {B} to draw a card?')) drawCards(player, 1, 'Nihil Spellbomb'); } },
+  'Sewer-veillance Cam': { L: tapOrUntapEffect('creature', anyCreature) },
+});
+
+// ============================================================
 //  UNEARTH
 // ============================================================
 // Cards with unearth: return from GY to BF with haste.
@@ -37583,6 +38630,7 @@ function startNextMadnessCast() {
 }
 
 function discardToGY(card, player) {
+  checkSpecificTriggers('card_discarded', card, player);
   if (hasMadness(card.name)) {
     if (confirm(`${card.name} has Madness — cast it?`)) {
       // Discarded into exile, then cast from there with the normal target picker
@@ -37688,6 +38736,8 @@ function getActionsForCard(card, player, zone) {
       actions.push({ label: 'Put into Play: Other',           fn: () => putIntoPlay(card, player, 'other'), warn: !inMainPhase });
       actions.push({ label: 'Cast as Morph',                  fn: () => castMorph(card, player), warn: !inMainPhase });
     }
+    const alt = lookupCard(ALT_CASTS, card.name);
+    if (alt) actions.splice(1, 0, { label: `${alt.label}: ${displayName}`, fn: () => castWithMode(card, player, alt), warn: !inMainPhase && notInstant });
     actions.push({ label: card.revealed ? 'Unreveal' : 'Reveal', fn: () => toggleReveal(card, player) });
     actions.push({ label: 'Discard',               fn: () => discardCard(card, player) });
     actions.push({ label: 'Cycle',                 fn: () => cycleCard(card, player) });
@@ -37720,6 +38770,9 @@ function getActionsForCard(card, player, zone) {
     actions.push({ label: 'Return to Hand', fn: () => bounceCard(card, player) });
     actions.push({ label: 'Activated Ability', fn: () => activatedAbility(card, player) });
     actions.push({ label: 'Triggered Ability', fn: () => triggeredAbility(card, player) });
+    if (card.name === 'Tithing Blade') {
+      actions.push({ label: 'Craft with creature', fn: () => craftTithingBlade(card, player) });
+    }
     actions.push({ label: 'Mana Ability',      fn: () => manaAbility(card, player) });
     if (state.phase === 'uk') {
       actions.push({ label: 'Upkeep Cost', fn: () => upkeepCost(card, player) });
@@ -37769,7 +38822,9 @@ function getActionsForCard(card, player, zone) {
     } else {
       actions.push({ label: '✦ Mark Castable (Plot/etc)', fn: () => toggleCastable(card, player, 'exile') });
     }
-    if (card.castableFrom === 'exile') {
+    if (card.castableFrom === 'exile' && cardType === 'Land') {
+      actions.push({ label: `Play Land: ${displayName}`, fn: () => playLandFromExile(card, player), warn: !inMainPhase });
+    } else if (card.castableFrom === 'exile') {
       actions.push({ label: '🔮 Cast to Stack', fn: () => castFromExile(card, player) });
     }
     actions.push({ label: 'Return to Hand', fn: () => exileToHand(card, player) });
@@ -37863,6 +38918,10 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   card.damage = 0;
   card.tapped = false;
   card.castableFrom = null;  // Clear castable flag on zone change
+  if (toZone !== 'battlefield') card.castMode = null;
+  delete card.glimpsed;
+  delete card.playableUntil;
+  card.rebound = false;
   if (fromZone === 'hand') card.revealed = false;
 
   if (leavingBattlefield) {
@@ -37870,6 +38929,10 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
     card.counters = {};
     card.morphed = false;
     card.unearthed = false;
+    if (card.frontName) { card.name = card.frontName; delete card.frontName; }
+    delete card.tempPT;
+    delete card.linkedExile;
+    delete card.decayed;
     if (unearthExile) {
       if (card.isToken) return;
       getZone(fromPlayer, 'exile').push(card);
@@ -37883,7 +38946,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   }
 
   if (toZone === 'battlefield') {
-    if (getCardETBTapped(card.name) === 'T' || opts.tapped) card.tapped = true;
+    if (entersTapped(card, toPlayer) || opts.tapped) card.tapped = true;
   }
   // Auto-flag castable based on keyword data when entering GY or exile
   if (toZone === 'graveyard' || toZone === 'exile') autoCastableFlag(card, toZone);
@@ -37917,9 +38980,45 @@ function playCard(card, player, subzone) {
   if (subzone === 'land') {
     if (player === 'hero') state.heroLandsThisTurn++;
     else state.oppLandsThisTurn++;
+  } else {
+    // Cast without stopping on the stack: "when you cast" triggers still see it there
+    const stackItem = { id: card.id, name: card.name, player, isCard: true, cardObj: card, ...targetFields([], '') };
+    state.stack.push(stackItem);
+    checkSpecificTriggers('spell_cast', stackItem, player);
+    state.stack.splice(state.stack.indexOf(stackItem), 1);
   }
   moveCard(card, player, 'hand', player, 'battlefield');
   logAction(card.name + (card.tapped ? ' [tapped]' : ''), player);
+  renderGame();
+}
+
+function playLandFromExile(card, player) {
+  saveSnapshot();
+  card.subzone = 'land';
+  if (player === 'hero') state.heroLandsThisTurn++;
+  else state.oppLandsThisTurn++;
+  moveCard(card, player, 'exile', player, 'battlefield');
+  logAction(`play ${card.name} from exile`, player);
+  renderGame();
+}
+
+// Tithing Blade: exile it and a creature (or creature card), return it as Consuming Sepulcher
+function craftTithingBlade(card, player) {
+  const fodder = [
+    ...getBattlefield(player).filter(isCreatureCard).map(c => ({ card: c, zone: 'battlefield', name: `${c.name} (battlefield)` })),
+    ...getZone(player, 'graveyard').filter(c => getCardType(c.name) === 'Creature').map(c => ({ card: c, zone: 'graveyard', name: `${c.name} (graveyard)` })),
+  ];
+  const cost = pickFromList('Craft: exile a creature', fodder, true);
+  if (!cost) return;
+  saveSnapshot();
+  if (cost.zone === 'graveyard') graveyardToExile(cost.card, player);
+  else {
+    logAction(`Exile ${cost.card.name}`, player);
+    moveCard(cost.card, player, 'battlefield', player, 'exile');
+  }
+  moveCard(card, player, 'battlefield', player, 'exile');
+  transformCard(card, 'Consuming Sepulcher', player);
+  moveCard(card, player, 'exile', player, 'battlefield');
   renderGame();
 }
 
@@ -37996,6 +39095,7 @@ function attackWithCreature(card, player) {
   const displayName = card.morphed ? 'Morph' : card.name;
   logAction(`${displayName} attacks`, player);
   state.attackers.push({ cardId: card.id, player, name: displayName });
+  checkSpecificTriggers('attacks', card, player);
   renderGame();
 }
 
@@ -38014,6 +39114,7 @@ function attackWithAll() {
     names.push(displayName);
   }
   logAction(`${names.join(', ')} attack`, player);
+  for (const card of creatures) checkSpecificTriggers('attacks', card, player);
   renderGame();
 }
 
@@ -38078,6 +39179,7 @@ function discardCard(card, player) {
 function cycleCard(card, player) {
   saveSnapshot();
   logAction(`Cycle ${card.name}`, player);
+  checkSpecificTriggers('card_discarded', card, player);
   moveCard(card, player, 'hand', player, 'graveyard');
   checkSpecificTriggers('card_cycled', card, player);
   renderGame();
@@ -38087,6 +39189,7 @@ function castMorph(card, player) {
   saveSnapshot();
   card.morphed = true;
   card.subzone = 'creature';
+  state.spellsThisTurn++;
   logAction(`Morph (${card.name})`, player);
   moveCard(card, player, 'hand', player, 'battlefield');
   renderGame();
@@ -38276,6 +39379,10 @@ const MANA_TAP_CREATURE = {
   },
 };
 
+// "Whenever enchanted land is tapped for mana" triggers skip the stack, so they are
+// noted with the land's mana ability.
+const MANA_AURAS = { 'Fertile Ground': '+1 any', 'Market Festival': '+2 any', 'Utopia Sprawl': '+1 chosen color', 'Wild Growth': '+G' };
+
 function manaAbility(card, player) {
   const tapCost = MANA_TAP_CREATURE[card.name];
   if (tapCost) {
@@ -38304,7 +39411,9 @@ function manaAbility(card, player) {
     return;
   }
   saveSnapshot();
-  logAction(`${card.name} mana ability`, player);
+  const extra = [...state.heroBattlefield, ...state.oppBattlefield]
+    .filter(c => c.attachedTo === card.id && MANA_AURAS[c.name]).map(c => `${MANA_AURAS[c.name]} ${c.name}`);
+  logAction(`${card.name} mana ability${extra.length ? ` (${extra.join(', ')})` : ''}`, player);
   renderGame();
 }
 
@@ -38423,16 +39532,21 @@ function advancePhase(doRender = true) {
       // Hero's turn ended, start Opp's turn
       state.activePlayer = 'opp';
       state.oppLandsThisTurn = 0;
-      state.oppDrawnThisTurn = 0;
       addLogLine('--Opp--');
     } else {
       // Opp's turn ended, start next Hero turn
       state.turn++;
       state.activePlayer = 'hero';
       state.heroLandsThisTurn = 0;
-      state.heroDrawnThisTurn = 0;
       addLogLine(`--T${state.turn}--`);
     }
+    onNewTurn();
+  }
+
+  if (PHASES[state.phaseIndex] === 'co' && state.skipCombat[state.activePlayer] > 0) {
+    state.skipCombat[state.activePlayer]--;
+    addLogLine('co: skipped');
+    state.phaseIndex++;
   }
 
   state.phase = PHASES[state.phaseIndex];
@@ -38536,12 +39650,16 @@ function advancePhase(doRender = true) {
             for (const a of unblocked) {
               const atkCard = findBattlefieldCard(a.cardId);
               const pt = atkCard ? getEffectivePT(atkCard) : null;
-              if (atkCard && (!pt || pt.p > 0)) checkSpecificTriggers('combat_damage_player', atkCard, a.player);
+              if (atkCard && (!pt || pt.p > 0)) onCombatDamageToPlayer(atkCard, a.player, pt ? pt.p : 0);
             }
+            onPlayerHitInCombat(state.activePlayer);
           }
         }
       }
     }
+
+    onBlockedCombatDamage();
+    onEndOfCombat();
 
     // --- Move dead creatures to graveyard ---
     if (deaths.length > 0) {
@@ -38586,6 +39704,8 @@ function advancePhase(doRender = true) {
     }
   }
 
+  if (state.phase === 'et') onEndStep();
+
   // Monarch draws a card at the beginning of their end step
   if (state.phase === 'et' && state.monarch === state.activePlayer) {
     const drawn = drawCard(state.activePlayer);
@@ -38623,6 +39743,7 @@ function advancePhase(doRender = true) {
     const bf = state.activePlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
     bf.forEach(c => c.tapped = false);
     checkSpecificTriggers('upkeep', state.activePlayer);
+    onUpkeep(state.activePlayer);
   }
 
   if (doRender) renderGame();
@@ -38713,7 +39834,10 @@ function renderStack() {
       const resolveBtn = document.createElement('button');
       resolveBtn.className = 'lib-btn';
       resolveBtn.textContent = 'Resolve';
-      resolveBtn.onclick = () => resolveAndLog(item.id, null);
+      resolveBtn.onclick = e => {
+        e.stopPropagation(); // resolving can open the target picker, and this click isn't a target
+        resolveTrigger(item.id);
+      };
       div.appendChild(resolveBtn);
 
       const removeBtn = document.createElement('button');
@@ -38988,6 +40112,7 @@ function resolveAndLog(id, destination) {
       (item.player === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(card);
     } else if (destination === 'exile') {
       (item.player === 'hero' ? state.heroExile : state.oppExile).push(card);
+      card.rebound = hasCardFlag(card.name, 'rb') && !item.castFrom && !item.flashback && !item.madness;
     } else {
       putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped, unearth: item.unearth });
     }
@@ -39004,7 +40129,7 @@ function resolveAndLog(id, destination) {
     }
     // Auto-execute spell resolve effects (Gnaw to the Bone etc.)
     const spellFn = getSpellResolveEffect(item.cardObj.name);
-    if (spellFn) spellFn(item.player);
+    if (spellFn) spellFn(item.player, item);
     resolveTargetedSpell(item, destination);
   }
 
@@ -39104,7 +40229,7 @@ function renderTokenStrips() {
 //  MONARCH & INITIATIVE
 // ============================================================
 const UNDERCITY_ROOMS = [
-  'Secret Entrance', 'Forge', 'Lost Well', 'Trap!', 'Arena',
+  'Secret Entrance', 'Forge', 'Lost Well', 'Trap!', 'Arena', 'Stash',
   'Archives', 'Catacombs', 'Throne of the Dead Three'
 ];
 
@@ -39558,6 +40683,7 @@ function moveAllFromZone(player, sourceZone, destZone) {
     // Move all via moveCard
     const toMove = [...cards];
     for (const card of toMove) {
+      if (sourceZone === 'hand' && destZone === 'graveyard') checkSpecificTriggers('card_discarded', card, player);
       moveCard(card, player, actualFromZone, player, destZone);
     }
     const destLabel = destZone === 'graveyard' ? 'GY' : destZone === 'exile' ? 'exile' : destZone;
@@ -39721,6 +40847,7 @@ function logAction(text, player = null) {
 
 // Appends a game event (no player attribution) with " // " separator
 function logEvent(text) {
+  state.lastLogPlayer = state.activePlayer; // an unprefixed segment reads as the active player's
   const lastIdx = state.log.length - 1;
   if (lastIdx >= 0 && /^[a-z][a-z0-9]: /.test(state.log[lastIdx])) {
     const existing = state.log[lastIdx].substring(4).trim();
@@ -40012,6 +41139,7 @@ function playAgain() {
     lastLogPlayer: null,
     heroLandsThisTurn: 0, oppLandsThisTurn: 0,
     heroDrawnThisTurn: 0, oppDrawnThisTurn: 0,
+    spellsThisTurn: 0, firstDayOfClass: { hero: 0, opp: 0 }, skipCombat: { hero: 0, opp: 0 },
     monarch: null, initiative: null,
     heroDungeonRoom: null, oppDungeonRoom: null,
     log: [], nextId: 1,
@@ -40604,7 +41732,8 @@ function splitResumeActions(text) {
 }
 
 function processResumeAction(action, player, phase, rs, isToken) {
-  const a = action.trim();
+  // Life changes are appended to the action that caused them and are added up separately
+  const a = action.trim().replace(/(?<=.) \([HO]L[+-]\d+\)/g, '');
   if (!a) return;
 
   // Skip pure annotations and informational events
@@ -40655,6 +41784,23 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
+  // Hero draws 2 (CARDNAME, CARDNAME)
+  const drawsMatch = a.match(/^(Hero|Opp) draws \d+ \((.+)\)$/);
+  if (drawsMatch) {
+    const drawn = drawsMatch[2].split(',').map(n => n.trim());
+    if (drawsMatch[1] === 'Hero') { rs.heroHand.push(...drawn); rs.heroDrawCount += drawn.length; }
+    else { rs.oppHand.push(...drawn); rs.oppDrawCount += drawn.length; }
+    return;
+  }
+
+  // Combat damage: 3 to Opp (attackers)
+  const combatMatch = a.match(/^Combat damage: (\d+) to (Hero|Opp)/);
+  if (combatMatch) {
+    if (combatMatch[2] === 'Hero') rs.heroLife -= Number(combatMatch[1]);
+    else rs.oppLife -= Number(combatMatch[1]);
+    return;
+  }
+
   // discard CARDNAME
   const discardMatch = a.match(/^discard (.+?)(?:\s*\(.*\))?$/i);
   if (discardMatch) {
@@ -40679,6 +41825,44 @@ function processResumeAction(action, player, phase, rs, isToken) {
     const cn = diesMatch[1].trim();
     if (removeBfCard(bf, cn)) { if (!isToken(cn)) gy.push(cn); }
     else if (removeBfCard(otherBf, cn)) { if (!isToken(cn)) otherGy.push(cn); }
+    return;
+  }
+
+  // CARDNAME transforms into BACKFACE
+  const transformMatch = a.match(/^(.+?) transforms into (.+)$/);
+  if (transformMatch) {
+    const card = bf.find(c => c.name === transformMatch[1]);
+    if (card) card.name = transformMatch[2];
+    return;
+  }
+
+  // Exile CARDNAME from library (source)
+  const exileFromLibMatch = a.match(/^Exile (.+?) from library(?: \(.*\))?$/);
+  if (exileFromLibMatch) {
+    ex.push(exileFromLibMatch[1]);
+    return;
+  }
+
+  // CARDNAME to GY from exile
+  const exileToGyMatch = a.match(/^(.+?) to GY from exile$/);
+  if (exileToGyMatch) {
+    removeFromArray(ex, exileToGyMatch[1]);
+    gy.push(exileToGyMatch[1]);
+    return;
+  }
+
+  // play CARDNAME from exile (a land)
+  const playExileMatch = a.match(/^play (.+?) from exile$/);
+  if (playExileMatch) {
+    removeFromArray(ex, playExileMatch[1]);
+    bf.push({ name: playExileMatch[1], subzone: resumeInferSubzone(playExileMatch[1]), tapped: false, counters: {} });
+    return;
+  }
+
+  // shuffle CARDNAME into library
+  const shuffleInMatch = a.match(/^shuffle (.+?) into library$/);
+  if (shuffleInMatch) {
+    removeFromArray(gy, shuffleInMatch[1]);
     return;
   }
 
@@ -40734,7 +41918,10 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (castExileMatch) {
     const cn = castExileMatch[1].trim();
     removeFromArray(ex, cn);
-    gy.push(cn); // spell resolves → gy
+    const type = getCardType(cn);
+    if (type && type !== 'Instant' && type !== 'Sorcery') {
+      bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: false, counters: {} });
+    } else gy.push(cn); // spell resolves → gy
     return;
   }
 
@@ -40860,7 +42047,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   }
 
   // CARDNAME [put into play] (without ninjutsu compound)
-  const putIntoPlayMatch = a.match(/^(.+?) \[put into play\]$/i);
+  const putIntoPlayMatch = a.match(/^(.+?)(?: \[tapped\])? \[put into play\]$/i);
   if (putIntoPlayMatch) {
     const cn = putIntoPlayMatch[1].trim();
     removeFromArray(hand, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn);
@@ -40933,6 +42120,10 @@ function processResumeAction(action, player, phase, rs, isToken) {
     if (player === 'hero') rs.heroDrawCount++; else rs.oppDrawCount++;
     return;
   }
+
+  // "Burning-Tree Emissary adds {R}{G}", "Thraben Charm: ..." describe a card's effect
+  const remark = a.match(/^(.+?)(?::| adds| mills| gets| exiles) /);
+  if (remark && getCardType(remark[1])) return;
 
   // m1/m2 phase: card name = play to battlefield
   if ((phase === 'm1' || phase === 'm2') && !a.match(/^(draw|discard|Sac|Exile|Return|Block|flashback|cast|Dredge|Cycle|Unearth|Morph|Monarch) /i)
