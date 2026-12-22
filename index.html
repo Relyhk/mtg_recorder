@@ -36304,8 +36304,6 @@ const countPermanents = (players, pred, exceptId = null) =>
   players.reduce((n, p) => n + getBattlefield(p).filter(c => c.id !== exceptId && pred(c)).length, 0);
 const faceUpArtifact = card => !card.morphed && isArtifactCard(card);
 const faceUpEnchantment = card => !card.morphed && isEnchantmentName(card.name);
-// A bestowed creature is an Aura, not a creature, while it is attached
-const unattachedCreature = card => isCreatureCard(card) && card.attachedTo == null;
 
 const attachedBonus = (p, t, keywords = []) => ({ affects: affectsHost, pt: () => [p, t], keywords });
 
@@ -36323,7 +36321,7 @@ const STATIC_EFFECTS = {
   'Magitek Infantry': { affects: affectsSelf, pt: () => [1, 0],
     when: (source, owner) => countPermanents([owner], faceUpArtifact, source.id) > 0 },
   'Leonardo, Big Brother': { affects: affectsSelf,
-    pt: (source, owner) => [countPermanents([owner], unattachedCreature, source.id), 0] },
+    pt: (source, owner) => [countPermanents([owner], isCreatureCard, source.id), 0] },
   'Skyward Spider': { affects: affectsSelf, keywords: ['flying'], when: isModified },
 
   // ---- on your creatures ----
@@ -36448,7 +36446,9 @@ function getCardHasETB(name) {
 }
 
 // Is this battlefield card a creature right now? (tokens and face-down morphs have no DB entry)
+// A bestowed creature is an Aura, not a creature, while it is attached.
 function isCreatureCard(card) {
+  if (card.attachedTo != null) return false;
   return card.morphed || card.subzone === 'creature' || getCardType(card.name) === 'Creature';
 }
 
@@ -37801,6 +37801,10 @@ const TARGET_RULES = {
   any: ref => ref.cardId === null ? null : (targetIsCreature(ref) && 'must be a creature or player'),
   creature: targetIsCreature,
   permanent: targetIsPermanent,
+  land: ref => {
+    const card = ref.zone === 'battlefield' && getTargetCard(ref);
+    return card && (card.subzone === 'land' || getCardType(card.name) === 'Land') ? null : 'must be a land on the battlefield';
+  },
   yourCreature: (ref, player) => targetIsCreature(ref) || (ref.player === player ? null : 'must be a creature you control'),
   theirCreature: (ref, player) => targetIsCreature(ref) || (ref.player !== player ? null : "must be a creature you don't control"),
   // Monstrous Emergence: a creature you control or a creature card in your hand
@@ -38112,6 +38116,30 @@ function resolveEdict(item) {
 
 const REANIMATE = { steps: [{ rule: 'yourGraveyardCreature', prompt: 'click a creature in your graveyard' }], resolve: reanimateTarget };
 
+// An Aura spell: enters attached to its target (see attachResolvingAura). With bestow the
+// target is optional, and without one the card is an ordinary creature.
+const auraSpell = (rule, prompt, bestow = false) => ({ steps: [{ rule, prompt }], aura: true, bestow, resolve: () => {} });
+const ENCHANT_CREATURE = auraSpell('creature', 'click the creature to enchant');
+const ENCHANT_LAND = auraSpell('land', 'click the land to enchant');
+
+// The permanent an Aura spell will enchant: null if it was cast with No Target (attach by
+// hand) or isn't an Aura, undefined if the target is gone or no longer legal
+function getAuraHost(item) {
+  const spec = lookupCard(TARGETED_SPELLS, item.cardObj.name);
+  if (!spec || !spec.aura || !item.target) return null;
+  const host = getTargetCard(item.target);
+  if (host && !TARGET_RULES[spec.steps[0].rule](item.target, item.player)) return host;
+  return spec.bestow ? null : undefined; // a bestowed card then enters as a creature
+}
+
+// Call before the Aura enters, so it is never on the battlefield unattached
+function attachResolvingAura(item) {
+  const host = getAuraHost(item);
+  if (!host) return;
+  item.cardObj.attachedTo = host.id;
+  logAction(`${item.cardObj.name} enchants ${item.target.name}`, item.player);
+}
+
 // What each spell can target and what it does on resolution. Spells not listed keep the
 // free-form picker and resolve by hand. steps: see chooseTargets. hint: shown in the picker.
 const TARGETED_SPELLS = {
@@ -38299,6 +38327,27 @@ const TARGETED_SPELLS = {
     createToken('Food', item.player);
     logAction('Late to Dinner creates a Food token', item.player);
   } },
+
+  // Auras
+  'Ancestral Mask': ENCHANT_CREATURE,
+  'Armadillo Cloak': ENCHANT_CREATURE,
+  'Benevolent Blessing': ENCHANT_CREATURE,
+  'Cartouche of Solidarity': auraSpell('yourCreature', 'click a creature you control to enchant'),
+  'Ethereal Armor': ENCHANT_CREATURE,
+  'Hyena Umbra': ENCHANT_CREATURE,
+  'Lifelink': ENCHANT_CREATURE,
+  'Mask of Law and Grace': ENCHANT_CREATURE,
+  'Rancor': ENCHANT_CREATURE,
+  "Sentinel's Eyes": ENCHANT_CREATURE,
+  'Shield of Duty and Reason': ENCHANT_CREATURE,
+  'Solid Footing': ENCHANT_CREATURE,
+  'Spirit Link': ENCHANT_CREATURE,
+  'Nyxborn Hydra': auraSpell('creature', 'bestow: click a creature to enchant, or No Target to cast it as a creature', true),
+  'Abundant Growth': ENCHANT_LAND,
+  'Fertile Ground': ENCHANT_LAND,
+  'Market Festival': ENCHANT_LAND,
+  'Utopia Sprawl': auraSpell('land', 'click a Forest to enchant'),
+  'Wild Growth': ENCHANT_LAND,
 };
 
 function resolveTargetedSpell(item, destination) {
@@ -39823,6 +39872,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
 
   if (leavingBattlefield) {
     detachAllFrom(card);
+    card.attachedTo = null;
     card.counters = {};
     card.morphed = false;
     card.unearthed = false;
@@ -39874,6 +39924,15 @@ function toggleCastable(card, player, fromZone) {
 
 // Card action implementations
 function playCard(card, player, subzone) {
+  const spec = subzone === 'other' && lookupCard(TARGETED_SPELLS, card.name);
+  if (spec && spec.aura) {
+    chooseSpellTargets(card, player, `Cast: ${card.name}`, (target, targets) => playPermanent(card, player, subzone, targets));
+  } else {
+    playPermanent(card, player, subzone);
+  }
+}
+
+function playPermanent(card, player, subzone, targets = []) {
   saveSnapshot();
   card.subzone = subzone;
   if (subzone === 'land') {
@@ -39881,13 +39940,17 @@ function playCard(card, player, subzone) {
     else state.oppLandsThisTurn++;
   } else {
     // Cast without stopping on the stack: "when you cast" triggers still see it there
-    const stackItem = { id: card.id, name: card.name, player, isCard: true, cardObj: card, ...targetFields([], '') };
+    const stackItem = { id: card.id, name: card.name, player, isCard: true, cardObj: card, ...targetFields(targets, '') };
     state.stack.push(stackItem);
     checkSpecificTriggers('spell_cast', stackItem, player);
     state.stack.splice(state.stack.indexOf(stackItem), 1);
+    if (stackItem.target) {
+      logAction(`${card.name} @ ${stackItem.target.name}`, player);
+      attachResolvingAura(stackItem);
+    }
   }
   moveCard(card, player, 'hand', player, 'battlefield');
-  logAction(card.name + (card.tapped ? ' [tapped]' : ''), player);
+  if (targets.length === 0) logAction(card.name + (card.tapped ? ' [tapped]' : ''), player);
   renderGame();
 }
 
@@ -40001,7 +40064,7 @@ function attackWithCreature(card, player) {
 function attackWithAll() {
   const player = state.activePlayer;
   const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-  const creatures = bf.filter(c => c.subzone === 'creature' && !c.tapped && !c.morphed &&
+  const creatures = bf.filter(c => c.subzone === 'creature' && c.attachedTo == null && !c.tapped && !c.morphed &&
     !state.attackers.some(a => a.cardId === c.id));
   if (creatures.length === 0) return;
   saveSnapshot();
@@ -41002,7 +41065,15 @@ function resolveAndLog(id, destination) {
   saveSnapshot();
   const idx = state.stack.findIndex(s => s.id === id);
   if (idx === -1) return;
-  const item = state.stack.splice(idx, 1)[0];
+  const item = state.stack[idx];
+  const entersBattlefield = item.isCard && destination && destination !== 'graveyard' && destination !== 'exile';
+  if (entersBattlefield && getAuraHost(item) === undefined) {
+    removeUnresolved(id);
+    logAction(`[${item.name} fizzles]`);
+    renderGame();
+    return;
+  }
+  state.stack.splice(idx, 1);
   logEvent(`${item.name} resolves`);
   if (item.isCard && destination) {
     const card = item.cardObj;
@@ -41013,6 +41084,7 @@ function resolveAndLog(id, destination) {
       (item.player === 'hero' ? state.heroExile : state.oppExile).push(card);
       card.rebound = hasCardFlag(card.name, 'rb') && !item.castFrom && !item.flashback && !item.madness;
     } else {
+      attachResolvingAura(item);
       putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped, unearth: item.unearth });
     }
   }
@@ -42677,8 +42749,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const otherEx = player === 'hero' ? rs.oppExile : rs.heroExile;
   const otherHand = player === 'hero' ? rs.oppHand : rs.heroHand;
 
-  // [CARDNAME @ target countered]: a permanent spell was placed on the battlefield when it was cast
-  const counteredMatch = a.match(/^\[(.+?)(?: \(.*?\))*(?: @ .+)? countered\]$/);
+  // [CARDNAME @ target countered], or fizzles for an Aura whose target is gone: a permanent spell was placed on the battlefield when it was cast
+  const counteredMatch = a.match(/^\[(.+?)(?: \(.*?\))*(?: @ .+)? (?:countered|fizzles)\]$/);
   if (counteredMatch) {
     const cn = counteredMatch[1].trim();
     if (removeBfCard(bf, cn)) gy.push(cn);
