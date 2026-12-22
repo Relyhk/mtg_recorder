@@ -1235,9 +1235,6 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
 </head>
 <script>
 const CARD_TYPES = {
-  // Back faces that triggers turn a permanent into
-  "Consuming Sepulcher": "Artifact|B",
-  "Insectile Aberration": "Creature|U",
   "\"2 Seconds After Opening the Tuna Can\"": "Sorcery|W",
   "\"Ach! Hans, Run!\"": "Enchantment|GR",
   "\"Brims\" Barone, Midway Mobster": "Creature|BW",
@@ -34388,6 +34385,407 @@ const CARD_TYPES = {
   "\u00c9owyn, Lady of Rohan": "Creature|W",
   "\u00c9owyn, Shieldmaiden": "Creature|RUW"
 };
+
+// Every transforming double-faced card, from Scryfall (is:transform):
+//   "Front face": "Back face|Type|Colors|Flags|P/T"
+// Type, colors and flags read as in CARD_TYPES, which also gets each back face below.
+const BACK_FACES = {
+  "Aang, Swift Savior": "Aang and La, Ocean's Fury|Creature|||5/5",
+  "Aang, at the Crossroads": "Aang, Destined Savior|Creature|||4/4",
+  "Aberrant Researcher": "Perfected Form|Creature|U||5/4",
+  "Accursed Witch": "Infectious Curse|Enchantment|B",
+  "Aclazotz, Deepest Betrayal": "Temple of the Dead|Land",
+  "Aetherblade Agent": "Gitaxian Mindstinger|Creature|BU||3/3",
+  "Afflicted Deserter": "Werewolf Ransacker|Creature|R||5/4",
+  "Ajani, Nacatl Pariah": "Ajani, Nacatl Avenger|Planeswalker|RW",
+  "Alluring Suitor": "Deadly Dancer|Creature|R||3/3",
+  "Altar of the Wretched": "Wretched Bonemass|Creature|B||0/0",
+  "Ambitious Farmhand": "Seasoned Cathar|Creature|W||3/3",
+  "Arcee, Sharpshooter": "Arcee, Acrobatic Coupe|Artifact|RW||2/2",
+  "Archangel Avacyn": "Avacyn, the Purifier|Creature|R||6/5",
+  "Arguel's Blood Fast": "Temple of Aclazotz|Land",
+  "Arlinn Kord": "Arlinn, Embraced by the Moon|Planeswalker|GR",
+  "Arlinn, the Pack's Hope": "Arlinn, the Moon's Fury|Planeswalker|GR",
+  "Ashling, Rekindled": "Ashling, Rimebound|Creature|U||1/3",
+  "Autumnal Gloom": "Ancient of the Equinox|Creature|G||4/4",
+  "Avabruck Caretaker": "Hollowhenge Huntmaster|Creature|G||6/6",
+  "Avacynian Missionaries": "Lunarch Inquisitors|Creature|W||4/4",
+  "Avatar Aang": "Aang, Master of Elements|Creature|||6/6",
+  "Ayara, Widow of the Realm": "Ayara, Furnace Queen|Creature|BR||4/4",
+  "Azor's Gateway": "Sanctum of the Sun|Land",
+  "Azusa's Many Journeys": "Likeness of the Seeker|Creature|G||3/3",
+  "Baithook Angler": "Hook-Haunt Drifter|Creature|U||1/2",
+  "Balamb Garden, SeeD Academy": "Balamb Garden, Airborne|Artifact|||5/4",
+  "Ballista Watcher": "Ballista Wielder|Creature|R||5/5",
+  "Baneblade Scoundrel": "Baneclaw Marauder|Creature|B||5/4",
+  "Befriending the Moths": "Imperial Moth|Creature|W||2/4",
+  "Behold the Unspeakable": "Vision of the Unspeakable|Creature|U||0/0",
+  "Beloved Beggar": "Generous Soul|Creature|W||4/4",
+  "Bereaved Survivor": "Dauntless Avenger|Creature|W||3/2",
+  "Binding Geist": "Spectral Binding|Enchantment|U",
+  "Biolume Egg": "Biolume Serpent|Creature|U||4/4",
+  "Bird Admirer": "Wing Shredder|Creature|G||3/5",
+  "Blaster, Combat DJ": "Blaster, Morale Booster|Artifact|GR",
+  "Blightreaper Thallid": "Blightsower Thallid|Creature|BG||3/3",
+  "Blitzwing, Cruel Tormentor": "Blitzwing, Adaptive Assailant|Artifact|B||3/5",
+  "Bloodline Keeper": "Lord of Lineage|Creature|B||5/5",
+  "Bloodsworn Squire": "Bloodsworn Knight|Creature|B||0/0",
+  "Bonded Herdbeast": "Plated Kilnbeast|Creature|GR||7/5",
+  "Boseiju Reaches Skyward": "Branch of Boseiju|Creature|G||0/0",
+  "Braided Net": "Braided Quipu|Artifact|U",
+  "Brass's Tunnel-Grinder": "Tecutlan, the Searing Rift|Land",
+  "Breakneck Rider": "Neck Breaker|Creature|R||4/3",
+  "Brigid, Clachan's Heart": "Brigid, Doun's Mind|Creature|G||3/2",
+  "Brine Comber": "Brinebound Gift|Enchantment|UW|E",
+  "Brutal Cathar": "Moonrage Brute|Creature|R||3/3",
+  "Burly Breaker": "Dire-Strain Demolisher|Creature|G||8/7",
+  "Captive Weird": "Compleated Conjurer|Creature|RU||3/3",
+  "Casal, Lurkwood Pathfinder": "Casal, Pathbreaker Owlbear|Creature|G||6/6",
+  "Catapult Fodder": "Catapult Captain|Creature|B||2/6",
+  "Cecil, Dark Knight": "Cecil, Redeemed Paladin|Creature|W||4/4",
+  "Chalice of Life": "Chalice of Death|Artifact",
+  "Chandra, Fire of Kaladesh": "Chandra, Roaring Flame|Planeswalker|R",
+  "Chaplain of Alms": "Chapel Shieldgeist|Creature|W||2/1",
+  "Child of the Pack": "Savage Packmate|Creature|GR||5/5",
+  "Chosen of Markov": "Markov's Servant|Creature|B||4/4",
+  "Civilized Scholar": "Homicidal Brute|Creature|R||5/1",
+  "Clay-Fired Bricks": "Cosmium Kiln|Artifact|W|E",
+  "Clive, Ifrit's Dominant": "Ifrit, Warden of Inferno|Creature|R||9/9",
+  "Cloistered Youth": "Unholy Fiend|Creature|B||3/3",
+  "Concealing Curtains": "Revealing Eye|Creature|B||3/4",
+  "Conduit of Storms": "Conduit of Emrakul|Creature|||5/4",
+  "Conqueror's Galleon": "Conqueror's Foothold|Land",
+  "Convicted Killer": "Branded Howler|Creature|R||4/4",
+  "Covert Cutpurse": "Covetous Geist|Creature|B||2/2",
+  "Covetous Castaway": "Ghostly Castigator|Creature|U|E|3/4",
+  "Cryptolith Fragment": "Aurora of Emrakul|Creature|||1/4",
+  "Crystal Fragments": "Summon: Alexander|Creature|W||4/3",
+  "Curious Homunculus": "Voracious Reader|Creature|||3/4",
+  "Curse of Leeches": "Leeching Lurker|Creature|B||4/4",
+  "Cyclonus, the Saboteur": "Cyclonus, Cybertronian Fighter|Artifact|BU||5/5",
+  "Daring Sleuth": "Bearer of Overwhelming Truths|Creature|U||3/2",
+  "Daybreak Ranger": "Nightfall Predator|Creature|G||4/4",
+  "Deathbonnet Sprout": "Deathbonnet Hulk|Creature|G||3/3",
+  "Delver of Secrets": "Insectile Aberration|Creature|U||3/2",
+  "Dennick, Pious Apprentice": "Dennick, Pious Apparition|Creature|UW||3/2",
+  "Desperate Farmer": "Depraved Harvester|Creature|B||4/3",
+  "Devoted Grafkeeper": "Departed Soulkeeper|Creature|UW||3/1",
+  "Dion, Bahamut's Dominant": "Bahamut, Warden of Light|Creature|W||5/5",
+  "Dire Flail": "Dire Blunderbuss|Artifact|R",
+  "Distracting Geist": "Clever Distraction|Enchantment|W",
+  "Docent of Perfection": "Final Iteration|Creature|||6/5",
+  "Dormant Grove": "Gnarled Grovestrider|Creature|G||3/6",
+  "Dorothea, Vengeful Victim": "Dorothea's Retribution|Enchantment|UW",
+  "Dowsing Dagger": "Lost Vale|Land",
+  "Dowsing Device": "Geode Grotto|Land",
+  "Drogskol Infantry": "Drogskol Armaments|Enchantment|W",
+  "Duskwatch Recruiter": "Krallenhorde Howler|Creature|G||3/3",
+  "Ecstatic Awakener": "Awoken Demon|Creature|B||4/4",
+  "Edgar, Charmed Groom": "Edgar Markov's Coffin|Artifact|BW",
+  "Eirdu, Carrier of Dawn": "Isilu, Carrier of Twilight|Creature|B||5/5",
+  "Elbrus, the Binding Blade": "Withengar Unbound|Creature|B||13/13",
+  "Elesh Norn": "The Argent Etchings|Enchantment|W",
+  "Elusive Tormentor": "Insidious Mist|Creature|U||0/1",
+  "Emet-Selch, Unsundered": "Hades, Sorcerer of Eld|Creature|BU||6/6",
+  "Enduring Angel": "Angelic Enforcer|Creature|W||0/0",
+  "Era of Enlightenment": "Hand of Enlightenment|Creature|W||2/2",
+  "Esper Origins": "Summon: Esper Maduin|Creature|G||4/4",
+  "Etali, Primal Conqueror": "Etali, Primal Sickness|Creature|GR||11/11",
+  "Exdeath, Void Warlock": "Neo Exdeath, Dimension's End|Creature|BG||0/3",
+  "Extricator of Sin": "Extricator of Flesh|Creature|||3/5",
+  "Eye of Ojer Taq": "Apex Observatory|Artifact",
+  "Fable of the Mirror-Breaker": "Reflection of Kiki-Jiki|Creature|R||2/2",
+  "Faithbound Judge": "Sinner's Judgment|Enchantment|W",
+  "Fangblade Brigand": "Fangblade Eviscerator|Creature|R||4/5",
+  "Fearful Villager": "Fearsome Werewolf|Creature|R||4/3",
+  "Flame Channeler": "Embodiment of Flame|Creature|R||3/3",
+  "Flamewar, Brash Veteran": "Flamewar, Streetwise Operative|Artifact|BR||2/1",
+  "Foreboding Statue": "Forsaken Thresher|Creature|||5/5",
+  "Galedrifter": "Waildrifter|Creature|U||2/2",
+  "Garland, Knight of Cornelia": "Chaos, the Endless|Creature|BR|D|5/5",
+  "Garruk Relentless": "Garruk, the Veil-Cursed|Planeswalker|BG",
+  "Gatstaf Arsonists": "Gatstaf Ravagers|Creature|R||6/5",
+  "Gatstaf Shepherd": "Gatstaf Howler|Creature|G||3/3",
+  "Geier Reach Bandit": "Vildin-Pack Alpha|Creature|R||4/3",
+  "Gnottvold Hermit": "Chrome Host Hulk|Creature|GU||5/5",
+  "Goldbug, Humanity's Ally": "Goldbug, Scrappy Scout|Artifact|UW||1/3",
+  "Golden Guardian": "Gold-Forge Garrison|Land",
+  "Grasping Shadows": "Shadows' Lair|Land",
+  "Graveyard Trespasser": "Graveyard Glutton|Creature|B|E|4/4",
+  "Grist, Voracious Larva": "Grist, the Plague Swarm|Planeswalker|BG",
+  "Grizzled Angler": "Grisly Anglerfish|Creature|||4/5",
+  "Grizzled Outcasts": "Krallenhorde Wantons|Creature|G||7/7",
+  "Growing Rites of Itlimoc": "Itlimoc, Cradle of the Sun|Land",
+  "Grub, Storied Matriarch": "Grub, Notorious Auntie|Creature|R||2/1",
+  "Gutter Skulker": "Gutter Shortcut|Enchantment|U",
+  "Hadana's Climb": "Winged Temple of Orazca|Land",
+  "Hanweir Militia Captain": "Westvale Cult Leader|Creature|W||0/0",
+  "Hanweir Watchkeep": "Bane of Hanweir|Creature|R||5/5",
+  "Harried Artisan": "Phyrexian Skyflayer|Creature|RW||3/4",
+  "Harvest Hand": "Scrounged Scythe|Artifact",
+  "Harvesttide Infiltrator": "Harvesttide Assailant|Creature|R||4/4",
+  "Havengul Laboratory": "Havengul Mystery|Land",
+  "Heir of Falkenrath": "Heir to the Night|Creature|B||3/2",
+  "Heirloom Mirror": "Inherited Fiend|Creature|B||4/4",
+  "Heliod, the Radiant Dawn": "Heliod, the Warped Eclipse|Creature|UW||4/6",
+  "Henrika Domnathi": "Henrika, Infernal Seer|Creature|B||3/4",
+  "Herbology Instructor": "Malady Invoker|Creature|BG||3/3",
+  "Hermit of the Natterknolls": "Lone Wolf of the Natterknolls|Creature|G||3/5",
+  "Hidetsugu Consumes All": "Vessel of the All-Consuming|Creature|BR||3/3",
+  "Hinterland Hermit": "Hinterland Scourge|Creature|R||3/2",
+  "Hinterland Logger": "Timber Shredder|Creature|G||4/2",
+  "Hookhand Mariner": "Riphook Raider|Creature|G||6/4",
+  "Hostile Hostel": "Creeping Inn|Creature|B||3/7",
+  "Hound Tamer": "Untamed Pup|Creature|G||4/4",
+  "Howlpack Piper": "Wildsong Howler|Creature|G|E|4/4",
+  "Huatli, Poet of Unity": "Roar of the Fifth People|Enchantment|GRW",
+  "Huntmaster of the Fells": "Ravager of the Fells|Creature|GR||4/4",
+  "Idol of the Deep King": "Sovereign's Macuahuitl|Artifact|R|E",
+  "Ill-Tempered Loner": "Howlpack Avenger|Creature|R||4/4",
+  "Infestation Expert": "Infested Werewolf|Creature|G|E|4/5",
+  "Innocent Traveler": "Malicious Invader|Creature|B||3/3",
+  "Instigator Gang": "Wildblood Pack|Creature|R||5/5",
+  "Invasion of Amonkhet": "Lazotep Convert|Creature|BU||4/4",
+  "Invasion of Arcavios": "Invocation of the Founders|Enchantment|U",
+  "Invasion of Azgol": "Ashen Reaper|Creature|BR||2/1",
+  "Invasion of Belenon": "Belenon War Anthem|Enchantment|W",
+  "Invasion of Dominaria": "Serra Faithkeeper|Creature|W||4/4",
+  "Invasion of Eldraine": "Prickle Faeries|Creature|B||2/2",
+  "Invasion of Ergamon": "Truga Cliffcharger|Creature|GR|E|3/4",
+  "Invasion of Fiora": "Marchesa, Resolute Monarch|Creature|B||3/6",
+  "Invasion of Gobakhan": "Lightshield Array|Enchantment|W",
+  "Invasion of Ikoria": "Zilortha, Apex of Ikoria|Creature|G||8/8",
+  "Invasion of Innistrad": "Deluge of the Dead|Enchantment|B|E",
+  "Invasion of Ixalan": "Belligerent Regisaur|Creature|G||4/3",
+  "Invasion of Kaladesh": "Aetherwing, Golden-Scale Flagship|Artifact|RU||0/4",
+  "Invasion of Kaldheim": "Pyre of the World Tree|Enchantment|R",
+  "Invasion of Kamigawa": "Rooftop Saboteurs|Creature|U||2/3",
+  "Invasion of Karsus": "Refraction Elemental|Creature|R||4/4",
+  "Invasion of Lorwyn": "Winnowing Forces|Creature|BG||0/0",
+  "Invasion of Mercadia": "Kyren Flamewright|Creature|R||3/3",
+  "Invasion of Moag": "Bloomwielder Dryads|Creature|GW||3/3",
+  "Invasion of Muraganda": "Primordial Plasm|Creature|G||4/4",
+  "Invasion of New Capenna": "Holy Frazzle-Cannon|Artifact|BW",
+  "Invasion of New Phyrexia": "Teferi Akosa of Zhalfir|Planeswalker|UW",
+  "Invasion of Pyrulea": "Gargantuan Slabhorn|Creature|GU||4/4",
+  "Invasion of Ravnica": "Guildpact Paragon|Creature|||5/5",
+  "Invasion of Regatha": "Disciples of the Inferno|Creature|R||4/4",
+  "Invasion of Segovia": "Caetus, Sea Tyrant of Segovia|Creature|U||3/3",
+  "Invasion of Shandalar": "Leyline Surge|Enchantment|G",
+  "Invasion of Tarkir": "Defiant Thundermaw|Creature|R||4/4",
+  "Invasion of Theros": "Ephara, Ever-Sheltering|Creature|UW||4/4",
+  "Invasion of Tolvada": "The Broken Sky|Enchantment|BW",
+  "Invasion of Ulgrotha": "Grandmother Ravi Sengir|Creature|B||3/3",
+  "Invasion of Vryn": "Overloaded Mage-Ring|Artifact|U",
+  "Invasion of Xerex": "Vertex Paladin|Creature|UW||0/0",
+  "Invasion of Zendikar": "Awakened Skyclave|Creature|G||4/4",
+  "Inventive Iteration": "Living Breakthrough|Creature|U||3/3",
+  "Inverted Iceberg": "Iceberg Titan|Creature|U||6/6",
+  "Jace, Vryn's Prodigy": "Jace, Telepath Unbound|Planeswalker|U",
+  "Jacob Hauken, Inspector": "Hauken's Insight|Enchantment|U",
+  "Jade Seedstones": "Jadeheart Attendant|Creature|G|E|7/7",
+  "Jecht, Reluctant Guardian": "Braska's Final Aeon|Creature|B||7/7",
+  "Jerren, Corrupted Bishop": "Ormendahl, the Corrupter|Creature|B||6/6",
+  "Jetfire, Ingenious Scientist": "Jetfire, Air Guardian|Artifact|U||3/4",
+  "Jill, Shiva's Dominant": "Shiva, Warden of Ice|Creature|U||4/5",
+  "Jin-Gitaxias": "The Great Synthesis|Enchantment|U",
+  "Joshua, Phoenix's Dominant": "Phoenix, Warden of Fire|Creature|RW||4/4",
+  "Journey to Eternity": "Atzal, Cave of Eternity|Land",
+  "Jugan Defends the Temple": "Remnant of the Rising Star|Creature|G||2/2",
+  "Kaslem's Stonetree": "Kaslem's Strider|Creature|G||5/5",
+  "Katilda, Dawnhart Martyr": "Katilda's Rising Dawn|Enchantment|W",
+  "Kefka, Court Mage": "Kefka, Ruler of Ruin|Creature|BRU||5/7",
+  "Kessig Forgemaster": "Flameheart Werewolf|Creature|R||3/2",
+  "Kessig Naturalist": "Lord of the Ulvenwald|Creature|GR||3/3",
+  "Kessig Prowler": "Sinuous Predator|Creature|||4/4",
+  "Khenra Spellspear": "Gitaxian Spellstalker|Creature|RU||3/3",
+  "Kindly Ancestor": "Ancestor's Embrace|Enchantment|W",
+  "Kindly Stranger": "Demon-Possessed Witch|Creature|B||4/3",
+  "Kruin Outlaw": "Terror of Kruin Pass|Creature|R||3/3",
+  "Kuja, Genome Sorcerer": "Trance Kuja, Fate Defied|Creature|BR||4/6",
+  "Kumano Faces Kakkazan": "Etching of Kumano|Creature|R||2/2",
+  "Kytheon, Hero of Akros": "Gideon, Battle-Forged|Planeswalker|W",
+  "Lambholt Elder": "Silverpelt Werewolf|Creature|G||4/5",
+  "Lambholt Pacifist": "Lambholt Butcher|Creature|G||4/4",
+  "Lambholt Raconteur": "Lambholt Ravager|Creature|R||4/4",
+  "Lantern Bearer": "Lanterns' Lift|Enchantment|U",
+  "Legion's Landing": "Adanto, the First Fort|Land",
+  "Life of Toshiro Umezawa": "Memory of Toshiro|Creature|B||2/3",
+  "Liliana, Heretical Healer": "Liliana, Defiant Necromancer|Planeswalker|B",
+  "Lodestone Needle": "Guidestone Compass|Artifact|U",
+  "Lone Rider": "It That Rides as One|Creature|||4/4",
+  "Loyal Cathar": "Unhallowed Cathar|Creature|B||2/1",
+  "Ludevic's Test Subject": "Ludevic's Abomination|Creature|U||13/13",
+  "Ludevic, Necrogenius": "Olag, Ludevic's Hubris|Creature|BU||4/4",
+  "Lunarch Veteran": "Luminous Phantom|Creature|W||1/1",
+  "Malevolent Hermit": "Benevolent Geist|Creature|U||2/2",
+  "Master's Guide-Mural": "Master's Manufactory|Artifact|UW",
+  "Matzalantli, the Great Door": "The Core|Land",
+  "Mayor of Avabruck": "Howlpack Alpha|Creature|G||3/3",
+  "Megatron, Tyrant": "Megatron, Destructive Force|Artifact|BRW||4/5",
+  "Michiko's Reign of Truth": "Portrait of Michiko|Creature|W||0/0",
+  "Mirrorhall Mimic": "Ghastly Mimicry|Enchantment|U",
+  "Mischievous Catgeist": "Catlike Curiosity|Enchantment|U",
+  "Mondronen Shaman": "Tovolar's Magehunter|Creature|R||5/5",
+  "Mourning Patrol": "Morning Apparition|Creature|W||2/1",
+  "Mysterious Tome": "Chilling Chronicle|Artifact|U",
+  "Mystic Skull": "Mystic Monstrosity|Creature|||5/6",
+  "Neglected Heirloom": "Ashmouth Blade|Artifact",
+  "Nezumi Freewheeler": "Hideous Fleshwheeler|Creature|BW||4/5",
+  "Nicol Bolas, the Ravager": "Nicol Bolas, the Arisen|Planeswalker|BRU",
+  "Nightmare Moon": "Princess Luna|Creature|B||4/4",
+  "Nissa, Vastwood Seer": "Nissa, Sage Animist|Planeswalker|G",
+  "Oakshade Stalker": "Moonlit Ambusher|Creature|G||6/3",
+  "Ojer Axonil, Deepest Might": "Temple of Power|Land",
+  "Ojer Kaslem, Deepest Growth": "Temple of Cultivation|Land",
+  "Ojer Pakpatiq, Deepest Epoch": "Temple of Cyclical Time|Land",
+  "Ojer Taq, Deepest Foundation": "Temple of Civilization|Land",
+  "Okiba Reckoner Raid": "Nezumi Road Captain|Creature|B||2/2",
+  "Oko, Lorwyn Liege": "Oko, Shadowmoor Scion|Planeswalker|G",
+  "Optimus Prime, Hero": "Optimus Prime, Autobot Leader|Artifact|RUW||6/8",
+  "Order of the Mirror": "Order of the Alabaster Host|Creature|UW||3/3",
+  "Ore-Rich Stalactite": "Cosmium Catalyst|Artifact|R",
+  "Oteclan Landmark": "Oteclan Levitator|Creature|W||1/4",
+  "Outland Liberator": "Frenzied Trapbreaker|Creature|G||3/3",
+  "Overwhelmed Archivist": "Archive Haunt|Creature|U||2/1",
+  "Paleontologist's Pick-Axe": "Dinosaur Headdress|Artifact||E",
+  "Panicked Bystander": "Cackling Culprit|Creature|B|D|3/5",
+  "Path of Mettle": "Metzali, Tower of Triumph|Land",
+  "Pious Evangel": "Wayward Disciple|Creature|B|D|2/4",
+  "Polukranos Reborn": "Polukranos, Engine of Ruin|Creature|GW|D|6/6",
+  "Poppet Stitcher": "Poppet Factory|Artifact|U",
+  "Primal Amulet": "Primal Wellspring|Land",
+  "Profane Procession": "Tomb of the Dusk Rose|Land",
+  "Prowl, Stoic Strategist": "Prowl, Pursuit Vehicle|Artifact|W||2/3",
+  "Pyretic Prankster": "Glistening Goremonger|Creature|BR|D|3/2",
+  "Radiant Grace": "Radiant Restraints|Enchantment|W",
+  "Ragged Recluse": "Odious Witch|Creature|B||3/3",
+  "Rahilda, Wanted Cutthroat": "Rahilda, Feral Outlaw|Creature|R||2/2",
+  "Ral, Monsoon Mage": "Ral, Leyline Prodigy|Planeswalker|RU",
+  "Ratchet, Field Medic": "Ratchet, Rescue Racer|Artifact|W||1/4",
+  "Ravenous Demon": "Archdemon of Greed|Creature|B||9/9",
+  "Reckless Stormseeker": "Storm-Charged Slasher|Creature|R||3/4",
+  "Reckless Waif": "Merciless Predator|Creature|R||3/2",
+  "Restless Bloodseeker": "Bloodsoaked Reveler|Creature|B||3/3",
+  "Rona, Herald of Invasion": "Rona, Tolarian Obliterator|Creature|BU||5/5",
+  "Runo Stromkirk": "Krothuss, Lord of the Deep|Creature|BU||3/5",
+  "Sage of Ancient Lore": "Werewolf of Ancient Hunger|Creature|G||0/0",
+  "Saheeli's Lattice": "Mastercraft Raptor|Creature|R||0/4",
+  "Scorned Villager": "Moonscarred Werewolf|Creature|G||2/2",
+  "Screeching Bat": "Stalking Vampire|Creature|B||5/5",
+  "Search for Azcanta": "Azcanta, the Sunken Ruin|Land",
+  "Sephiroth, Fabled SOLDIER": "Sephiroth, One-Winged Angel|Creature|B||5/5",
+  "Serah Farron": "Crystallized Serah|Artifact|GW",
+  "Seraph of New Capenna": "Seraph of New Phyrexia|Creature|BW||3/3",
+  "Shady Traveler": "Stalking Predator|Creature|B||4/4",
+  "Sheoldred": "The True Scriptures|Enchantment|B",
+  "Shrill Howler": "Howling Chorus|Creature|||3/5",
+  "Sidequest: Card Collection": "Magicked Card|Artifact|U||4/4",
+  "Sidequest: Catch a Fish": "Cooking Campsite|Land",
+  "Sidequest: Hunt the Mark": "Yiazmat, Ultimate Mark|Creature|B||5/6",
+  "Sidequest: Play Blitzball": "World Champion, Celestial Weapon|Artifact|R",
+  "Sidequest: Raise a Chocobo": "Black Chocobo|Creature|G||2/2",
+  "Skin Invasion": "Skin Shedder|Creature|R||3/4",
+  "Skyclave Aerialist": "Skyclave Invader|Creature|GU||2/4",
+  "Slicer, Hired Muscle": "Slicer, High-Speed Antagonist|Artifact|R||3/2",
+  "Smoldering Egg": "Ashmouth Dragon|Creature|R||4/4",
+  "Smoldering Werewolf": "Erupting Dreadwolf|Creature|||6/4",
+  "Solitary Hunter": "One of the Pack|Creature|G||5/6",
+  "Sorin of House Markov": "Sorin, Ravenous Neonate|Planeswalker|BW",
+  "Soul Seizer": "Ghastly Haunting|Enchantment|U",
+  "Soulcipher Board": "Cipherbound Spirit|Creature|U||3/2",
+  "Soundwave, Sonic Spy": "Soundwave, Superior Captain|Artifact|BUW",
+  "Spellrune Painter": "Spellrune Howler|Creature|R||3/4",
+  "Spring-Loaded Sawblades": "Bladewheel Chariot|Artifact|W||5/5",
+  "Starscream, Power Hungry": "Starscream, Seeker Leader|Artifact|B||2/3",
+  "Startled Awake": "Persistent Nightmare|Creature|U||1/1",
+  "Storm the Vault": "Vault of Catlacan|Land",
+  "Sun-Blessed Guardian": "Furnace-Blessed Conqueror|Creature|RW||3/3",
+  "Sunbird Standard": "Sunbird Effigy|Creature|||0/0",
+  "Suspicious Stowaway": "Seafaring Werewolf|Creature|G||2/1",
+  "Sygg, Wanderwine Wisdom": "Sygg, Wanderbrine Shield|Creature|W||2/2",
+  "Tales of Master Seshiro": "Seshiro's Living Legacy|Creature|G||5/5",
+  "Tamiyo, Inquisitive Student": "Tamiyo, Seasoned Scholar|Planeswalker|GU",
+  "Tangleclaw Werewolf": "Fibrous Entangler|Creature|||4/6",
+  "Tarkir Duneshaper": "Burnished Dunestomper|Creature|GW||4/3",
+  "Tarrian's Journal": "The Tomb of Aclazotz|Land",
+  "Tavern Ruffian": "Tavern Smasher|Creature|R||6/5",
+  "Teachings of the Kirin": "Kirin-Touched Orochi|Creature|G||1/1",
+  "Terra, Magical Adept": "Esper Terra|Creature|GR||6/6",
+  "Tetzin, Gnome Champion": "The Golden-Gear Colossus|Creature|RUW|E|6/6",
+  "Thaumatic Compass": "Spires of Orazca|Land",
+  "The Dragon-Kami Reborn": "Dragon-Kami's Egg|Creature|G||0/1",
+  "The Emperor of Palamecia": "The Lord Master of Hell|Creature|RU||3/3",
+  "The Enigma Jewel": "Locus of Enlightenment|Artifact|U",
+  "The Everflowing Well": "The Myriad Pools|Land",
+  "The Fall of Lord Konda": "Fragment of Konda|Creature|W|D|1/3",
+  "The Kami War": "O-Kagachi Made Manifest|Creature|BGRUW||6/6",
+  "The Legend of Kuruk": "Avatar Kuruk|Creature|||4/3",
+  "The Legend of Kyoshi": "Avatar Kyoshi|Creature|||5/4",
+  "The Legend of Roku": "Avatar Roku|Creature|||4/4",
+  "The Legend of Yangchen": "Avatar Yangchen|Creature|||4/5",
+  "The Long Reach of Night": "Animus of Night's Reach|Creature|B||0/4",
+  "The Modern Age": "Vector Glider|Creature|U||2/3",
+  "The Restoration of Eiganjo": "Architect of Restoration|Creature|W||3/4",
+  "The Rise of Sozin": "Fire Lord Sozin|Creature|B||5/5",
+  "The Shattered States Era": "Nameless Conqueror|Creature|R||3/3",
+  "Thing in the Ice": "Awoken Horror|Creature|U||7/8",
+  "Thousand Moons Smithy": "Barracks of the Thousand|Land",
+  "Thraben Gargoyle": "Stonewing Antagonizer|Creature|||4/2",
+  "Thraben Sentry": "Thraben Militia|Creature|W||5/4",
+  "Throne of the Grim Captain": "The Grim Captain|Creature|B||7/7",
+  "Tireless Hauler": "Dire-Strain Brawler|Creature|G||6/6",
+  "Tithing Blade": "Consuming Sepulcher|Artifact|B",
+  "Tormented Pariah": "Rampaging Werewolf|Creature|R||6/4",
+  "Tovolar's Huntmaster": "Tovolar's Packleader|Creature|G|E|7/7",
+  "Tovolar, Dire Overlord": "Tovolar, the Midnight Scourge|Creature|GR||4/4",
+  "Town Gossipmonger": "Incited Rabble|Creature|R||2/3",
+  "Treasure Map": "Treasure Cove|Land",
+  "Tribute to Horobi": "Echo of Death's Wail|Creature|B|E|3/3",
+  "Trystan, Callous Cultivator": "Trystan, Penitent Culler|Creature|B||3/4",
+  "Twinblade Geist": "Twinblade Invocation|Enchantment|W",
+  "Twists and Turns": "Mycoid Maze|Land",
+  "Ulrich of the Krallenhorde": "Ulrich, Uncontested Alpha|Creature|GR||6/6",
+  "Ultimecia, Time Sorceress": "Ultimecia, Omnipotent|Creature|BU||7/7",
+  "Ultra Magnus, Tactician": "Ultra Magnus, Armored Carrier|Artifact|GRW||4/7",
+  "Ulvenwald Captive": "Ulvenwald Abomination|Creature|||4/6",
+  "Ulvenwald Mystics": "Ulvenwald Primordials|Creature|G||5/5",
+  "Ulvenwald Oddity": "Ulvenwald Behemoth|Creature|G||8/8",
+  "Uninvited Geist": "Unimpeded Trespasser|Creature|U||3/3",
+  "Unstable Glyphbridge": "Sandswirl Wanderglyph|Creature|W||5/3",
+  "Urabrask": "The Great Work|Enchantment|R",
+  "Vance's Blasting Cannons": "Spitfire Bastion|Land",
+  "Venat, Heart of Hydaelyn": "Hydaelyn, the Mothercrystal|Creature|W||4/4",
+  "Vengeful Strangler": "Strangling Grasp|Enchantment|B",
+  "Vildin-Pack Outcast": "Dronepack Kindred|Creature|||5/7",
+  "Village Ironsmith": "Ironfang|Creature|R||3/1",
+  "Village Messenger": "Moonrise Intruder|Creature|R||2/2",
+  "Village Watch": "Village Reavers|Creature|R||5/4",
+  "Villagers of Estwald": "Howlpack of Estwald|Creature|G||4/6",
+  "Vincent Valentine": "Galian Beast|Creature|B|D|3/2",
+  "Visage of Dread": "Dread Osseosaur|Creature|B|E|5/4",
+  "Volatile Arsonist": "Dire-Strain Anarchist|Creature|R||5/5",
+  "Voldaren Bloodcaster": "Bloodbat Summoner|Creature|B||3/3",
+  "Voldaren Pariah": "Abolisher of Bloodlines|Creature|||6/5",
+  "Voltaic Visionary": "Volt-Charged Berserker|Creature|R||4/3",
+  "Vorinclex": "The Grand Evolution|Enchantment|G",
+  "Waterlogged Hulk": "Watertight Gondola|Artifact|U||4/4",
+  "Weary Prisoner": "Wrathful Jailbreaker|Creature|R||6/6",
+  "Weaver of Blossoms": "Blossom-Clad Werewolf|Creature|G||3/4",
+  "Wedding Announcement": "Wedding Festivity|Enchantment|W",
+  "Welcome to . . .": "Jurassic Park|Land",
+  "Westvale Abbey": "Ormendahl, Profane Prince|Creature|B||9/7",
+  "Wolfbitten Captive": "Krallenhorde Killer|Creature|G||2/2",
+  "Wolfkin Outcast": "Wedding Crasher|Creature|G|D|6/5",
+  "Zenos yae Galvus": "Shinryu, Transcendent Rival|Creature|B||8/8",
+};
+
+const FRONT_FACES = {}; // { 'Back face': 'Front face' }
+for (const [front, entry] of Object.entries(BACK_FACES)) {
+  const [back, type, colors = '', flags = ''] = entry.split('|');
+  FRONT_FACES[back] = front;
+  CARD_TYPES[back] = `${type}|${colors}${flags ? `|${flags}` : ''}`;
+}
 </script>
 <body>
 
@@ -35854,8 +36252,12 @@ const TRIGGER_PT = {
   'Plant': { p: 0, t: 1 }, 'Eldrazi Spawn': { p: 0, t: 1 }, 'Wizard': { p: 0, t: 1 },
   'Bird Illusion': { p: 1, t: 1 }, 'Warrior': { p: 1, t: 1 }, 'Robot': { p: 1, t: 1 }, 'Hero Token': { p: 1, t: 1 },
   'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Zombie': { p: 2, t: 2 },
-  'Skeleton': { p: 4, t: 1 }, 'Insectile Aberration': { p: 3, t: 2 },
+  'Skeleton': { p: 4, t: 1 },
 };
+for (const entry of Object.values(BACK_FACES)) {
+  const [back, , , , pt] = entry.split('|');
+  if (pt) TRIGGER_PT[back] = { p: parseInt(pt), t: parseInt(pt.split('/')[1]) };
+}
 
 function getBaseCreaturePT(name) {
   const pt = lookupCard(PT_CACHE, name) || lookupCard(TRIGGER_PT, name);
@@ -36335,7 +36737,7 @@ const SPECIFIC_TRIGGERS = [
       if (!isInstantOrSorcery(top)) alert(`Delver of Secrets: top card is ${top}. No flip.`);
       else if (confirm(`Delver of Secrets: top card is ${top}. Reveal it and transform?`)) {
         logAction(`reveal ${top}`, owner);
-        transformCard(delver, 'Insectile Aberration', owner);
+        transformCard(delver, owner);
       }
     } },
   // Only while the creature card is directly above it (graveyard order: last = top)
@@ -38000,11 +38402,40 @@ function addTempKeyword(card, keyword) {
   card.tempKeywords = [...new Set([...(card.tempKeywords || []), keyword])];
 }
 
-// Turn a double-faced permanent over; moveCard restores the front face
-function transformCard(card, backName, player) {
-  logAction(`${card.name} transforms into ${backName}`, player);
-  card.frontName = card.name;
-  card.name = backName;
+// The name on the other side of a transforming double-faced card, or null
+function getOtherFace(name) {
+  const front = lookupCard(FRONT_FACES, name);
+  if (front) return front;
+  const entry = lookupCard(BACK_FACES, name);
+  return entry ? entry.split('|')[0] : null;
+}
+
+// The name a card has everywhere except on the battlefield
+function getFrontFace(name) {
+  return lookupCard(FRONT_FACES, name) || name;
+}
+
+// Turn a double-faced permanent over, either way. Type, color, P/T, triggers and
+// image all follow the name. It stays the same permanent, so tapped, counters,
+// attachments and combat carry over. moveCard restores the front face.
+function transformCard(card, player) {
+  const other = getOtherFace(card.name);
+  if (!other) return;
+  logAction(`${card.name} transforms into ${other}`, player);
+  card.name = other;
+  card.subzone = inferSubzone(other);
+  delete card.basePT; // a manual P/T was for the other face
+  for (const a of state.attackers) if (a.cardId === card.id) a.name = other;
+  for (const b of state.blockerAssignments) {
+    if (b.attackerCardId === card.id) b.attackerName = other;
+    if (b.blockerCardId === card.id) b.blockerName = other;
+  }
+}
+
+function transformPermanent(card, player) {
+  saveSnapshot();
+  transformCard(card, player);
+  renderGame();
 }
 
 function graveyardToHand(card, player) {
@@ -38895,6 +39326,11 @@ function getActionsForCard(card, player, zone) {
     }
     if (card.morphed) {
       actions.push({ label: `Flip: ${card.name}`, fn: () => flipMorph(card, player) });
+    } else if (getOtherFace(card.name)) {
+      if (card.name === 'Tithing Blade') {
+        actions.push({ label: 'Craft with creature', fn: () => craftTithingBlade(card, player), warn: !inMainPhase });
+      }
+      actions.push({ label: `Transform: ${getOtherFace(card.name)}`, fn: () => transformPermanent(card, player) });
     }
     actions.push({ label: 'Sacrifice', fn: () => sacrificeCard(card, player) });
     actions.push({ label: 'Destroy', fn: () => destroyCard(card, player) });
@@ -38902,9 +39338,6 @@ function getActionsForCard(card, player, zone) {
     actions.push({ label: 'Return to Hand', fn: () => bounceCard(card, player) });
     actions.push({ label: 'Activated Ability', fn: () => activatedAbility(card, player) });
     actions.push({ label: 'Triggered Ability', fn: () => triggeredAbility(card, player) });
-    if (card.name === 'Tithing Blade') {
-      actions.push({ label: 'Craft with creature', fn: () => craftTithingBlade(card, player) });
-    }
     actions.push({ label: 'Mana Ability',      fn: () => manaAbility(card, player) });
     if (state.phase === 'uk') {
       actions.push({ label: 'Upkeep Cost', fn: () => upkeepCost(card, player) });
@@ -39061,7 +39494,8 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
     card.counters = {};
     card.morphed = false;
     card.unearthed = false;
-    if (card.frontName) { card.name = card.frontName; delete card.frontName; }
+    const front = getFrontFace(card.name);
+    if (front !== card.name) { card.name = front; delete card.basePT; }
     delete card.tempPT;
     delete card.tempKeywords;
     delete card.linkedExile;
@@ -39150,7 +39584,7 @@ function craftTithingBlade(card, player) {
     moveCard(cost.card, player, 'battlefield', player, 'exile');
   }
   moveCard(card, player, 'battlefield', player, 'exile');
-  transformCard(card, 'Consuming Sepulcher', player);
+  transformCard(card, player);
   moveCard(card, player, 'exile', player, 'battlefield');
   renderGame();
 }
@@ -41576,7 +42010,7 @@ function loadResumedState() {
     const seed = state[p + 'SeedOrder'];
     const allZoneCards = [
       ...rs[p + 'Hand'],
-      ...rs[p + 'Battlefield'].map(c => c.name),
+      ...rs[p + 'Battlefield'].map(c => getFrontFace(c.name)),
       ...rs[p + 'Graveyard'],
       ...rs[p + 'Exile']
     ];
@@ -41825,6 +42259,7 @@ function reconstructStateAtTurn(game, targetTurn) {
       // Process any remaining actions (e.g., "Town Greeter picks Malevolent Rumble")
       for (const rem of remainingParts) {
         if (rem.trim()) processResumeAction(rem.trim(), ev.player, ev.phase, rs, isToken);
+        restoreFrontFaces(rs);
       }
       continue;
     }
@@ -41832,6 +42267,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     const actions = splitResumeActions(ev.text);
     for (const action of actions) {
       processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken);
+      restoreFrontFaces(rs);
     }
   }
 
@@ -41843,6 +42279,13 @@ function reconstructStateAtTurn(game, targetTurn) {
   rs.oppLibCount = Math.max(0, 60 - 7 - rs.oppDrawCount);
 
   return rs;
+}
+
+// "Insectile Aberration dies" puts Delver of Secrets into the graveyard
+function restoreFrontFaces(rs) {
+  for (const p of ['hero', 'opp']) {
+    for (const zone of ['Hand', 'Graveyard', 'Exile']) rs[p + zone] = rs[p + zone].map(getFrontFace);
+  }
 }
 
 function splitResumeActions(text) {
@@ -41965,7 +42408,10 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const transformMatch = a.match(/^(.+?) transforms into (.+)$/);
   if (transformMatch) {
     const card = bf.find(c => c.name === transformMatch[1]);
-    if (card) card.name = transformMatch[2];
+    if (card) {
+      card.name = transformMatch[2];
+      card.subzone = resumeInferSubzone(card.name);
+    }
     return;
   }
 
@@ -42318,7 +42764,7 @@ function viewCard(name) {
   img.src = '';
   caption.textContent = name;
   overlay.classList.remove('hidden');
-  img.src = `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(name)}&format=image&version=normal`;
+  img.src = `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(name)}&format=image&version=normal${lookupCard(FRONT_FACES, name) ? '&face=back' : ''}`;
   img.onerror = () => { caption.textContent = `${name} — image not found`; };
 }
 
