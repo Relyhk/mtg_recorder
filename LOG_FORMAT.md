@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 1 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `ab5bf28d0e7a` (changes when any log phrase in `index.html` changes)
+- **Format version:** 2 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `298436bb5ca6` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -51,7 +51,8 @@ Notes: ok game
 
 | Part | Rule |
 |---|---|
-| Header | `G<number> \| vs <opponent deck> \| <YYYY-MM-DD> \| <OTP or OTD> \| <result>`. `OTP` means Hero is on the play, `OTD` on the draw. The result is `W` or `L` from Hero's side. It stays `W/L` while the game is unfinished or when a custom end line was typed. |
+| Header | `G<number> \| vs <opponent deck> \| <YYYY-MM-DD> \| <OTP or OTD> \| <result>`. `OTP` means Hero is on the play, `OTD` on the draw. The result is `W` or `L` from Hero's side. It stays `W/L` while the game is unfinished, when a custom end line was typed in best of one, or when a best-of-three game was a draw. |
+| Match | Optional, see [Matches and sideboarding](#matches-and-sideboarding). |
 | Setup | `--0--`, then `Mull?:` (number of mulligans) and `Hand:` for Hero. Then `--Opp--`, `O.Mull?:` and `O.Hand:` for the opponent. |
 | Hands | The kept hand, in the order dealt. Duplicates are grouped at the first copy as `2x Forest`. A single copy has no `1x`. |
 | Seeds | `SEED_H:` and `SEED_O:` list each library after the opening hands, top card first, separated by `\|` with no spaces. A line is left out when that library is unknown or empty. |
@@ -61,7 +62,28 @@ Notes: ok game
 | Grades | `<card> - Good, <card> - Bad` by default, but free text. |
 | Separator | `==================` (18 `=`) after each finished game, then an empty line. |
 
-A game resumed from an older log has a header, `[Resumed from log at Turn <n>]`, any `SEED_` lines, and then `--T<n>--`. It has no setup block.
+A game resumed from an older log has a header, any `Match:` and `SB_` lines, `[Resumed from log at Turn <n>]`, any `SEED_` lines, and then `--T<n>--`. It has no setup block.
+
+### Matches and sideboarding
+
+Up to three lines between the header and `--0--`. They are only written for best-of-three games and for best-of-one games played post-sideboard. A best-of-one game 1 has none of them.
+
+```
+G2 | vs Mono Red Madness | 2026-12-23 | OTD | L
+Match: Bo3 | M1 G2 | 1-0 | post-board
+SB_H: +3 Ancient Grudge|-2 Dread Return|-1 Gnaw to the Bone
+SB_O: +2 Pyroblast|-2 Guttersnipe
+--0--
+```
+
+| Line | Rule |
+|---|---|
+| `Match:` | `Match: <Bo1 or Bo3> \| M<match> G<game> \| <Hero wins>-<Opp wins> \| <pre-board or post-board>`. The score is from before this game. `M` counts matches in the session and `G` counts games in the match, while the `G<number>` in the header keeps counting through the session. |
+| `SB_H:`, `SB_O:` | Changes from the submitted main deck to the deck used in this game, for Hero and the opponent: cards in as `+<n> <card>`, then cards out as `-<n> <card>`, separated by `\|` with no spaces. A line is left out when that player changed nothing. |
+
+- A match ends when a player has 2 wins. The next game is `G1` of the next match, `0-0` and `pre-board`.
+- A drawn game counts as a game but not as a win, so a match can go past `G3`.
+- A game abandoned without a result and played again keeps the same `M` and `G`.
 
 ## 2. Turns and phases
 
@@ -258,6 +280,7 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 
 | Version | Date | Change |
 |---|---|---|
+| 2 | 2026-12-23 | Added the optional `Match:`, `SB_H:` and `SB_O:` lines for best-of-three and post-sideboard games. Other games are written as before |
 | 1 | 2026-12-23 | First published version |
 
 ## Phrase list
@@ -402,6 +425,7 @@ Lembas no longer in graveyard
 Lotleth Giant deals ${creatureCount} damage (${creatureCount} creatures in GY)
 Lotleth Giant: no creatures in graveyard
 Malevolent Rumble creates a 0/1 Eldrazi Spawn token
+Match: ${m.format === 'bo3' ? 'Bo3' : 'Bo1'} | M${m.number} G${m.game} | ${m.heroWins}-${m.oppWins} | ${m.sideboarded ? 'post-board' : 'pre-board'}
 Monarch draw ${drawn.name}
 Morph (${card.name})
 Mull?: ${state.heroMulls}
@@ -431,6 +455,8 @@ reveals hand: ${hand.map(c => c.name).join(', ')}
 Roll 1-${max}: ${result}
 Sac ${card.name}
 Sac ${sacCard.name}
+SB_H: ${heroSwaps}
+SB_O: ${oppSwaps}
 search, ${cardName}
 search, ${cardName} ${destLabel}
 search, ${picked ? `${picked.name} to hand` : 'no card taken'}, shuffle library
