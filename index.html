@@ -38199,7 +38199,8 @@ function dealDamage(sourceName, player, hits, opts = {}) {
 }
 
 const INDESTRUCTIBLE = new Set(['Darksteel Citadel', 'Drossforge Bridge', 'Goldmire Bridge', 'Mistvault Bridge',
-  'Razortide Bridge', 'Rustvale Bridge', 'Silverbluff Bridge', 'Slagwoods Bridge']);
+  'Razortide Bridge', 'Rustvale Bridge', 'Silverbluff Bridge', 'Slagwoods Bridge',
+  'Darkmoss Bridge', 'Tanglepool Bridge', 'Thornglint Bridge']);
 const isIndestructible = card => !card.morphed && INDESTRUCTIBLE.has(card.name) || getGrantedKeywords(card).includes('indestructible');
 
 // Destroy a permanent as part of a resolving spell or ability. Returns false if it survived.
@@ -38310,7 +38311,8 @@ const ELDRAZI = new Set(['Eldrazi Repurposer', 'Writhing Chrysalis', 'Eldrazi Sp
 const ARTIFACT_CREATURES_AND_LANDS = new Set([
   'Ancient Den', 'Darksteel Citadel', 'Great Furnace', 'Seat of the Synod', 'Tree of Tales', 'Vault of Whispers',
   'Drossforge Bridge', 'Goldmire Bridge', 'Mistvault Bridge', 'Razortide Bridge', 'Rustvale Bridge', 'Silverbluff Bridge',
-  'Slagwoods Bridge', 'Baleful Strix', 'Barkform Harvester', 'Clockwork Percussionist', 'Esper Sojourners', 'Frogmite',
+  'Slagwoods Bridge', 'Darkmoss Bridge', 'Tanglepool Bridge', 'Thornglint Bridge',
+  'Baleful Strix', 'Barkform Harvester', 'Clockwork Percussionist', 'Esper Sojourners', 'Frogmite',
   'Maelstrom Colossus', 'Magitek Infantry', 'Mechanized Ninja Cavalry', 'Molten Gatekeeper', 'Mukotai Ambusher',
   'Myr Enforcer', 'Page, Loose Leaf', 'Refurbished Familiar', 'Scrapwork Mutt', 'Utrom Monitor', 'Robot', 'Clown Robot',
 ]);
