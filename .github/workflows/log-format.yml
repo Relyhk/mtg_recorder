@@ -1,0 +1,31 @@
+name: Refresh log format phrases
+
+# Keeps the phrase list and fingerprint in LOG_FORMAT.md in step with
+# index.html, for other tools that read that file.
+on:
+  push:
+    branches: [main]
+    paths: [index.html, tools/log_format.py, LOG_FORMAT.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: log-format
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Refresh LOG_FORMAT.md
+        run: python3 tools/log_format.py
+      - name: Commit if it changed
+        run: |
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Refresh log format phrase list"
+          git push

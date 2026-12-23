@@ -1,0 +1,543 @@
+# MTG Recorder log format
+
+The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
+
+- **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
+- **Format version:** 1 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `ab5bf28d0e7a` (changes when any log phrase in `index.html` changes)
+
+To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
+If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
+
+## 1. File layout
+
+Plain text, one game after another. This example is recorder output, cut short after turn 2's draw, with the `SEED_` lines shortened:
+
+```
+G1 | vs Mono Red Madness | 2026-12-23 | OTP | W
+--0--
+Mull?: 0
+Hand: 2x Forest, Khalni Garden, Satyr Wayfinder, Thraben Inspector, Rancor, Swamp
+--Opp--
+O.Mull?: 0
+O.Hand: 2x Mountain, Voldaren Epicure, Grab the Prize, Fiery Temper, Lightning Bolt, Guttersnipe
+SEED_H: Satyr Wayfinder|Satyr Wayfinder|Satyr Wayfinder|Stinkweed Imp|...
+SEED_O: Lightning Bolt|Lightning Bolt|Lightning Bolt|Fiery Temper|...
+--T1--
+uk: 
+dr: 
+m1: Khalni Garden [tapped] // Khalni Garden ETB resolves, Khalni Garden creates a 0/1 Plant token
+co: 
+m2: 
+et: 
+[Life H 20 / O 20]
+--Opp--
+uk: 
+dr: Lightning Bolt
+m1: Mountain, Voldaren Epicure // Voldaren Epicure resolves // Voldaren Epicure ETB resolves (HL-1), creates a Blood token
+co: 
+m2: 
+et: 
+[Life H 19 / O 20]
+--T2--
+uk: 
+dr: Satyr Wayfinder
+
+End: Opp concedes T2.
+Notes: ok game
+==================
+
+```
+
+| Part | Rule |
+|---|---|
+| Header | `G<number> \| vs <opponent deck> \| <YYYY-MM-DD> \| <OTP or OTD> \| <result>`. `OTP` means Hero is on the play, `OTD` on the draw. The result is `W` or `L` from Hero's side. It stays `W/L` while the game is unfinished or when a custom end line was typed. |
+| Setup | `--0--`, then `Mull?:` (number of mulligans) and `Hand:` for Hero. Then `--Opp--`, `O.Mull?:` and `O.Hand:` for the opponent. |
+| Hands | The kept hand, in the order dealt. Duplicates are grouped at the first copy as `2x Forest`. A single copy has no `1x`. |
+| Seeds | `SEED_H:` and `SEED_O:` list each library after the opening hands, top card first, separated by `\|` with no spaces. A line is left out when that library is unknown or empty. |
+| Turns | See section 2. |
+| Footer | An empty line, the end line, then optional `Grades: `, `Problems: ` and `Notes: ` lines, each left out when blank. |
+| End line | `End: Opp concedes T<n>.` or `End: Hero concedes T<n>.`, with the final period. The recorder writes "concedes" however the game was lost. A custom end line can be any text. |
+| Grades | `<card> - Good, <card> - Bad` by default, but free text. |
+| Separator | `==================` (18 `=`) after each finished game, then an empty line. |
+
+A game resumed from an older log has a header, `[Resumed from log at Turn <n>]`, any `SEED_` lines, and then `--T<n>--`. It has no setup block.
+
+## 2. Turns and phases
+
+- `--T<n>--` starts Hero's turn number `n`. `--Opp--` starts the opponent's turn, with no number. It belongs to the last `--T<n>--` above it.
+- On the play (`OTP`), the first turn is `--T1--`.
+- On the draw (`OTD`), the opponent's first turn comes before `--T1--`. The file then has a second `--Opp--` right after the setup block and seeds.
+- Each turn has six phase lines, always in this order, written even when nothing happened:
+
+| Code | Phase |
+|---|---|
+| `uk` | untap and upkeep |
+| `dr` | draw |
+| `m1` | first main |
+| `co` | combat |
+| `m2` | second main |
+| `et` | end step |
+
+- A phase line is the code, a colon, a space, then its content. An empty phase keeps the trailing space (`uk: `).
+- Everything that happens in a phase goes on that one line, in the order it happened. Lines are never wrapped.
+- A phase that wasn't reached because the game ended has no line.
+- `co: skipped` means an effect skipped that combat.
+- After `et`, a turn closes with `[Life H <n> / O <n>]`: both life totals at that moment. This is the reliable life total (see section 6).
+
+## 3. Separators and who did it
+
+| Text | Meaning |
+|---|---|
+| `, ` | next action by the same player |
+| ` // hero: ` or ` // opp: ` | the acting player changes; lowercase, one space after the colon |
+| ` // ` with no name | a game event, such as something resolving; the actions that follow belong to the active player |
+| one space | a life change or a `[note]`, attached to what came before it |
+
+- A line with no prefix starts with the active player (`hero` on `--T<n>--` turns, `opp` on `--Opp--` turns).
+- The player stays the same until the next ` // `.
+- When the other player acts first, the prefix comes straight after the phase code: `m1: // hero: Lightning Bolt @ Opp`.
+- When an event is the first thing in a phase, it has no leading ` // `.
+- After an event, a further action by the active player follows with `, ` and no prefix: `// Rancor @ Thraben Inspector resolves, Rancor enchants Thraben Inspector`.
+- `<name> resolves` doesn't say who controls it. Take that from the line where it was cast.
+
+**Capital letters matter.** `hero:` and `opp:` are prefixes. `Hero` and `Opp` are names inside an action: targets (`@ Opp`), `Hero draws 2 (...)`, `Opp pays {2} for ...` and `Combat damage: 3 to Opp`.
+
+## 4. Card names
+
+- Full English card name as on Scryfall, with accents and punctuation: `Lórien Revealed`, `Troll of Khazad-dûm`.
+- No set codes, collector numbers or quotes.
+- A double-faced card uses the face that is up on the battlefield, and its front face everywhere else. Never `Front // Back`, because `//` is a separator.
+- A face-down creature is `Morph`, except when it is cast: `Morph (<card>)`.
+- Tokens use the plain name, such as `Food` or `Eldrazi Spawn`. A few are named with ` Token` on the end, such as `Hero Token`.
+- Some card names contain a comma (`Page, Loose Leaf`). They are not escaped, so match known card names before splitting on commas.
+- ` ★` after a milled card means it can be cast from there. It is not part of the name.
+
+## 5. Actions
+
+`<card>` is a card name, `<n>` a number. Copy the words, capitals and punctuation exactly.
+
+### Playing cards
+
+| What happened | Text |
+|---|---|
+| Play a land | `<card>` |
+| It entered tapped | `<card> [tapped]` |
+| Cast a spell from hand | `<card>` |
+| Cast with a target | `<card> @ <target>` |
+| Two targets | `<card> @ <target> and <target>` |
+| Cast with a detail | `<card> (<detail>) @ <target>`, for example `(kicked)`, `(X=3)` |
+| Discard as a cost | `<card> (discarded <card>)`; with a detail too, `(<detail>; discarded <card>)` |
+| Flashback | `flashback <card>`, plus any `(<detail>)` and `@ <target>` |
+| Cast from exile | `cast <card> from exile`, plus any detail and target |
+| Play a land from exile | `play <card> from exile` |
+| Madness | `<card> (Madness)`, plus any target |
+| Unearth | `Unearth <card> (haste, exile at EOT)` |
+| Morph, turn face up | `Morph (<card>)`, `Flip <card>` |
+| Ninjutsu | `<card> [put into play], <returned card> returns to hand` |
+| Put onto the battlefield without casting | `<card> [put into play]`, or `<card> [tapped] [put into play]` |
+| Cycle | `Cycle <card>` |
+
+There is no word for "casts" or "plays". The bare card name is the action.
+
+A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counterspell. It doesn't say who controls the target.
+
+### The stack
+
+| What happened | Text |
+|---|---|
+| Resolves | ` // <text as cast> resolves` |
+| Fizzles | ` // <text as cast> fizzles`; an Aura that lost its target is `[<text as cast> fizzles]` |
+| Countered | `[<text as cast> countered]` |
+| Enter trigger resolves | ` // <card> ETB resolves` |
+| Leave trigger resolves | ` // <card> LTB resolves` |
+| Dies trigger resolves | ` // <card> dies resolves`, or ` // <card> to graveyard resolves` for a noncreature |
+| Any other trigger resolves | ` // <trigger name> resolves`; the names are in the phrase list |
+| Triggered or activated by hand | `<card> triggered`, `<card> activated`, plus any `(<detail>)` and `@ <target>` |
+
+- `<text as cast>` is the whole cast text, with its detail and target. `Lightning Bolt @ Opp` later gives `Lightning Bolt @ Opp resolves`.
+- Automatic triggers are only logged when they resolve, not when they go on the stack.
+- Lands, and permanents played straight to the battlefield, have no `resolves`.
+- Effects of a spell or trigger come after its `resolves`.
+
+### Moving cards
+
+| What happened | Text |
+|---|---|
+| Draw step | the bare card name on the `dr` line |
+| Any other draw | `draw <card>`, or `draw <card> (<source>)` |
+| Draws from a loot or rummage effect | ` // Hero draws <n> (<card>, <card>)`, or `Opp draws ...` |
+| Monarch draw | `Monarch draw <card>`, see below |
+| Dredge | `Dredge <card> (mill <n>: <card>, <card>)`; see below for the draw step |
+| Discard | `discard <card>` |
+| Sacrifice | `Sac <card>` |
+| Dies | `<card> dies`, or `<card> dies in combat` |
+| Exile from battlefield or hand | `Exile <card>` |
+| Exile from graveyard | `Exile <card> from graveyard` |
+| Exile from library | `Exile <card> from library (<source>)` |
+| Battlefield to hand | `<card> returns to hand` |
+| Graveyard to hand | `Return <card> to hand` |
+| Exile to hand | `Return <card> to hand from exile` |
+| Graveyard to battlefield | `<card> returns to battlefield` |
+| Exile to battlefield | `<card> returns to battlefield from exile` |
+| To library | `<card> to top of library`, `<card> to bottom of library` |
+| Mill | ` // <source> mills <n>: <card>, <card>` |
+| Take a milled card | `<source> picks <card>` |
+| Search | `search, <card> to hand`, `search, <card> to GY`, or `search, <card>` for the battlefield |
+| Search for several cards | `search, <card>, <card> to hand`; the ending applies to every card after `search` |
+| Shuffle | `shuffle library` |
+| Scry, surveil | `scry <n> (<card> on top; <card> to bottom)`, `surveil <n> (<card> on top)` |
+| Reveal | `reveal <card>`, `reveals hand: <card>, <card>` |
+
+"Graveyard" is `GY` after `to`, and `graveyard` after `from`.
+
+Two draws are written on the line before the one you would expect:
+
+- A dredge that replaces the draw step's draw goes on the `uk` line, and the draw line is `dr: (dredge)`.
+- The monarch's end step draw goes on the `m2` line, not `et`.
+
+### Combat
+
+| What happened | Text |
+|---|---|
+| Attack | `<card> attacks`; attacking with everything at once is `<card>, <card> attack` (also `attack` for one) |
+| Block | `Block <attacker> with <blocker>` |
+| Several blockers | `<blocker> and <blocker> block <attacker>` |
+| Damage to a player | `Combat damage: <n> to Opp (<attacker>, <attacker>)`, one total for all unblocked attackers |
+
+### Everything else
+
+| What happened | Text |
+|---|---|
+| Tokens | `<source> creates a <p>/<t> <name> token`, `creates a <name> token`, or the bare token name |
+| Repeats of a card or token added by hand | `2x <name>` |
+| +1/+1 counters | `<card> +<n> +1/+1 (<total> total)` |
+| Other counters | `<card> +<n> <type> (<total> total)` |
+| Remove counters | `<card> -<n> <type> (<n> remaining)`, or `(none remaining)` |
+| Damage to a creature | ` // <source> deals <n> damage to <creature>` |
+| Aura or Equipment | `<card> enchants <permanent>` |
+| Transform | `<front> transforms into <back>` |
+| Mana ability | `<card> mana ability` |
+| Monarch, initiative | `becomes the monarch`, `takes the initiative`; set by hand, `takes Monarch`, `takes Initiative` |
+| Dungeon | `ventures → <room>` |
+| Die roll | ` // Roll 1-<max>: <result>` |
+| Note | `[<any text>]` |
+
+## 6. Life totals
+
+- `(HL-3)` means Hero lost 3 life, `(OL+2)` means the opponent gained 2. Always signed, in parentheses, after one space.
+- Back-to-back changes to the same player in the same direction are merged: `(HL-1)` then `(HL-2)` is written `(HL-3)`.
+- **Combat damage has no `(OL-n)`.** `Combat damage: 3 to Opp` is the life change. Writing both counts it twice.
+- `Gnaw to the Bone: gain <n> life (...)` also changes life without an `(HL+n)`.
+- If your total disagrees with `[Life H <n> / O <n>]`, trust the `[Life ...]` line.
+
+## 7. What a reader has to watch for
+
+These are oddities in what the recorder writes today. Handle them when reading, but don't copy them when writing.
+
+- After a block, the attacker's combat damage and deaths can follow `// opp:` (or `// hero:`) without switching back: `// opp: Block Plant with Guttersnipe, Combat damage: 6 to Opp (Lotleth Giant), Plant dies in combat`. Use the names, not the prefix, to decide whose they are.
+- `[... countered]` and `[... fizzles]` never get a prefix, whoever is acting.
+- Ceti Eel and HYDRA Troopers write `<card> mills <card>, <card>` without the count.
+- An opponent conceding on their own turn after `--T3--` is written `T4` in the end line, not `T3`.
+- Lines can be edited by hand, so any line may contain free text.
+
+## 8. Checklist for a tool that writes this format
+
+1. All six phase lines every full turn, in order, with nothing else at the start of a line.
+2. `--Opp--` for every opponent turn, including the one before `--T1--` on the draw.
+3. `[Life H <n> / O <n>]` after every `et`.
+4. Bare card names for casts and plays, `@` for targets. Never "casts", "plays" or "targeting".
+5. `, ` between actions by one player, ` // hero: ` or ` // opp: ` when the player changes.
+6. `resolves` repeats the full cast text.
+7. No `(HL±n)` or `(OL±n)` for combat damage.
+8. Exact Scryfall names, and `2x` grouping only in hands and repeated additions.
+
+The recorder sees both hands and libraries, so it has no way to write a hidden card. If your source can't see one, leave out the `SEED_` lines, and agree on a wording for unknown cards before using one.
+
+## Changes
+
+| Version | Date | Change |
+|---|---|---|
+| 1 | 2026-12-23 | First published version |
+
+## Phrase list
+
+Every phrase the recorder can write, copied from `index.html` by `tools/log_format.py`. Do not edit it by hand.
+`${...}` marks a value filled in by the code. A line starting with `@` is a target added to the phrase before it.
+Trigger names appear in the log followed by ` resolves`.
+
+<!-- phrases:start -->
+### Log text
+
+```
+ [tapped]
+${card.name} +${n} +1/+1 (${card.counters['+1/+1']} total)
+${card.name} +1 ${type} (${total} total)
+${card.name} -1 ${type}${note}
+${card.name} @ ${stackItem.target.name}
+${card.name} [put into play]
+${card.name} dies
+${card.name} enchants ${hostCard.morphed ? 'Morph' : hostCard.name}
+${card.name} exiled (unearth end step)
+${card.name} exiled (unearth — would leave battlefield)
+${card.name} mana ability (colored, tapped ${pick.card.morphed ? 'Morph' : pick.card.name})
+${card.name} mana ability${extra.length ? ` (${extra.join(', ')})` : ''}
+${card.name} removed from combat
+${card.name} returns to battlefield
+${card.name} returns to battlefield from exile
+${card.name} returns to hand
+${card.name} to ${position} of library
+${card.name} to GY from exile
+${card.name} transforms into ${other}
+${card.name}${card.tapped ? ' [tapped]' : ''} [put into play]
+${card.tapped ? 'tap' : 'untap'} ${card.name}
+${cardName} ETB effect error
+${cardName} mills ${milled.length}: ${milledNames}
+${cardName} to ${position} of library
+${cardName} to ${toPosition} of library
+${cardName} to exile
+${cardName} to GY
+${cardName} to hand
+${cardName}: chose not to mill
+${cardName}: library empty, nothing milled
+${d.card.name} dies
+${d.card.name} dies in combat
+${d.name} is indestructible
+${displayName} attacks
+${effectName} mills ${milled.length}: ${milledNames}
+${effectName} picks ${picked.name}
+${effectName}: library empty, nothing milled
+${foe.morphed ? 'Morph' : foe.name} dies
+${item.cardObj.name} enchants ${item.target.name}
+${item.cardObj.name}: ${item.target.name} is no longer in the graveyard
+${item.cardObj.name}: ${ref.name} is gone
+${item.cardObj.name}: ${sourceRef.name} is gone
+${item.cardObj.name}: no creature to sacrifice
+${item.name} effect error
+${item.name} fizzles
+${item.name} resolves
+${item.name} resolves (no discard)
+${item.sourceCardName}: ${item.target.name} is gone
+${item.sourceCardName}: no exiled card to return
+${names.join(', ')} attack
+${name} is indestructible
+${name} to exile
+${name} to GY
+${name} to hand
+${name}: ${ref.name} is gone
+${name}: no effect on ${ref.name}
+${ninjaName} [put into play], ${returnedName} returns to hand
+${pick.card.name} returns to hand
+${pick.card.name} to top of library
+${picked.name} [put into play]
+${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})
+${player}: ${text}
+${sourceName} deals ${amount} damage to ${target.name}
+${sourceName}: ${affected.map(d => d.name).join(' and ')} ${affected.length > 1 ? 'get' : 'gets'} -${n}/-${n}
+${sourceName}: ${ref.name} is gone
+${sourceName}: ${ref.name} is no longer on the stack
+${sourceName}: ${target.name} is gone
+${state.phase}: 
+${umbra.name} dies
+${verb} ${n}${parts.length ? ` (${parts.join('; ')})` : ''}
+${who} pays ${cost} for ${item.target.name}
++1/+1 and vigilance on ${pick.card.name}
+--Opp--
+--T${rs.turn}--
+--T${state.turn}--
+--T1--
+[${item.name} countered]
+[${item.name} fizzles]
+[Life H ${state.heroLife} / O ${state.oppLife}]
+[Resumed from log at Turn ${rs.turn}]
+all ${sourceLabel} (${count}) to ${destLabel}
+all ${sourceLabel} (${count}) to library, shuffle
+becomes the monarch
+Black Mage's Rod enchants Hero Token
+Block ${attackerName} with ${displayName}
+Bojuka Bog exiles opponent's graveyard (${count} cards)
+Bojuka Bog: opponent graveyard is empty
+Burning-Tree Emissary adds {R}{G}
+cascade ${hit ? `hits ${hit}` : 'misses'}${exiled.length ? ` (past ${exiled.join(', ')})` : ''}
+Ceti Eel gets ${eligibleCount} +1/+1 counter${eligibleCount !== 1 ? 's' : ''} (${eligibleCount} artifacts/creatures in GY)
+Ceti Eel mills ${milled.join(', ')}
+co: skipped
+Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})
+copies: ${item.copies} (${item.spell})
+creates a ${t} token
+creates a 0/1 Eldrazi Spawn token
+creates a 2/2 Zombie token
+creates a Blood token
+creates a Treasure token
+creatures get +1/+0 and haste (Goblin Bushwhacker)
+Cut Down: no effect on ${item.target.name}
+Cycle ${card.name}
+discard ${back.name}
+discard ${card.name}
+dr: 
+dr: ${drawn.name}
+dr: (dredge)
+draw ${card.name}
+draw ${card.name} (${source})
+Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})
+Exile ${card.name}
+Exile ${card.name} from graveyard
+Exile ${card.name} from library (${source})
+Exile ${cost.card.name}
+Exile ${pick.card.name}
+Exile ${target.card.name}
+Flip ${card.name}
+G${state.gameNumber} | vs ${state.oppDeckName} | ${today} | ${state.playDraw} | W/L
+Generous Ent creates a Food token
+Gnaw to the Bone: gain ${lifeGain} life (${creatureCount} creatures in GY)
+goad ${pick.card.name}
+Grades: ${grades}
+Hand: ${formatHandList(state.heroHand)}
+Hero Token [put into play]
+HYDRA Troopers creates a tapped 2/1 Villain token with menace
+HYDRA Troopers mills ${milled.join(', ') || 'nothing (library empty)'}
+Khalni Garden creates a 0/1 Plant token
+Late to Dinner creates a Food token
+Lembas no longer in graveyard
+Lotleth Giant deals ${creatureCount} damage (${creatureCount} creatures in GY)
+Lotleth Giant: no creatures in graveyard
+Malevolent Rumble creates a 0/1 Eldrazi Spawn token
+Monarch draw ${drawn.name}
+Morph (${card.name})
+Mull?: ${state.heroMulls}
+Natural Recovery: ${picked.name} returned to hand
+next combat skipped (${playerLabel(opponentOf(player))})
+Ninja of the Deep Hours: draw ${c.name}
+no card to draw (${source})
+No land cards in graveyard to return
+Notes: ${notes}
+O.Hand: ${formatHandList(state.oppHand)}
+O.Mull?: ${state.oppMulls}
+Oroku Saki: draw ${c.name}
+pays ward {${cost}}
+play ${card.name} from exile
+Problems: ${problems}
+Rancor no longer in graveyard
+Rancor returns to hand
+rest to bottom (${top.join(', ') || 'none'})
+Return ${card.name} to hand
+Return ${card.name} to hand from exile
+reveal ${card.name}
+reveal ${picked.name}, ${picked.name} to hand
+reveal ${top}
+reveal top ten (${top.join(', ')})
+reveals hand (${listNames(hand)})
+reveals hand: ${hand.map(c => c.name).join(', ')}
+Roll 1-${max}: ${result}
+Sac ${card.name}
+Sac ${sacCard.name}
+search, ${cardName}
+search, ${cardName} ${destLabel}
+search, ${picked ? `${picked.name} to hand` : 'no card taken'}, shuffle library
+SEED_H: ${state.heroSeedOrder.join('|')}
+SEED_O: ${state.oppSeedOrder.join('|')}
+shuffle ${card.name} into library
+shuffle Lembas into library
+shuffle library
+Siege Smash: ${card.name} gets +3/+2
+takes ${desigName}
+takes the initiative
+uk: 
+Unearth ${card.name} (haste, exile at EOT)
+ventures → ${room}
+Winding Way (${chosenLabel}): library empty, nothing revealed
+Winding Way (${chosenLabel}): reveals ${revealed.length}: ${revNames} → hand: ${handNames}, GY: ${gyNames}
+
+${allBlockerNames.join(' and ')} block ${attackerName}
+${baseName} @ ${target}
+${base} @ ${target}
+${card.name} (${ann})
+${card.name} (${parts})
+${card.name} activated
+${card.name} activated (${ann})
+${card.name} activated${notes ? ` (${notes})` : ''}
+${card.name} triggered
+${card.name} triggered (${ann})
+${card.name} upkeep
+${card.name} upkeep {${cost.trim()}}
+${cast.name} (Madness)
+${cast.name} (Madness) (${ann})
+${source} mills ${cards.length}: ${listNames(cards)}
+${source}: library empty, nothing milled
+(${prefix}${amount})
+(${prefix}+${amount})
+[${note}]
+cast ${card.name} from exile
+cast ${card.name} from exile (${ann})
+discarded ${discardedNames.join(', ')}
+End: Hero concedes T${endTurn}.
+End: Opp concedes T${endTurn}.
+flashback ${card.name}
+flashback ${card.name} (${ann})
+flashback ${card.name} (${parts})
+sacrificed ${sacNames.join(', ')}
+tapped ${tappedCreature.name}
+```
+
+### Trigger names
+
+```
+${card.name} ${creature ? 'dies' : 'to graveyard'}
+${card.name} cascade
+${card.name} decayed — sacrifice
+${card.name} ETB
+${card.name} evoke — sacrifice
+${card.name} LTB
+${card.name} rebound
+${card.name} replicate — ${copies} cop${copies === 1 ? 'y' : 'ies'}
+${card.name} storm — ${spellsBefore} cop${spellsBefore === 1 ? 'y' : 'ies'}
+${name} gain life
+${name} heroic +1/+1 counter
+${name} ward {${cost}}
+Aurora Eidolon may return to hand
+Bastion of Remembrance drain 1
+Black Mage's Rod deals 1 damage
+Blood Artist drain 1
+Circle of the Land Druid dies — return a land from GY to hand
+Combat damage — become the monarch
+Combat damage — take the initiative
+Consuming Sepulcher drain 1
+Death Spark — may pay {1} to return to hand
+Deftblade Elite provoke
+Delver of Secrets — look at top card
+Drannith Healer gain 1
+Drannith Stinger deals 1 damage
+Eldrazi Repurposer cast — create an Eldrazi Spawn
+Esper Sojourners — tap or untap target permanent
+First Day of Class — ${card.morphed ? 'Morph' : card.name}
+Gixian Infiltrator +1/+1 counter
+Glimpse the Impossible — unplayed cards to graveyard
+God-Pharaoh's Faithful gain 1
+Golgari Thug dies — put target creature from GY on top of library
+Guttersnipe deals 2 damage
+Horror of the Broken Lands +2/+1
+Initiative — venture into Undercity
+Kessig Flamebreather deals 1 damage
+Lunarch Veteran gain 1
+Lunarch Veteran gain 1 (creature left)
+Molten Gatekeeper deals 1 damage
+Moon-Circuit Hacker — may draw (then discard unless it entered this turn)
+Mortician Beetle +1/+1 counter
+Murmuring Mystic creates a Bird Illusion
+Ninja of the Deep Hours draw
+Okiba-Gang Shinobi — opponent discards two
+Oroku Saki — draw a card, lose 1 life
+Sadistic Glee +1/+1 counter
+Sandstorm Eidolon may return to hand
+Seeker of the Way prowess +1/+1 & lifelink
+Sneaky Snacker returns
+Stinkweed Imp destroys the creature it damaged
+Sylvok Lifestaff gain 3
+Undercity: ${room}
+Vizier of Tumbling Sands — untap target permanent
+Writhing Chrysalis +1/+1 counter
+Writhing Chrysalis cast — create two Eldrazi Spawn
+Young Wolf undying
+Zulaport Cutthroat drain 1
+```
+<!-- phrases:end -->
