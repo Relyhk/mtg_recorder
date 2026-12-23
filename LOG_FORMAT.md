@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 2 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `298436bb5ca6` (changes when any log phrase in `index.html` changes)
+- **Format version:** 5 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `4d1f6038e156` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -66,7 +66,16 @@ A game resumed from an older log has a header, any `Match:` and `SB_` lines, `[R
 
 ### Matches and sideboarding
 
-Up to three lines between the header and `--0--`. They are only written for best-of-three games and for best-of-one games played post-sideboard. A best-of-one game 1 has none of them.
+A best-of-three match has its own header, on the line above the header of its first game. It is written once per match, not once per game:
+
+```
+M1 | vs Mono Red Madness | 2026-12-23 | Bo3 | 2-1 | W
+G1 | vs Mono Red Madness | 2026-12-23 | OTP | W
+```
+
+`M<match> | vs <opponent deck> | <YYYY-MM-DD> | Bo3 | <Hero wins>-<Opp wins> | <result>`. The result is `W` or `L` from Hero's side, and `W/L` while the match is unfinished. The score and result are updated after every game. The first game of a match therefore doesn't start its block of text: look for the `G<number>` line, not the first line after a separator.
+
+Each game can also have up to three lines between the header and `--0--`. They are only written for best-of-three games and for best-of-one games played post-sideboard. A best-of-one game 1 has none of them.
 
 ```
 G2 | vs Mono Red Madness | 2026-12-23 | OTD | L
@@ -280,6 +289,7 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 
 | Version | Date | Change |
 |---|---|---|
+| 5 | 2026-12-23 | Added the `M<match>` header line with the result of each best-of-three match |
 | 2 | 2026-12-23 | Added the optional `Match:`, `SB_H:` and `SB_O:` lines for best-of-three and post-sideboard games. Other games are written as before |
 | 1 | 2026-12-23 | First published version |
 
@@ -501,6 +511,7 @@ End: Opp concedes T${endTurn}.
 flashback ${card.name}
 flashback ${card.name} (${ann})
 flashback ${card.name} (${parts})
+M${m.number} | vs ${state.oppDeckName} | ${today} | Bo3 | ${score} | ${result}
 sacrificed ${sacNames.join(', ')}
 tapped ${tappedCreature.name}
 ```

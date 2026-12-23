@@ -35606,7 +35606,7 @@ function showScreen(name) {
 // ============================================================
 const WINS_PER_MATCH = 2; // best of three
 
-// State, session log length and undo history from just before the last End Game,
+// State, session log and undo history from just before the last End Game,
 // kept until the next game starts so that a wrong result can be taken back
 let beforeLastResult = null;
 
@@ -35658,6 +35658,24 @@ function matchStatusText() {
   const m = state.match;
   if (m.format === 'bo3') return `Best of three, match ${m.number}, game ${m.game}. Hero ${m.heroWins}, Opponent ${m.oppWins}.`;
   return m.sideboarded ? 'Best of one, post-sideboard.' : '';
+}
+
+// Write or update the line above a best-of-three match's first game: score so far, then W, L or W/L.
+// It lives in the session log because it outlasts the games below it.
+function updateMatchHeader() {
+  const m = state.match;
+  const result = m.heroWins >= WINS_PER_MATCH ? 'W' : m.oppWins >= WINS_PER_MATCH ? 'L' : 'W/L';
+  const score = `${m.heroWins}-${m.oppWins}`;
+  const idx = sessionLog.findIndex(l => l.startsWith(`M${m.number} | vs `));
+  if (idx !== -1) {
+    sessionLog[idx] = sessionLog[idx].replace(/[^|]*\|[^|]*$/, ` ${score} | ${result}`);
+    return;
+  }
+  const today = new Date().toISOString().split('T')[0];
+  const text = `M${m.number} | vs ${state.oppDeckName} | ${today} | Bo3 | ${score} | ${result}`;
+  // A match loaded from a save file can already have games here without a header
+  const firstGame = sessionLog.findIndex(l => l.startsWith(`Match: Bo3 | M${m.number} `)) - 1;
+  sessionLog.splice(firstGame >= 0 ? firstGame : sessionLog.length, 0, text);
 }
 
 function updateBetweenGamesButtons() {
@@ -35740,6 +35758,7 @@ function advanceMatch(winner) {
   }
 
   if (winner) m[winner + 'Wins']++;
+  updateMatchHeader();
   if (winner && m[winner + 'Wins'] >= WINS_PER_MATCH) {
     const notice = `${winner === 'hero' ? 'Hero' : 'Opponent'} won match ${m.number}, ${Math.max(m.heroWins, m.oppWins)}-${Math.min(m.heroWins, m.oppWins)}. Both decks are back to their main boards.`;
     Object.assign(m, { number: m.number + 1, game: 1, heroWins: 0, oppWins: 0, sideboarded: false });
@@ -35760,7 +35779,7 @@ function undoGameResult() {
   if (!beforeLastResult) return;
   Object.assign(state, beforeLastResult.state);
   snapshots = beforeLastResult.snapshots;
-  sessionLog.length = beforeLastResult.sessionLogLength;
+  sessionLog = beforeLastResult.sessionLog;
   beforeLastResult = null;
   showScreen('game');
   renderGame();
@@ -35890,6 +35909,7 @@ function beginGame() {
   }
 
   // Generate header log
+  if (state.match.format === 'bo3') updateMatchHeader();
   const today = new Date().toISOString().split('T')[0];
   addLogLine(`G${state.gameNumber} | vs ${state.oppDeckName} | ${today} | ${state.playDraw} | W/L`);
   const m = state.match;
@@ -42287,7 +42307,7 @@ function endGame() {
   if (!result) return;
 
   const beforeResult = {
-    state: JSON.parse(JSON.stringify(state)), snapshots, sessionLogLength: sessionLog.length,
+    state: JSON.parse(JSON.stringify(state)), snapshots, sessionLog: [...sessionLog],
   };
   let winner = null;
   let endLine = '';
@@ -42818,7 +42838,7 @@ function loadResumedState() {
 
 // ---- LOG PARSER ----
 function parseLogIntoGames(text) {
-  const chunks = text.split(/={3,}/).map(c => c.trim()).filter(c => c && c.match(/^G\d+/));
+  const chunks = text.split(/={3,}/).map(c => c.trim()).filter(c => c && c.match(/^G\d+/m));
   return chunks.map(chunk => parseLogGame(chunk));
 }
 
