@@ -36669,7 +36669,7 @@ async function prefetchDeckPT() {
 // Stats of tokens and back faces that triggers make, which Scryfall's lookup by name misses
 const TRIGGER_PT = {
   'Plant': { p: 0, t: 1 }, 'Eldrazi Spawn': { p: 0, t: 1 }, 'Wizard': { p: 0, t: 1 },
-  'Bird Illusion': { p: 1, t: 1 }, 'Warrior': { p: 1, t: 1 }, 'Robot': { p: 1, t: 1 }, 'Hero Token': { p: 1, t: 1 },
+  'Bird Illusion': { p: 1, t: 1 }, 'Warrior': { p: 1, t: 1 }, 'Robot': { p: 1, t: 1 }, 'Hero Token': { p: 1, t: 1 }, 'Hero': { p: 1, t: 1 },
   'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Samurai': { p: 2, t: 2 }, 'Human Soldier': { p: 1, t: 1 }, 'Zombie': { p: 2, t: 2 },
   'Skeleton': { p: 4, t: 1 },
 };
@@ -36981,7 +36981,12 @@ function getCardHasETB(name) {
 // Is this battlefield card a creature right now? (tokens and face-down morphs have no DB entry)
 // A bestowed creature is an Aura, not a creature, while it is attached.
 function isCreatureCard(card) {
-  if (card.attachedTo != null) return false;
+  if (card.attachedTo != null) {
+    // A bestowed card on a creature isn't one itself. A creature attached to a noncreature, such as
+    // its Equipment, was attached the wrong way round and still is.
+    const host = findBattlefieldCard(card.attachedTo);
+    if (!host || host.morphed || host.subzone === 'creature' || getCardType(host.name) === 'Creature') return false;
+  }
   return card.morphed || card.subzone === 'creature' || getCardType(card.name) === 'Creature';
 }
 
@@ -40518,7 +40523,7 @@ const BASIC_LAND_MANA = {
 const TOKEN_COLORS = {
   'Angel': 'W', 'Bird': 'W', 'Cat': 'W', 'Human': 'W', 'Knight': 'W',
   'Soldier': 'W', 'Spirit': 'W', 'Human Soldier': 'W', 'Pegasus': 'W',
-  'Monk': 'W', 'Samurai': 'W', 'Warrior': 'W', 'Cleric': 'W',
+  'Hero': '', 'Officer': 'R', 'Clown Robot': 'W', 'Monk': 'W', 'Samurai': 'W', 'Warrior': 'W', 'Cleric': 'W',
   'Drake': 'U', 'Illusion': 'U', 'Merfolk': 'U', 'Bird Illusion': 'U',
   'Faerie': 'U', 'Squid': 'U',
   'Zombie': 'B', 'Rat': 'B', 'Bat': 'B', 'Insect': 'B',
@@ -41141,6 +41146,9 @@ function attachEnchantment(card, player) {
   targetingMode = { cardCallback: (hostCard, hostPlayer, hostZone) => {
     if (hostZone !== 'battlefield' || hostCard.id === card.id) return;
     saveSnapshot();
+    // Attaching a creature to an Equipment or Aura means the other way round
+    if (isCreatureCard(card) && !isCreatureCard(hostCard) && !isLandCard(hostCard)) [card, hostCard] = [hostCard, card];
+    if (hostCard.attachedTo === card.id) hostCard.attachedTo = null;
     card.attachedTo = hostCard.id;
     logAction(`${card.name} enchants ${hostCard.morphed ? 'Morph' : hostCard.name}`, player);
     renderGame();
@@ -43651,6 +43659,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     'Sliver', 'Snake', 'Wolf', 'Wurm', 'Construct',
     'Golem', 'Powerstone', 'Incubator', 'Robot',
     'Cat Zombie', 'Human Soldier', 'Eldrazi Spawn', 'Bird Illusion', 'Villain', 'Samurai',
+    'Hero', 'Officer', 'Clown Robot',
   ]);
   // Also add "X Token" forms and any token names from the deck lists
   for (const n of [...TOKEN_NAMES]) TOKEN_NAMES.add(n + ' Token');
@@ -44346,10 +44355,10 @@ function resumeInferSubzone(cardName) {
   const type = getCardType(cardName);
   if (type === 'Land') return 'land';
   if (type === 'Creature' || type === 'Artifact Creature') return 'creature';
-  if (cardName === 'Hero Token') return 'creature';
-  if (cardName.endsWith(' Token')) return 'other';
   if (type) return 'other';
-  return 'other';
+  const token = cardName.replace(/ Token$/, '');
+  const isCreatureToken = !NONCREATURE_TOKENS.has(token) && (token !== cardName || TOKEN_COLORS[token] !== undefined);
+  return isCreatureToken ? 'creature' : 'other';
 }
 
 function removeFromArray(arr, name) {
