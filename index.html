@@ -42875,17 +42875,19 @@ function loadResumedState() {
       // Seed was captured AFTER opening hand, so only remove cards that
       // left the library during play, not the original hand cards.
       const openingHand = [...(rs[p + 'OpeningHand'] || [])];
+      const shuffledIn = [...rs[p + 'ShuffledIn']];
       const cardsToRemove = [...allZoneCards];
+      const remaining = [...seed];
       for (const name of openingHand) {
         const idx = cardsToRemove.indexOf(name);
         if (idx !== -1) cardsToRemove.splice(idx, 1);
+        else if (removeFromArray(shuffledIn, name)) remaining.push(name); // now in the library
       }
-      const remaining = [...seed];
       for (const name of cardsToRemove) {
         const idx = remaining.indexOf(name);
         if (idx !== -1) remaining.splice(idx, 1);
       }
-      state[p + 'Library'] = remaining;
+      state[p + 'Library'] = rs[p + 'ShuffledIn'].length > 0 ? shuffle(remaining) : remaining;
     } else if (deckList.length > 0) {
       // No seed but deck file loaded — random shuffle
       const fullLib = buildLibrary(deckList);
@@ -43019,7 +43021,7 @@ function parseLogGame(text) {
           let evText = seg.trim();
           if (evText.match(/^hero:\s*/i)) { evPlayer = 'hero'; evText = evText.replace(/^hero:\s*/i, ''); }
           else if (evText.match(/^opp:\s*/i)) { evPlayer = 'opp'; evText = evText.replace(/^opp:\s*/i, ''); }
-          game.events.push({ turn: currentTurn, player: evPlayer, phase, text: evText });
+          game.events.push({ turn: currentTurn, activePlayer: currentPlayer, player: evPlayer, phase, text: evText });
         }
       }
     }
@@ -43047,6 +43049,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     heroGraveyard: [], oppGraveyard: [],
     heroExile: [], oppExile: [],
     heroDrawCount: 0, oppDrawCount: 0,
+    heroShuffledIn: [], oppShuffledIn: [], // cards put back by "all ... to library, shuffle"
     turn: targetTurn,
     heroMulls: game.heroMulls, oppMulls: game.oppMulls,
     playDraw: game.playDraw, gameNumber: game.gameNumber,
@@ -43079,7 +43082,12 @@ function reconstructStateAtTurn(game, targetTurn) {
 
   const eventsToProcess = game.events.filter(e => e.turn < targetTurn);
 
+  // The opponent last untapped at the start of their previous turn
+  const untapOpp = () => { for (const c of rs.oppBattlefield) c.tapped = false; };
+  const lastOppTurnIdx = eventsToProcess.findIndex(e => e.turn === targetTurn - 1 && e.activePlayer === 'opp');
+
   for (const [evIdx, ev] of eventsToProcess.entries()) {
+    if (evIdx === lastOppTurnIdx) untapOpp();
     const hlMatches = [...ev.text.matchAll(/\(HL([+-]\d+)\)/g)];
     for (const m of hlMatches) rs.heroLife += parseInt(m[1]);
     const olMatches = [...ev.text.matchAll(/\(OL([+-]\d+)\)/g)];
@@ -43137,12 +43145,13 @@ function reconstructStateAtTurn(game, targetTurn) {
     }
   }
 
-  // Untap everything at start of new turn
+  if (lastOppTurnIdx === -1) untapOpp();
+  // Hero untaps at the start of the new turn
   for (const c of rs.heroBattlefield) c.tapped = false;
 
   // Approximate library counts (assume 60-card decks)
-  rs.heroLibCount = Math.max(0, 60 - rs.heroOpeningHand.length - rs.heroDrawCount);
-  rs.oppLibCount = Math.max(0, 60 - rs.oppOpeningHand.length - rs.oppDrawCount);
+  rs.heroLibCount = Math.max(0, 60 - rs.heroOpeningHand.length - rs.heroDrawCount + rs.heroShuffledIn.length);
+  rs.oppLibCount = Math.max(0, 60 - rs.oppOpeningHand.length - rs.oppDrawCount + rs.oppShuffledIn.length);
 
   return rs;
 }
@@ -43230,6 +43239,22 @@ function processResumeAction(action, player, phase, rs, isToken) {
       from.splice(idx, 1);
       (fromOther ? otherEx : ex).push(cn);
     }
+    return;
+  }
+
+  // all graveyard (N) to exile, all creatures (N) to GY, all hand (N) to library, ...
+  const moveAllMatch = a.match(/^all (lands|creatures|other permanents|graveyard|exile|hand) \(\d+\) to (GY|exile|hand|library)$/);
+  if (moveAllMatch) {
+    const [, source, dest] = moveAllMatch;
+    const subzone = { lands: 'land', creatures: 'creature', 'other permanents': 'other' }[source];
+    let names;
+    if (subzone) {
+      names = bf.filter(c => c.subzone === subzone).map(c => c.name).filter(n => !isToken(n));
+      rs[player + 'Battlefield'] = bf.filter(c => c.subzone !== subzone);
+    } else {
+      names = { graveyard: gy, exile: ex, hand }[source].splice(0);
+    }
+    ({ GY: gy, exile: ex, hand, library: rs[player + 'ShuffledIn'] })[dest].push(...names);
     return;
   }
 
@@ -43405,7 +43430,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (createsTokenMatch) {
     let tokenName = createsTokenMatch[1].trim().replace(/\s*[Tt]oken$/, '');
     tokenName = tokenName.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-    bf.push({ name: tokenName, subzone: resumeInferSubzone(tokenName), tapped: false, counters: {} });
+    bf.push({ name: tokenName, subzone: NONCREATURE_TOKENS.has(tokenName) ? 'other' : 'creature', tapped: false, counters: {} });
     return;
   }
 
