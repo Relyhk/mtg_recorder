@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 6 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `9ffd290f2ac5` (changes when any log phrase in `index.html` changes)
+- **Format version:** 7 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `56324c1c152e` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -233,8 +233,9 @@ A dredge that replaces the draw step's draw goes on the `dr` line in place of th
 | Block | `Block <attacker> with <blocker>` |
 | Several blockers | `<blocker> and <blocker> block <attacker>` |
 | Damage to a player | `Combat damage: <n> to Opp (<attacker>, <attacker>)`, one total for all unblocked attackers |
+| Lifelink | `<card> lifelink (HL+<n>)`, once per creature; several attackers can be joined as `<card> and <card> lifelink (HL+<n>)` |
 
-Combat damage, `dies in combat`, and the triggers they cause (such as becoming the monarch) are all on the `co` line, in that order.
+Combat damage, lifelink, `dies in combat`, and the triggers they cause (such as becoming the monarch) are all on the `co` line, in that order. Lifelink from a creature that was blocked, or that blocked, is written the same way even when no player was damaged.
 
 ### Everything else
 
@@ -246,6 +247,8 @@ Combat damage, `dies in combat`, and the triggers they cause (such as becoming t
 | Other counters | `<card> +<n> <type> (<total> total)` |
 | Remove counters | `<card> -<n> <type> (<n> remaining)`, or `(none remaining)` |
 | Damage to a creature | ` // <source> deals <n> damage to <creature>` |
+| Lifelink outside combat | `<card> lifelink (HL+<n>)`, after the damage and before any deaths |
+| Keywords gained | ` // <creature> gains deathtouch and lifelink` |
 | Aura or Equipment | `<card> enchants <permanent>` |
 | Transform | `<front> transforms into <back>` |
 | Mana ability | `<card> mana ability` |
@@ -293,6 +296,7 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 
 | Version | Date | Change |
 |---|---|---|
+| 7 | 2026-12-23 | Life gained from lifelink is now written as `<card> lifelink (HL+<n>)`, in combat and outside it. Before, it was missing or added by hand as a bare `(HL+<n>)` |
 | 6 | 2026-12-23 | Added tournament practice, where `Hand:` and `O.Hand:` have one card fewer for each mulligan and those cards end the `SEED_` line. No new lines, and casual games are written as before |
 | 5 | 2026-12-23 | Added the `M<match>` header line with the result of each best-of-three match |
 | 4 | 2026-12-23 | An unearth ability now fizzles if its card leaves the graveyard before it resolves |
@@ -378,7 +382,10 @@ ${pick.card.name} to top of library
 ${picked.name} [put into play]
 ${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})
 ${player}: ${text}
+${ref.name} +1 lifelink (${card.counters.lifelink} total)
+${ref.name} gains deathtouch and lifelink
 ${sourceName} deals ${amount} damage to ${target.name}
+${sourceName} lifelink
 ${sourceName}: ${affected.map(d => d.name).join(' and ')} ${affected.length > 1 ? 'get' : 'gets'} -${n}/-${n}
 ${sourceName}: ${ref.name} is gone
 ${sourceName}: ${ref.name} is no longer on the stack
@@ -499,6 +506,7 @@ shuffle library
 Siege Smash: ${card.name} gets +3/+2
 takes ${desigName}
 takes the initiative
+Toxin Analysis creates a Clue token
 uk: 
 ventures → ${room}
 Winding Way (${chosenLabel}): library empty, nothing revealed
