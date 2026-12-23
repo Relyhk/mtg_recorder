@@ -3,7 +3,7 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 3 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Format version:** 4 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
 - **Phrase fingerprint:** `7c124b1db6e4` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
@@ -281,7 +281,7 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 
 | Version | Date | Change |
 |---|---|---|
-| 3 | 2026-12-23 | An unearth ability now fizzles if its card leaves the graveyard before it resolves |
+| 4 | 2026-12-23 | An unearth ability now fizzles if its card leaves the graveyard before it resolves |
 | 2 | 2026-12-23 | Added the optional `Match:`, `SB_H:` and `SB_O:` lines for best-of-three and post-sideboard games. Other games are written as before |
 | 1 | 2026-12-23 | First published version |
 
