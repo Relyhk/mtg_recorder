@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 7 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `56324c1c152e` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `1e4f0b1d7239` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -422,6 +422,7 @@ Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})
 copies: ${item.copies} (${item.spell})
 creates a ${t} token
 creates a 0/1 Eldrazi Spawn token
+creates a 1/1 Human Soldier token
 creates a 2/2 Robot token
 creates a 2/2 Samurai token
 creates a 2/2 Zombie token
