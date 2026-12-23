@@ -37620,7 +37620,6 @@ function executeDredge(player, dredgeCard) {
   if (n <= 0) return null;
 
   const gy   = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-  const hand = player === 'hero' ? state.heroHand : state.oppHand;
 
   // Mill N
   const milled = millCards(player, n);
@@ -37629,7 +37628,7 @@ function executeDredge(player, dredgeCard) {
   const idx = gy.findIndex(c => c.id === dredgeCard.id);
   if (idx !== -1) {
     gy.splice(idx, 1);
-    hand.push(dredgeCard);
+    putKnownCardInHand(dredgeCard, player);
   }
 
   return { milled, dredgeCard };
@@ -37759,12 +37758,10 @@ function executeMillPick(player, effectName) {
         const picked = eligible[choice];
         // Move from GY to hand
         const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-        const hand = player === 'hero' ? state.heroHand : state.oppHand;
         const gIdx = gy.findIndex(c => c.id === picked.id);
         if (gIdx !== -1) {
           gy.splice(gIdx, 1);
-          picked.castableFrom = null;
-          hand.push(picked);
+          putKnownCardInHand(picked, player);
           logAction(`${effectName} picks ${picked.name}`, player);
         }
       }
@@ -37968,8 +37965,7 @@ const LEAVE_AUTO_EFFECTS = {
     const idx = gy.findIndex(c => c.id === item.sourceCardId);
     if (idx === -1) { logEvent('Rancor no longer in graveyard'); return; }
     const card = gy.splice(idx, 1)[0];
-    card.castableFrom = null;
-    (player === 'hero' ? state.heroHand : state.oppHand).push(card);
+    putKnownCardInHand(card, player);
     logAction('Rancor returns to hand', player);
   } },
   // Lembas shuffles itself from the graveyard into the library
@@ -38002,7 +37998,6 @@ const SPELL_RESOLVE_EFFECTS = {
   'Winding Way': function(player) {
     const lib  = player === 'hero' ? state.heroLibrary : state.oppLibrary;
     const gy   = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-    const hand = player === 'hero' ? state.heroHand : state.oppHand;
 
     // Choose creature or land BEFORE revealing (per card text)
     const choice = prompt('Winding Way — choose type before reveal:\n1 = Creature\n2 = Land', '1');
@@ -38035,10 +38030,7 @@ const SPELL_RESOLVE_EFFECTS = {
     const toGY   = revealed.filter(c => getCardType(c.name) !== chosenType);
 
     // Put chosen type in hand, rest in GY
-    for (const c of toHand) {
-      c.castableFrom = null;
-      hand.push(c);
-    }
+    for (const c of toHand) putKnownCardInHand(c, player);
     for (const c of toGY) gy.push(c);
 
     const handNames = toHand.map(c => c.name).join(', ') || '(none)';
@@ -38803,7 +38795,6 @@ const DEATH_TRIGGERS = {
   'Circle of the Land Druid': { type: 'self', triggerName: 'Circle of the Land Druid dies — return a land from GY to hand',
     onResolve: function(player) {
       const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-      const hand = player === 'hero' ? state.heroHand : state.oppHand;
       const lands = gy.filter(c => getCardType(c.name) === 'Land');
       if (lands.length === 0) { logEvent('No land cards in graveyard to return'); return; }
       const list = lands.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
@@ -38815,8 +38806,7 @@ const DEATH_TRIGGERS = {
       const gIdx = gy.findIndex(c => c.id === picked.id);
       if (gIdx !== -1) {
         gy.splice(gIdx, 1);
-        picked.castableFrom = null;
-        hand.push(picked);
+        putKnownCardInHand(picked, player);
         logAction(`Natural Recovery: ${picked.name} returned to hand`, player);
       }
     }
@@ -39079,7 +39069,7 @@ function tutorToHand(player, source, what, filter) {
   const picked = pickFromList(`${source}: search for ${what}`, names.map(name => ({ name })), true);
   if (picked) {
     lib.splice(lib.indexOf(picked.name), 1);
-    getZone(player, 'hand').push(makeCard(picked.name));
+    putKnownCardInHand(makeCard(picked.name), player);
   }
   shuffle(lib);
   logAction(`search, ${picked ? `${picked.name} to hand` : 'no card taken'}, shuffle library`, player);
@@ -39637,7 +39627,7 @@ Object.assign(ETB_AUTO_EFFECTS, {
       : void alert(`Augur of Bolas sees ${top.join(', ')}. No instant or sorcery.`);
     if (picked) {
       top.splice(top.indexOf(picked.name), 1);
-      getZone(player, 'hand').push(makeCard(picked.name));
+      putKnownCardInHand(makeCard(picked.name), player);
     }
     lib.push(...top);
     if (picked) logAction(`reveal ${picked.name}, ${picked.name} to hand`, player);
@@ -40198,6 +40188,14 @@ function getZone(player, zone) {
   return [];
 }
 
+// Put a card both players have seen into hand, marked as revealed.
+// For cards that skip moveCard: library searches, reveal effects and direct graveyard returns.
+function putKnownCardInHand(card, player) {
+  card.castableFrom = null;
+  card.revealed = true;
+  getZone(player, 'hand').push(card);
+}
+
 function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   const from = getZone(fromPlayer, fromZone);
   const to = getZone(toPlayer, toZone);
@@ -40228,7 +40226,8 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   delete card.glimpsed;
   delete card.playableUntil;
   card.rebound = false;
-  if (fromZone === 'hand') card.revealed = false;
+  // Both players saw a card that reaches hand from the battlefield, graveyard or exile
+  card.revealed = toZone === 'hand';
 
   if (leavingBattlefield) {
     detachAllFrom(card);
@@ -41831,7 +41830,7 @@ function takeFromLibrary(cardName, destination) {
   lib.splice(idx, 1);
   const card = makeCard(cardName);
   if (destination === 'hand') {
-    (libModalPlayer === 'hero' ? state.heroHand : state.oppHand).push(card);
+    putKnownCardInHand(card, libModalPlayer); // searches to hand reveal the card
   } else if (destination === 'graveyard') {
     (libModalPlayer === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(card);
   } else {
@@ -41851,7 +41850,7 @@ function takeFromLibraryAt(idx, destination) {
   lib.splice(idx, 1);
   const card = makeCard(cardName);
   if (destination === 'hand') {
-    (libModalPlayer === 'hero' ? state.heroHand : state.oppHand).push(card);
+    putKnownCardInHand(card, libModalPlayer); // searches to hand reveal the card
   } else if (destination === 'graveyard') {
     (libModalPlayer === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(card);
   } else {
@@ -42055,7 +42054,7 @@ function renderTopXModal() {
   const count = Math.min(topXCount, lib.length);
   const dests = [
     ['↑ Top', 'top'], ['↓ Bot', 'bottom'],
-    ['Hand', 'hand'], ['GY', 'graveyard'],
+    ['Hand', 'hand'], ['Reveal → Hand', 'hand-revealed'], ['GY', 'graveyard'],
     ['BF:Land', 'land'], ['BF:Crea', 'creature'], ['BF:Other', 'other'],
     ['Exile', 'exile']
   ];
@@ -42089,6 +42088,9 @@ function topXTake(idx, destination) {
   if (destination === 'hand') {
     (topXPlayer === 'hero' ? state.heroHand : state.oppHand).push(card);
     logAction(`${cardName} to hand`, topXPlayer);
+  } else if (destination === 'hand-revealed') {
+    putKnownCardInHand(card, topXPlayer);
+    logAction(`reveal ${cardName}, ${cardName} to hand`, topXPlayer);
   } else if (destination === 'graveyard') {
     (topXPlayer === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(card);
     logAction(`${cardName} to GY`, topXPlayer);
