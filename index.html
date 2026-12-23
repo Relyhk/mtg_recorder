@@ -36671,7 +36671,7 @@ async function prefetchDeckPT() {
 const TRIGGER_PT = {
   'Plant': { p: 0, t: 1 }, 'Eldrazi Spawn': { p: 0, t: 1 }, 'Wizard': { p: 0, t: 1 },
   'Bird Illusion': { p: 1, t: 1 }, 'Warrior': { p: 1, t: 1 }, 'Robot': { p: 1, t: 1 }, 'Hero Token': { p: 1, t: 1 },
-  'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Zombie': { p: 2, t: 2 },
+  'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Samurai': { p: 2, t: 2 }, 'Zombie': { p: 2, t: 2 },
   'Skeleton': { p: 4, t: 1 },
 };
 for (const entry of Object.values(BACK_FACES)) {
@@ -36874,7 +36874,7 @@ function gainFromLifelink(sourceName, player, amount) {
 
 // Creatures and tokens in decks/ with printed vigilance, which Solid Footing checks
 const VIGILANCE_CREATURES = new Set([
-  'Goliath Paladin', 'Imposing Vantasaur', 'Jewel Thief', 'Undergrowth Leopard', 'Warrior', 'Warrior Token',
+  'Goliath Paladin', 'Imposing Vantasaur', 'Jewel Thief', 'Undergrowth Leopard', 'Warrior', 'Warrior Token', 'Samurai',
 ]);
 
 // P/T for combat damage, where p is the damage dealt: Solid Footing makes a
@@ -36882,6 +36882,7 @@ const VIGILANCE_CREATURES = new Set([
 function getCombatPT(card) {
   const pt = getEffectivePT(card);
   if (!pt) return null;
+  if (card.noCombatDamage) return { p: 0, t: pt.t };
   const hasVigilance = (!card.morphed && VIGILANCE_CREATURES.has(normalizeCardName(card.name)))
     || getGrantedKeywords(card).includes('vigilance');
   const usesToughness = hasVigilance && activeStaticEffects(card)
@@ -38248,6 +38249,7 @@ const targetIsPermanentThat = (what, pred) => (ref, player) => {
 };
 const isLandCard = card => card.subzone === 'land' || (!card.morphed && getCardType(card.name) === 'Land');
 const isArtifactOrEnchantment = card => faceUpArtifact(card) || faceUpEnchantment(card);
+const isForest = card => !card.morphed && FOREST_LANDS.has(card.name);
 const LEGENDARY_CREATURES = new Set(['Leonardo, Big Brother', 'Page, Loose Leaf']); // in decks/
 
 const isCutDownSize = card => { const pt = getEffectivePT(card); return !pt || pt.p + pt.t <= 5; };
@@ -38295,6 +38297,10 @@ const TARGET_RULES = {
     if (ref.player === player && ref.zone === 'hand' && getCardType(ref.name) === 'Creature') return null;
     return TARGET_RULES.yourCreature(ref, player) && 'must be your creature, or a creature card in your hand';
   },
+  graveyardCard: ref => ref.zone === 'graveyard' ? null : 'must be a card in a graveyard',
+  yourGraveyardCard: (ref, player) => ref.player === player && ref.zone === 'graveyard' ? null : 'must be a card in your graveyard',
+  tappedCreature: targetIsPermanentThat('a tapped creature', c => isCreatureCard(c) && c.tapped),
+  forest: targetIsPermanentThat('a Forest', c => isForest(c)),
   yourGraveyardCreature: (ref, player) =>
     ref.player === player && ref.zone === 'graveyard' && getCardType(ref.name) === 'Creature'
       ? null : 'must be a creature card in your graveyard',
@@ -38579,10 +38585,10 @@ const VANDALBLAST = {
   },
 };
 
-// The controller of a destroyed land may put a basic land onto the battlefield tapped
-function searchBasicToBattlefield(player, source) {
+// Search for a basic land matching filter(name) and put it onto the battlefield tapped, or decline
+function searchBasicToBattlefield(player, source, filter = () => true) {
   const lib = libraryOf(player);
-  const names = [...new Set(lib.filter(isBasicLandName))].sort();
+  const names = [...new Set(lib.filter(name => isBasicLandName(name) && filter(name)))].sort();
   const picked = pickFromList(`${source}: ${playerLabel(player)} may search for a basic land`, names.map(name => ({ name })), true);
   if (picked) {
     lib.splice(lib.indexOf(picked.name), 1);
@@ -38865,11 +38871,21 @@ function resolveTargetedSpell(item, destination) {
 }
 
 // ============================================================
-//  ACTIVATED ABILITIES THAT DEAL DAMAGE OR DESTROY
+//  ACTIVATED ABILITIES
 // ============================================================
-// Shown in the card menu. Targets are picked first, then costs are paid: tap, sacrificeSelf,
-// sacrifice (a filter for what to sacrifice), x (asks for X). Mana is not tracked, only shown in the label.
-// resolve(item, targets) runs when the ability resolves from the stack.
+// Shown at the top of the card menu, marked ✦. A card has one ability or an array of them. Mana is
+// not tracked, only shown in the label, and abilities that only make mana are not listed here.
+//   label         menu text
+//   detail        logged as "X activated (detail)", for cards with several abilities
+//   steps         targets, picked first (see TARGET_RULES)
+//   costs         tap, sacrificeSelf, exileSelf, discardSelf, discard (n cards), and sacrifice,
+//                 tapOther or returnToHand: a filter(card, source) for the permanent that pays
+//   x             asks for X
+//   zone          where the card is used from, if not the battlefield
+//   sorcery, once "only as a sorcery" and "only once each turn": shown as a warning, not enforced
+//   quick         resolves right away instead of waiting on the stack. Leave it out when the other
+//                 player may want to respond, such as for damage or exiling a graveyard.
+//   resolve(item) runs when the ability resolves
 const FLYING_CREATURES = new Set([
   'Akroan Skyguard', 'Baleful Strix', 'Balustrade Spy', 'Faerie Macabre', 'Faerie Seer', 'Fang Dragon', 'Glint Hawk',
   'Insectile Aberration', 'Kor Skyfisher', 'Mulldrifter', 'Refurbished Familiar', 'Rooftop Percher', 'Sagu Wildling',
@@ -38889,15 +38905,235 @@ const abilityDestroy = item => {
   else logEvent(`${item.sourceCardName}: ${item.target.name} is gone`);
 };
 
+// Creatures in decks/ that are Elves, including changelings
+const ELVES = new Set([
+  'Arbor Elf', 'Barkform Harvester', 'Elvish Mystic', 'Fyndhorn Elves', 'Gladecover Scout', 'Jaspera Sentinel',
+  'Llanowar Elves', 'Masked Vandal', 'Priest of Titania', 'Quirion Ranger', 'Rooftop Percher', 'Scattershot Archer',
+  'Silhana Ledgewalker', 'Timberwatch Elf', 'Vitu-Ghazi Inspector', 'Elf', 'Elf Warrior',
+]);
+const isElf = card => !card.morphed && ELVES.has(card.name.replace(/ Token$/, ''));
+const isGate = card => isGateName(card.name);
+
+// Gain life, draw cards or create tokens: the same specs as SIMPLE_ETB_EFFECTS
+const abilitySimple = spec => item => runSimpleEffect(item.sourceCardName, spec, item.player);
+
+// Run act(card, owner, item) on each target that is still there
+const abilityOnTargets = act => item => {
+  for (const ref of item.targets) {
+    const card = getTargetCard(ref);
+    if (card) act(card, ref.player, item);
+    else logEvent(`${item.sourceCardName}: ${ref.name} is gone`);
+  }
+};
+const untapTarget = abilityOnTargets((card, owner) => { if (card.tapped) toggleTapped(card, owner); });
+
+function pumpCreature(card, p, t) {
+  addTempPT(card, p, t);
+  logEvent(`${card.morphed ? 'Morph' : card.name} gets +${p}/+${t}`);
+}
+// "This creature gets ...": nothing happens if it has left the battlefield
+const abilityOnSelf = act => item => {
+  const card = findBattlefieldCard(item.sourceCardId);
+  if (card) act(card, item);
+  else logEvent(`${item.sourceCardName} is gone`);
+};
+
+const abilityEquip = abilityOnTargets((host, owner, item) => {
+  const equipment = findBattlefieldCard(item.sourceCardId);
+  if (!equipment) return;
+  equipment.attachedTo = host.id;
+  logAction(`${equipment.name} enchants ${host.morphed ? 'Morph' : host.name}`, item.player);
+});
+const equipAbility = cost => ({ label: `Equip ${cost}`, steps: [{ rule: 'yourCreature', prompt: 'click the creature to equip' }],
+  sorcery: true, quick: true, resolve: abilityEquip });
+
+function exileGraveyard(player) {
+  const cards = [...getZone(player, 'graveyard')];
+  if (cards.length === 0) return;
+  for (const card of cards) moveCard(card, player, 'graveyard', player, 'exile');
+  logAction(`all graveyard (${cards.length}) to exile`, player);
+}
+
+function graveyardIntoLibrary(player) {
+  const cards = [...getZone(player, 'graveyard')];
+  for (const card of cards) clearUnearth(card);
+  getZone(player, 'graveyard').length = 0;
+  libraryOf(player).push(...cards.map(c => c.name));
+  shuffle(libraryOf(player));
+  logAction(cards.length ? `all graveyard (${cards.length}) to library, shuffle` : 'shuffle library', player);
+}
+
+const sacrificeForLand = (...types) => ({
+  label: `Tap, sacrifice: search for a basic ${types.join(', ')}`, tap: true, sacrificeSelf: true, quick: true,
+  resolve: item => searchBasicToBattlefield(item.player, item.sourceCardName,
+    name => types.includes(name.replace('Snow-Covered ', ''))),
+});
+
+const EXILE_FROM_GRAVEYARD = abilityOnTargets(graveyardToExile);
+
 const ACTIVATED_ABILITIES = {
+  // ---- life, cards and tokens ----
+  'Campfire': [
+    { label: '{1}, tap: gain 2 life', detail: 'gain life', tap: true, quick: true, resolve: abilitySimple({ gain: 2 }) },
+    { label: '{2}, tap, exile: graveyard into library', detail: 'shuffle graveyard', tap: true, exileSelf: true, quick: true,
+      resolve: item => graveyardIntoLibrary(item.player) },
+  ],
+  'Food': { label: '{2}, tap, sacrifice: gain 3 life', tap: true, sacrificeSelf: true, quick: true, resolve: abilitySimple({ gain: 3 }) },
+  'Lembas': { label: '{2}, tap, sacrifice: gain 3 life', tap: true, sacrificeSelf: true, quick: true, resolve: abilitySimple({ gain: 3 }) },
+  'Candy Trail': { label: '{2}, tap, sacrifice: gain 3 life, draw', tap: true, sacrificeSelf: true, quick: true,
+    resolve: abilitySimple({ gain: 3, draw: 1 }) },
+  'Clue': { label: '{2}, sacrifice: draw', sacrificeSelf: true, quick: true, resolve: abilitySimple({ draw: 1 }) },
+  'Blood': { label: '{1}, tap, discard, sacrifice: draw', tap: true, discard: 1, sacrificeSelf: true, quick: true,
+    resolve: abilitySimple({ draw: 1 }) },
+  'Sewer-veillance Cam': { label: '{3}{U}, sacrifice: draw 2', sacrificeSelf: true, quick: true, resolve: abilitySimple({ draw: 2 }) },
+  "Bonder's Ornament": { label: '{4}, tap: draw', tap: true, quick: true, resolve: item => {
+    for (const p of [state.activePlayer, opponentOf(state.activePlayer)]) {
+      if (getBattlefield(p).some(c => !c.morphed && c.name === "Bonder's Ornament")) drawCards(p, 1, "Bonder's Ornament");
+    }
+  } },
+  'Heap Gate': { label: '{1}, tap, tap a Gate: Treasure', tap: true, tapOther: (c, source) => isGate(c) && c.id !== source.id,
+    costName: 'an untapped Gate', quick: true, resolve: abilitySimple({ tokens: ['Treasure'] }) },
+  'Experimental Synthesizer': { label: '{2}{R}, sacrifice: 2/2 Samurai', sacrificeSelf: true, sorcery: true, quick: true,
+    resolve: item => {
+      createToken('Samurai', item.player);
+      logAction('creates a 2/2 Samurai token', item.player);
+    } },
+  'Melded Moxite': { label: '{3}, sacrifice: tapped 2/2 Robot', sacrificeSelf: true, quick: true, resolve: item => {
+    createToken('Robot', item.player, { tapped: true }).basePT = { p: 2, t: 2 };
+    logAction('creates a 2/2 Robot token', item.player);
+  } },
+
+  // ---- library and graveyard ----
+  'Expedition Map': { label: '{2}, tap, sacrifice: search for a land', tap: true, sacrificeSelf: true, quick: true,
+    resolve: item => tutorToHand(item.player, 'Expedition Map', 'a land card', name => getCardType(name) === 'Land') },
+  'Magitek Infantry': { label: '{2}{W}: search for Magitek Infantry', quick: true, resolve: item => {
+    const lib = libraryOf(item.player);
+    const idx = lib.indexOf('Magitek Infantry');
+    if (idx !== -1) {
+      lib.splice(idx, 1);
+      logAction('Magitek Infantry [put into play]', item.player);
+      putOntoBattlefield(makeCard('Magitek Infantry'), item.player, 'creature', { tapped: true });
+    } else logAction('search, no card taken', item.player);
+    shuffle(lib);
+    logAction('shuffle library', item.player);
+  } },
+  'Contaminated Landscape': sacrificeForLand('Plains', 'Island', 'Swamp'),
+  'Perilous Landscape': sacrificeForLand('Island', 'Mountain', 'Plains'),
+  'Twisted Landscape': sacrificeForLand('Swamp', 'Mountain', 'Forest'),
+  'Blood Fountain': { label: '{3}{B}, tap, sacrifice: return up to 2 creatures', tap: true, sacrificeSelf: true,
+    steps: [{ rule: 'yourGraveyardCreature', prompt: 'click a creature in your graveyard' },
+      { rule: 'yourGraveyardCreature', prompt: 'click a second one, or No Target' }],
+    resolve: abilityOnTargets(graveyardToHand) },
+  'Haunted Fengraf': { label: '{3}, tap, sacrifice: return a random creature', tap: true, sacrificeSelf: true, quick: true, resolve: item => {
+    const creatures = getZone(item.player, 'graveyard').filter(c => getCardType(c.name) === 'Creature');
+    if (creatures.length) graveyardToHand(creatures[Math.floor(Math.random() * creatures.length)], item.player);
+    else logEvent('no creature cards in graveyard to return');
+  } },
+  'Barkform Harvester': { label: '{2}: graveyard card to bottom of library', quick: true,
+    steps: [{ rule: 'yourGraveyardCard', prompt: 'click a card in your graveyard' }],
+    resolve: abilityOnTargets((card, owner) => {
+      const gy = getZone(owner, 'graveyard');
+      gy.splice(gy.indexOf(card), 1);
+      clearUnearth(card);
+      libraryOf(owner).push(card.name);
+      logAction(`${card.name} to bottom of library`, owner);
+    }) },
+  'Relic of Progenitus': [
+    { label: 'Tap: a player exiles a graveyard card', detail: 'one card', tap: true,
+      steps: [{ rule: 'player', prompt: 'click Hero or Opp' }],
+      resolve: item => {
+        if (!item.target) return;
+        const { player } = item.target;
+        const cards = getZone(player, 'graveyard');
+        const picked = cards.length === 1 ? cards[0]
+          : pickFromList(`Relic of Progenitus: ${playerLabel(player)} exiles a card`, cards, false);
+        if (picked) graveyardToExile(picked, player);
+      } },
+    { label: '{1}, exile: exile all graveyards, draw', detail: 'all graveyards', exileSelf: true, resolve: item => {
+      exileGraveyard(item.player);
+      exileGraveyard(opponentOf(item.player));
+      drawCards(item.player, 1, 'Relic of Progenitus');
+    } },
+  ],
+  'Nihil Spellbomb': { label: "Tap, sacrifice: exile a player's graveyard", tap: true, sacrificeSelf: true,
+    steps: [{ rule: 'player', prompt: 'click Hero or Opp' }],
+    resolve: item => { if (item.target) exileGraveyard(item.target.player); } },
+  'Soul-Guide Lantern': [
+    { label: "Tap, sacrifice: exile opponent's graveyard", detail: 'exile graveyard', tap: true, sacrificeSelf: true,
+      resolve: item => exileGraveyard(opponentOf(item.player)) },
+    { label: '{1}, tap, sacrifice: draw', detail: 'draw', tap: true, sacrificeSelf: true, quick: true, resolve: abilitySimple({ draw: 1 }) },
+  ],
+
+  // ---- creatures ----
+  'Armored Armadillo': { label: '{3}{W}: +X/+0, X is its toughness', quick: true, resolve: abilityOnSelf(card => {
+    const pt = getEffectivePT(card);
+    pumpCreature(card, pt ? Math.max(0, pt.t) : promptAmount("Armored Armadillo's toughness?", 4), 0);
+  }) },
+  'Stormshriek Feral': { label: '{1}{R}: +1/+0', quick: true, resolve: abilityOnSelf(card => pumpCreature(card, 1, 0)) },
+  'Timberwatch Elf': { label: 'Tap: +X/+X, X is the number of Elves', tap: true, steps: [{ rule: 'creature' }],
+    resolve: abilityOnTargets(card => {
+      const n = countPermanents(['hero', 'opp'], isElf);
+      pumpCreature(card, n, n);
+    }) },
+  'Basilisk Gate': { label: '{2}, tap: +X/+X, X is your Gates', tap: true, sorcery: true, steps: [{ rule: 'creature' }],
+    resolve: abilityOnTargets((card, owner, item) => {
+      const n = countPermanents([item.player], isGate);
+      pumpCreature(card, n, n);
+    }) },
+  'Bitter Reunion': { label: '{1}, sacrifice: your creatures gain haste', sacrificeSelf: true, quick: true, resolve: item => {
+    for (const card of creaturesOf(item.player)) addTempKeyword(card, 'haste');
+    logEvent('creatures get haste (Bitter Reunion)');
+  } },
+  'Deftblade Elite': { label: '{1}{W}: prevent its combat damage', quick: true, resolve: abilityOnSelf(card => {
+    card.noCombatDamage = true;
+    logEvent('combat damage to and by Deftblade Elite is prevented this turn');
+  }) },
+  'Cryogen Relic': { label: '{1}{U}, sacrifice: stun a tapped creature', sacrificeSelf: true,
+    steps: [{ rule: 'tappedCreature', prompt: 'click a tapped creature, or No Target' }],
+    resolve: abilityOnTargets((card, owner) => {
+      addCounters(card, 'stun', 1);
+      logAction(`${card.name} +1 stun (${card.counters.stun} total)`, owner);
+    }) },
+  'Arbor Elf': { label: 'Tap: untap a Forest', tap: true, quick: true, steps: [{ rule: 'forest', prompt: 'click a Forest' }], resolve: untapTarget },
+  'Quirion Ranger': { label: 'Return a Forest: untap a creature', once: true, quick: true,
+    returnToHand: c => isForest(c), costName: 'a Forest',
+    steps: [{ rule: 'creature', prompt: 'click the creature to untap' }], resolve: untapTarget },
+  'Vizier of Tumbling Sands': { label: 'Tap: untap another permanent', tap: true, quick: true,
+    steps: [{ rule: 'permanent', prompt: 'click the permanent to untap' }], resolve: untapTarget },
+
+  // ---- Equipment ----
+  "Black Mage's Rod": equipAbility('{3}'),
+  'Ragged Short Spear': equipAbility('{3}'),
+
+  // ---- from the graveyard or hand ----
+  'Sacred Cat': { label: 'Embalm {W}', detail: 'embalm', zone: 'graveyard', exileSelf: true, sorcery: true, quick: true, resolve: item => {
+    createToken('Sacred Cat', item.player);
+    logAction('creates a Sacred Cat token', item.player);
+  } },
+  'Bramble Wurm': { label: '{2}{G}, exile: gain 5 life', zone: 'graveyard', exileSelf: true, quick: true, resolve: abilitySimple({ gain: 5 }) },
+  'Bannerhide Krushok': [
+    { label: 'Scavenge {5}{G}{G}', detail: 'scavenge', zone: 'graveyard', exileSelf: true, sorcery: true, steps: [{ rule: 'creature' }],
+      resolve: abilityOnTargets((card, owner) => {
+        const pt = getBaseCreaturePT('Bannerhide Krushok');
+        growCreature(card, pt ? pt.p : promptAmount("Bannerhide Krushok's power?", 4), owner);
+      }) },
+    { label: 'Reinforce 2 {1}{G}', detail: 'reinforce', zone: 'hand', discardSelf: true, steps: [{ rule: 'creature' }],
+      resolve: abilityOnTargets((card, owner) => growCreature(card, 2, owner)) },
+  ],
+  'Faerie Macabre': { label: 'Discard: exile up to 2 graveyard cards', zone: 'hand', discardSelf: true,
+    steps: [{ rule: 'graveyardCard', prompt: 'click a card in a graveyard' },
+      { rule: 'graveyardCard', prompt: 'click a second one, or No Target' }],
+    resolve: EXILE_FROM_GRAVEYARD },
+
+  // ---- damage and destruction ----
   'Makeshift Munitions': { label: '{1}, sacrifice: 1 damage', steps: [{ rule: 'any' }],
-    sacrifice: c => isCreatureCard(c) || faceUpArtifact(c), resolve: abilityDamage(1) },
+    sacrifice: c => isCreatureCard(c) || faceUpArtifact(c), costName: 'an artifact or creature', resolve: abilityDamage(1) },
   'Barrels of Blasting Jelly': { label: '{5}, tap, sacrifice: 5 damage', steps: [{ rule: 'creature' }],
     tap: true, sacrificeSelf: true, resolve: abilityDamage(5) },
   'Desert': { label: 'Tap: 1 damage to attacker', steps: [{ rule: 'attackingCreature' }], tap: true, resolve: abilityDamage(1) },
   'Scattershot Archer': { label: 'Tap: 1 damage to each flyer', tap: true,
     resolve: item => dealDamage('Scattershot Archer', item.player, hitEachCreature(1, hasFlying), { keywords: getSourceKeywords(item) }) },
-  'Krark-Clan Shaman': { label: 'Sacrifice artifact: 1 damage to each nonflyer', sacrifice: faceUpArtifact,
+  'Krark-Clan Shaman': { label: 'Sacrifice artifact: 1 damage to each nonflyer', sacrifice: faceUpArtifact, costName: 'an artifact',
     resolve: item => dealDamage('Krark-Clan Shaman', item.player, hitEachCreature(1, c => !hasFlying(c)), { keywords: getSourceKeywords(item) }) },
   'Crypt Rats': { label: '{X}: X damage to everything', x: true,
     resolve: item => dealDamage('Crypt Rats', item.player,
@@ -38910,34 +39146,104 @@ const ACTIVATED_ABILITIES = {
   'Gorilla Shaman': { label: '{X}{X}{1}: destroy artifact', steps: [{ rule: 'noncreatureArtifact' }], resolve: abilityDestroy },
 };
 
+// The abilities a card has in a zone. Tokens may be called "Food" or "Food Token".
+function getListedAbilities(card, zone) {
+  if (card.morphed) return [];
+  const entry = lookupCard(ACTIVATED_ABILITIES, card.name.replace(/ Token$/, ''));
+  return [].concat(entry || []).filter(a => (a.zone || 'battlefield') === zone);
+}
+
+// The kinds of cost paid with another permanent, which is clicked unless only one fits
+const PERMANENT_COSTS = { sacrifice: 'sacrifice', tapOther: 'tap', returnToHand: 'return to hand' };
+
+function abilityCostChoices(card, player, ability) {
+  const cost = Object.keys(PERMANENT_COSTS).find(k => ability[k]);
+  if (!cost) return null;
+  const legal = (c, owner) => owner === player && ability[cost](c, card) && (cost !== 'tapOther' || !c.tapped);
+  return { cost, label: `${card.name}: ${PERMANENT_COSTS[cost]} ${ability.costName || 'a permanent'}`, legal };
+}
+
+// Whether the menu shows an ability as one that can't normally be used now
+function abilityUnavailable(card, player, ability) {
+  if (ability.tap && card.tapped) return true;
+  if (ability.once && card.activatedOn === turnIndex()) return true;
+  if (ability.discard && getZone(player, 'hand').length < ability.discard) return true;
+  if (ability.sorcery && (player !== state.activePlayer || !['m1', 'm2'].includes(state.phase) || state.stack.length > 0)) return true;
+  const choices = abilityCostChoices(card, player, ability);
+  return !!choices && legalTriggerPicks(choices).length === 0;
+}
+
+function abilityMenuActions(card, player, zone) {
+  return getListedAbilities(card, zone).map(ability => ({
+    label: `✦ ${ability.label}`,
+    fn: () => activateListedAbility(card, player, ability),
+    warn: abilityUnavailable(card, player, ability),
+  }));
+}
+
 function activateListedAbility(card, player, ability) {
+  const zone = ability.zone || 'battlefield';
+  card = getZone(player, zone).find(c => c.id === card.id); // Repeat may hold a copy from before an undo
+  if (!card) return;
+  const choices = abilityCostChoices(card, player, ability);
+  if (choices && legalTriggerPicks(choices).length === 0) {
+    alert(`${card.name}: no ${(ability.costName || 'permanent').replace(/^an? /, '')} to ${PERMANENT_COSTS[choices.cost]}.`);
+    return;
+  }
   chooseTargets(`${card.name}: ${ability.label}`, ability.steps || [], player, (target, targets) => {
     const x = ability.x ? promptAmount(`${card.name}: X?`, 1) : 0;
     if (ability.x && x === 0) return;
-    let fodder = null;
-    if (ability.sacrifice) {
-      const choices = getBattlefield(player).filter(ability.sacrifice);
-      if (choices.length === 0) { alert(`${card.name}: nothing to sacrifice.`); return; }
-      fodder = pickFromList(`${card.name}: sacrifice (Cancel to back out)`, choices, false);
-      if (!fodder) return;
+    let discards = [];
+    if (ability.discard) {
+      discards = promptDiscardFromHand(player, ability.discard, false) || [];
+      if (discards.length < ability.discard) return;
     }
-    saveSnapshot();
-    const notes = [x ? `X=${x}` : '', fodder ? `sacrificed ${fodder.name}` : ''].filter(Boolean).join('; ');
-    const base = `${card.name} activated${notes ? ` (${notes})` : ''}`;
-    const notation = target ? `${base} @ ${target}` : base;
-    // The ability goes on the stack first, so triggers from paying its costs land above it
-    pushTrigger(notation, player, { sourceCardId: card.id, sourceCardName: card.name, ability: true, x, ...targetFields(targets) });
-    logAction(notation, player);
-    if (ability.tap) card.tapped = true;
-    if (fodder) sacrificePermanent(fodder, player);
-    if (ability.sacrificeSelf) sacrificePermanent(card, player);
-    renderGame();
+    if (!choices) { payAndActivate(card, player, ability, { target, targets, x, discards }); return; }
+    chooseTriggerPicks([choices], ([pick]) => {
+      if (pick) payAndActivate(card, player, ability, { target, targets, x, discards, cost: choices.cost, payment: pick.card });
+    });
   });
 }
 
+function payAndActivate(card, player, ability, { target, targets, x, discards, cost, payment }) {
+  saveSnapshot();
+  snapshotsPaused = true; // activating and resolving at once is one undo step
+  try {
+    const paymentName = payment && (payment.morphed ? 'Morph' : payment.name);
+    const paid = { sacrifice: 'sacrificed', tapOther: 'tapped', returnToHand: 'returned' }[cost];
+    const notes = [ability.detail, x ? `X=${x}` : '', payment ? `${paid} ${paymentName}` : ''].filter(Boolean).join('; ');
+    const base = `${card.name} activated${notes ? ` (${notes})` : ''}`;
+    const notation = target ? `${base} @ ${target}` : base;
+    // The ability goes on the stack first, so triggers from paying its costs land above it
+    const item = pushTrigger(notation, player, { sourceCardId: card.id, sourceCardName: card.name, ability: true,
+      abilityIndex: [].concat(lookupCard(ACTIVATED_ABILITIES, card.name.replace(/ Token$/, ''))).indexOf(ability), x, ...targetFields(targets) });
+    logAction(notation, player);
+    if (ability.tap) card.tapped = true;
+    if (ability.once) card.activatedOn = turnIndex();
+    if (cost === 'sacrifice') sacrificePermanent(payment, player);
+    if (cost === 'tapOther') payment.tapped = true;
+    if (cost === 'returnToHand') {
+      logAction(`${paymentName} returns to hand`, player);
+      moveCard(payment, player, 'battlefield', player, 'hand');
+    }
+    let madness = false; // a card discarded with madness is cast before the ability resolves
+    for (const c of [...discards, ...(ability.discardSelf ? [card] : [])]) madness = discardToGY(c, player) || madness;
+    if (ability.sacrificeSelf) sacrificePermanent(card, player);
+    if (ability.exileSelf) {
+      if (ability.zone === 'graveyard') graveyardToExile(card, player);
+      else exilePermanent(card, player);
+    }
+    if (ability.quick && !madness) resolveAndLog(item.id, null);
+  } finally {
+    snapshotsPaused = false;
+  }
+  renderGame();
+}
+
 function resolveListedAbility(item) {
-  const ability = lookupCard(ACTIVATED_ABILITIES, item.sourceCardName);
-  if (ability) ability.resolve(item);
+  const entry = lookupCard(ACTIVATED_ABILITIES, item.sourceCardName.replace(/ Token$/, ''));
+  const ability = [].concat(entry || [])[item.abilityIndex || 0];
+  if (ability) ability.resolve({ ...item, targets: item.targets || [] });
 }
 
 // ============================================================
@@ -39487,7 +39793,7 @@ function onNewTurn() {
   state.spellsThisTurn = 0;
   state.firstDayOfClass = { hero: 0, opp: 0 };
   for (const p of ['hero', 'opp']) {
-    for (const c of getBattlefield(p)) { delete c.tempPT; delete c.tempKeywords; }
+    for (const c of getBattlefield(p)) { delete c.tempPT; delete c.tempKeywords; delete c.noCombatDamage; }
     for (const c of getZone(p, 'exile')) {
       if (c.playableUntil !== undefined && c.playableUntil < turnIndex()) {
         c.castableFrom = null;
@@ -40108,7 +40414,7 @@ const BASIC_LAND_MANA = {
 const TOKEN_COLORS = {
   'Angel': 'W', 'Bird': 'W', 'Cat': 'W', 'Human': 'W', 'Knight': 'W',
   'Soldier': 'W', 'Spirit': 'W', 'Human Soldier': 'W', 'Pegasus': 'W',
-  'Monk': 'W', 'Warrior': 'W', 'Cleric': 'W',
+  'Monk': 'W', 'Samurai': 'W', 'Warrior': 'W', 'Cleric': 'W',
   'Drake': 'U', 'Illusion': 'U', 'Merfolk': 'U', 'Bird Illusion': 'U',
   'Faerie': 'U', 'Squid': 'U',
   'Zombie': 'B', 'Rat': 'B', 'Bat': 'B', 'Insect': 'B',
@@ -40222,10 +40528,6 @@ function getActionsForCard(card, player, zone) {
       }
       actions.push({ label: `Transform: ${getOtherFace(card.name)}`, fn: () => transformPermanent(card, player) });
     }
-    const listed = !card.morphed && lookupCard(ACTIVATED_ABILITIES, card.name);
-    if (listed) {
-      actions.unshift({ label: `✦ ${listed.label}`, fn: () => activateListedAbility(card, player, listed), warn: !!listed.tap && card.tapped });
-    }
     actions.push({ label: 'Sacrifice', fn: () => sacrificeCard(card, player) });
     actions.push({ label: 'Destroy', fn: () => destroyCard(card, player) });
     actions.push({ label: 'Exile', fn: () => exileCard(card, player) });
@@ -40309,6 +40611,8 @@ function getActionsForCard(card, player, zone) {
       actions.push({ label: 'Attach to...', fn: () => attachEnchantment(card, player) });
     }
   }
+
+  actions.unshift(...abilityMenuActions(card, player, zone));
 
   // Rating actions — available in any zone
   const ratingOptions = [
@@ -40414,6 +40718,8 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
     delete card.tempKeywords;
     delete card.linkedExile;
     delete card.decayed;
+    delete card.activatedOn;
+    delete card.noCombatDamage;
     if (unearthExile) {
       if (card.isToken) return;
       getZone(fromPlayer, 'exile').push(card);
@@ -41000,7 +41306,7 @@ document.addEventListener('keydown', function(e) {
 
 // Remember combat damage on a creature until end of turn, like damage from spells
 function markCombatDamage(card, amount) {
-  if (amount > 0) card.damage = (card.damage || 0) + amount;
+  if (amount > 0 && !card.noCombatDamage) card.damage = (card.damage || 0) + amount;
 }
 
 // Damage from an attacker blocked by several creatures. blockers: [{ card, pt }], dying: the
@@ -41185,7 +41491,7 @@ function dealCombatDamage() {
 
   // --- Move dead creatures to graveyard ---
   // Each creature once, even if it fought twice, so umbra armor saves it from the whole combat
-  const deaths = [...new Map(lethal.map(d => [d.card.id, d])).values()];
+  const deaths = [...new Map(lethal.filter(d => !d.card.noCombatDamage).map(d => [d.card.id, d])).values()];
   if (deaths.length > 0) {
     // Confirm deaths with user (they may want to adjust for pump spells, etc.)
     const deathList = deaths.map(d => `${d.card.name} (${d.player === 'hero' ? 'Hero' : 'Opp'})`).join('\n');
@@ -41295,7 +41601,11 @@ function advancePhase(doRender = true) {
   // Untap step — untap all permanents for active player, then upkeep triggers
   if (state.phase === 'uk') {
     const bf = state.activePlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-    bf.forEach(c => c.tapped = false);
+    bf.forEach(c => {
+      if (c.tapped && c.counters && c.counters.stun) { // a stun counter comes off instead
+        if (--c.counters.stun === 0) delete c.counters.stun;
+      } else c.tapped = false;
+    });
     checkSpecificTriggers('upkeep', state.activePlayer);
     onUpkeep(state.activePlayer);
   }
@@ -43216,7 +43526,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     'Elf', 'Faerie', 'Illusion', 'Merfolk', 'Rat',
     'Sliver', 'Snake', 'Wolf', 'Wurm', 'Construct',
     'Golem', 'Powerstone', 'Incubator', 'Robot',
-    'Cat Zombie', 'Human Soldier', 'Eldrazi Spawn', 'Bird Illusion', 'Villain',
+    'Cat Zombie', 'Human Soldier', 'Eldrazi Spawn', 'Bird Illusion', 'Villain', 'Samurai',
   ]);
   // Also add "X Token" forms and any token names from the deck lists
   for (const n of [...TOKEN_NAMES]) TOKEN_NAMES.add(n + ' Token');
@@ -43357,7 +43667,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/^\w+ pays \{/)) return;                            // "Opp pays {2} for X"
   if (a.match(/ (is gone|is no longer (on the stack|in the graveyard))$|: no effect on /)) return; // target vanished
   if (a.match(/ gets? [+-]\d|is indestructible$|: no creature to sacrifice$/)) return;
-  if (a.match(/ activated \(/)) return;                          // "X activated (sacrificed Y) @ Z"
+  if (a.match(/ activated (\(|@ )/)) return;                      // "X activated (sacrificed Y) @ Z"
   if (a.match(/ deals \d+ damage/)) return;                      // "Lightning Bolt deals 3 damage to X"
   if (a.match(/ lifelink$/)) return;                             // "Sacred Cat lifelink (HL+1)", "X gains deathtouch and lifelink"
   if (a.match(/library empty/i)) return;                         // "X: library empty, nothing milled"

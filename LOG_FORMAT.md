@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 7 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `c641da1ce2e4` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `56324c1c152e` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -315,8 +315,10 @@ Trigger names appear in the log followed by ` resolves`.
 
 ```
  [tapped]
+${card.morphed ? 'Morph' : card.name} gets +${p}/+${t}
 ${card.name} +${n} +1/+1 (${card.counters['+1/+1']} total)
 ${card.name} +1 ${type} (${total} total)
+${card.name} +1 stun (${card.counters.stun} total)
 ${card.name} -1 ${type}${note}
 ${card.name} @ ${stackItem.target.name}
 ${card.name} [put into play]
@@ -332,6 +334,7 @@ ${card.name} returns to battlefield
 ${card.name} returns to battlefield from exile
 ${card.name} returns to hand
 ${card.name} to ${position} of library
+${card.name} to bottom of library
 ${card.name} to GY from exile
 ${card.name} transforms into ${other}
 ${card.name}${card.tapped ? ' [tapped]' : ''} [put into play]
@@ -351,6 +354,7 @@ ${displayName} attacks
 ${effectName} mills ${milled.length}: ${milledNames}
 ${effectName} picks ${picked.name}
 ${effectName}: library empty, nothing milled
+${equipment.name} enchants ${host.morphed ? 'Morph' : host.name}
 ${item.cardObj.name} enchants ${item.target.name}
 ${item.cardObj.name}: ${item.target.name} is no longer in the graveyard
 ${item.cardObj.name}: ${ref.name} is gone
@@ -360,7 +364,9 @@ ${item.name} effect error
 ${item.name} fizzles
 ${item.name} resolves
 ${item.name} resolves (no discard)
+${item.sourceCardName} is gone
 ${item.sourceCardName}: ${item.target.name} is gone
+${item.sourceCardName}: ${ref.name} is gone
 ${item.sourceCardName}: no exiled card to return
 ${names.join(', ')} attack
 ${name} is indestructible
@@ -370,6 +376,7 @@ ${name} to hand
 ${name}: ${ref.name} is gone
 ${name}: no effect on ${ref.name}
 ${ninjaName} [put into play], ${returnedName} returns to hand
+${paymentName} returns to hand
 ${pick.card.name} returns to hand
 ${pick.card.name} to top of library
 ${picked.name} [put into play]
@@ -398,6 +405,8 @@ ${who} pays ${cost} for ${item.target.name}
 [Resumed from log at Turn ${rs.turn}]
 all ${sourceLabel} (${count}) to ${destLabel}
 all ${sourceLabel} (${count}) to library, shuffle
+all graveyard (${cards.length}) to exile
+all graveyard (${cards.length}) to library, shuffle
 becomes the monarch
 Black Mage's Rod enchants Hero Token
 Block ${attackerName} with ${displayName}
@@ -408,14 +417,19 @@ cascade ${hit ? `hits ${hit}` : 'misses'}${exiled.length ? ` (past ${exiled.join
 Ceti Eel gets ${eligibleCount} +1/+1 counter${eligibleCount !== 1 ? 's' : ''} (${eligibleCount} artifacts/creatures in GY)
 Ceti Eel mills ${milled.join(', ')}
 co: skipped
+combat damage to and by Deftblade Elite is prevented this turn
 Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})
 copies: ${item.copies} (${item.spell})
 creates a ${t} token
 creates a 0/1 Eldrazi Spawn token
+creates a 2/2 Robot token
+creates a 2/2 Samurai token
 creates a 2/2 Zombie token
 creates a Blood token
+creates a Sacred Cat token
 creates a Treasure token
 creatures get +1/+0 and haste (Goblin Bushwhacker)
+creatures get haste (Bitter Reunion)
 Cut Down: no effect on ${item.target.name}
 Cycle ${card.name}
 discard ${back.name}
@@ -444,6 +458,7 @@ Late to Dinner creates a Food token
 Lembas no longer in graveyard
 Lotleth Giant deals ${creatureCount} damage (${creatureCount} creatures in GY)
 Lotleth Giant: no creatures in graveyard
+Magitek Infantry [put into play]
 Malevolent Rumble creates a 0/1 Eldrazi Spawn token
 Match: ${m.format === 'bo3' ? 'Bo3' : 'Bo1'} | M${m.number} G${m.game} | ${m.heroWins}-${m.oppWins} | ${m.sideboarded ? 'post-board' : 'pre-board'}
 Monarch draw ${drawn.name}
@@ -453,6 +468,7 @@ Natural Recovery: ${picked.name} returned to hand
 next combat skipped (${playerLabel(opponentOf(player))})
 Ninja of the Deep Hours: draw ${c.name}
 no card to draw (${source})
+no creature cards in graveyard to return
 No land cards in graveyard to return
 Notes: ${notes}
 O.Hand: ${formatHandList(state.oppHand)}
@@ -481,6 +497,7 @@ SB_O: ${oppSwaps}
 search, ${cardName}
 search, ${cardName} ${destLabel}
 search, ${picked ? `${picked.name} to hand` : 'no card taken'}, shuffle library
+search, no card taken
 SEED_H: ${state.heroSeedOrder.join('|')}
 SEED_O: ${state.oppSeedOrder.join('|')}
 shuffle ${card.name} into library
