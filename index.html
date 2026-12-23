@@ -36398,6 +36398,7 @@ function enterTargetingMode(label, callback, showAnnotation = false, opts = {}) 
 
 function exitTargetingMode() {
   targetingMode = null;
+  if (triggerTargetQueue.length) setTimeout(startNextTriggerTargets, 0); // may have waited for this picker
   document.getElementById('targeting-banner').classList.add('hidden');
   document.body.classList.remove('targeting-active');
 }
@@ -37008,6 +37009,11 @@ function inferSubzone(name) {
 function pushTrigger(name, player, extra = {}) {
   const item = { id: state.nextId++, name, player, isCard: false, cardObj: null, ...extra };
   state.stack.push(item);
+  if (getTriggerSteps(item).some(step => step.onStack)) {
+    item.awaitingTargets = true;
+    triggerTargetQueue.push(item.id);
+    setTimeout(startNextTriggerTargets, 0); // after the action that caused the trigger has finished
+  }
   return item;
 }
 
@@ -39758,11 +39764,14 @@ function takeInitiative(player) {
 //  TRIGGERS WITH TARGETS
 // ============================================================
 // A trigger entry may have targets(player, item): an array of steps, each
-//   { label, zones?, legal(card, owner), optional?, player? }
+//   { label, zones?, legal(card, owner), optional?, player?, onStack? }
 // or a function of the picks so far that returns a step (or null to skip it).
 // zones defaults to the battlefield; player: true asks for a player instead.
 // Clicking Resolve asks for each pick, then the trigger resolves with them.
 // Cancel leaves the trigger on the stack.
+// onStack: true marks a real target, asked for as soon as the trigger goes on the
+// stack. These steps come first and pick cards. The trigger fizzles if all its
+// targets are gone when it resolves. Other steps are choices made on resolution.
 function legalTriggerPicks(step) {
   const picks = [];
   for (const player of ['hero', 'opp']) {
@@ -39809,12 +39818,51 @@ function getTriggerHandler(item) {
   return null;
 }
 
+function getTriggerSteps(item) {
+  const handler = getTriggerHandler(item);
+  return handler && handler.targets ? handler.targets(item.player, item) : [];
+}
+
+// Triggers that just went on the stack and still need their targets (stack item ids)
+let triggerTargetQueue = [];
+
+function startNextTriggerTargets() {
+  if (targetingMode || triggerTargetQueue.length === 0) return;
+  const item = state.stack.find(s => s.id === triggerTargetQueue[0]);
+  triggerTargetQueue.shift();
+  if (item && item.awaitingTargets) chooseStackTargets(item);
+  else startNextTriggerTargets();
+}
+
+// Ask for a trigger's targets and store them on its stack item. Right after the trigger
+// goes on the stack this belongs to the action that caused it, so undo takes back both.
+// If the picker is cancelled, the button on the stack item asks again, as its own undo step.
+function chooseStackTargets(item, ownUndoStep = false) {
+  const steps = getTriggerSteps(item).filter(step => step.onStack);
+  chooseTriggerPicks(steps, picks => {
+    if (state.stack.includes(item)) {
+      if (ownUndoStep) saveSnapshot();
+      delete item.awaitingTargets;
+      item.targets = picks.map(p => p && makeTargetRef(p.player, p.card, p.zone));
+      renderGame();
+    }
+    startNextMadnessCast(); // may have waited for this picker
+  });
+}
+
 // Resolve button for triggers. Everything the trigger does is one undo step.
 function resolveTrigger(id) {
   const item = state.stack.find(s => s.id === id);
   if (!item) return;
-  const handler = getTriggerHandler(item);
-  const steps = handler && handler.targets ? handler.targets(item.player, item) : [];
+  if (item.awaitingTargets) { chooseStackTargets(item, true); return; }
+  const steps = getTriggerSteps(item);
+  // Targets chosen earlier that are still legal
+  const targets = steps.filter(step => step.onStack).map((step, i) => {
+    const ref = (item.targets || [])[i];
+    const card = getTargetCard(ref);
+    return card && step.legal(card, ref.player) ? { card, player: ref.player, zone: ref.zone } : null;
+  });
+  if ((item.targets || []).some(Boolean) && !targets.some(Boolean)) { fizzleStackItem(id); return; }
   chooseTriggerPicks(steps, picks => {
     if (!state.stack.includes(item)) return;
     saveSnapshot();
@@ -39825,7 +39873,7 @@ function resolveTrigger(id) {
     } finally {
       snapshotsPaused = false;
     }
-  });
+  }, targets);
 }
 
 // ============================================================
@@ -40277,9 +40325,9 @@ Object.assign(ETB_AUTO_EFFECTS, {
   } },
   'Masked Vandal': {
     targets: player => [
-      { label: 'Masked Vandal: exile an artifact or enchantment', optional: true,
+      { label: 'Masked Vandal: target an artifact or enchantment', onStack: true,
         legal: (card, owner) => owner !== player && (isArtifactCard(card) || isEnchantmentName(card.name)) },
-      ([target]) => target && { label: 'Masked Vandal: exile a creature card from your graveyard', optional: true, zones: ['graveyard'],
+      ([target]) => target && { label: `Masked Vandal: exile a creature card from your graveyard to exile ${target.card.name}`, optional: true, zones: ['graveyard'],
         legal: (card, owner) => owner === player && getCardType(card.name) === 'Creature' },
     ],
     onResolve: (player, item, [target, cost]) => {
@@ -41785,7 +41833,8 @@ function renderStack() {
 
     const name = document.createElement('span');
     name.className = 'stack-item-name';
-    name.textContent = item.name;
+    const triggerTargets = item.isCard || item.ability ? [] : (item.targets || []).filter(Boolean);
+    name.textContent = item.name + (triggerTargets.length ? ` @ ${triggerTargets.map(t => t.name).join(' and ')}` : '');
     div.appendChild(name);
 
     if (item.isCard) {
@@ -41822,7 +41871,7 @@ function renderStack() {
     } else {
       const resolveBtn = document.createElement('button');
       resolveBtn.className = 'lib-btn';
-      resolveBtn.textContent = 'Resolve';
+      resolveBtn.textContent = item.awaitingTargets ? 'Choose Target' : 'Resolve';
       resolveBtn.onclick = e => {
         e.stopPropagation(); // resolving can open the target picker, and this click isn't a target
         resolveTrigger(item.id);
@@ -42982,6 +43031,7 @@ function undoAction() {
   if (snapshots.length === 0) return;
   exitTargetingMode(); // the picker refers to the state being undone
   madnessQueue = [];
+  triggerTargetQueue = [];
   Object.assign(state, snapshots.pop());
   renderGame();
 }
@@ -43148,6 +43198,7 @@ function resetGameState() {
   exitTargetingMode();
   closeMenu();
   madnessQueue = [];
+  triggerTargetQueue = [];
   lastRepeatFn = null;
 
   Object.assign(state, {
