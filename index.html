@@ -251,6 +251,81 @@ body {
 .mull-btn.mull { background: var(--gold); color: #111; }
 .mull-btn:hover { opacity: 0.85; }
 
+/* SIDEBOARD SCREEN */
+#sideboard-screen {
+  display: none;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 30px 20px;
+}
+
+#sideboard-screen h1 {
+  text-align: center;
+  color: var(--accent);
+  margin-bottom: 8px;
+  font-size: 22px;
+}
+
+.match-status {
+  text-align: center;
+  color: var(--gold);
+  font-size: 13px;
+  margin-bottom: 20px;
+}
+
+.sb-lists {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.sb-list-title {
+  font-size: 12px;
+  color: var(--gold);
+  margin-bottom: 6px;
+}
+
+.sb-card {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  margin-bottom: 4px;
+  background: var(--card-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-card:hover { filter: brightness(1.3); }
+.sb-card .sb-name { flex: 1; }
+.sb-card .sb-diff.in { color: var(--green); }
+.sb-card .sb-diff.out { color: var(--accent); }
+.sb-empty { font-size: 12px; color: var(--text-dim); }
+
+.sb-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sb-footer.short { color: var(--accent); }
+
+.between-games-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 20px;
+}
+
 /* GAME SCREEN */
 #game-screen {
   display: none;
@@ -583,19 +658,19 @@ body {
 .attached-enchantments { display: flex; flex-wrap: wrap; gap: 2px; padding-left: 4px; }
 .card.attached-enchantment { font-size: 10px; padding: 2px 6px; opacity: 0.9; border-style: dashed; }
 /* Card color identity borders */
-.card.color-land, .mull-card.color-land { background: rgba(100,65,30,0.35);  border-color: rgba(150,105,55,0.6);  color: #c8a878; }
-.card.land-basic-W, .mull-card.land-basic-W { border-color: rgba(240,230,190,0.85); }
-.card.land-basic-U, .mull-card.land-basic-U { border-color: rgba(70,130,240,0.85); }
-.card.land-basic-B, .mull-card.land-basic-B { border-color: rgba(130,90,170,0.85); }
-.card.land-basic-R, .mull-card.land-basic-R { border-color: rgba(240,90,60,0.85); }
-.card.land-basic-G, .mull-card.land-basic-G { border-color: rgba(60,170,90,0.85); }
-.card.color-W,    .mull-card.color-W    { background: rgba(240,235,210,0.15); border-color: rgba(240,230,190,0.6); color: #f0e8c8; }
-.card.color-U,    .mull-card.color-U    { background: rgba(40,80,170,0.25);   border-color: rgba(70,130,240,0.6);  color: #90b8f0; }
-.card.color-B,    .mull-card.color-B    { background: rgba(50,30,70,0.35);    border-color: rgba(110,70,150,0.6);  color: #b090c8; }
-.card.color-R,    .mull-card.color-R    { background: rgba(170,50,35,0.25);   border-color: rgba(240,90,60,0.6);   color: #f09070; }
-.card.color-G,    .mull-card.color-G    { background: rgba(30,110,55,0.25);   border-color: rgba(60,170,90,0.6);   color: #80c890; }
-.card.color-M,    .mull-card.color-M    { background: rgba(170,140,35,0.25);  border-color: rgba(220,185,55,0.6);  color: #e8c850; }
-.card.color-C,    .mull-card.color-C    { background: rgba(110,110,120,0.25); border-color: rgba(165,165,180,0.6); color: #c8c8d0; }
+.card.color-land, .mull-card.color-land, .sb-card.color-land { background: rgba(100,65,30,0.35);  border-color: rgba(150,105,55,0.6);  color: #c8a878; }
+.card.land-basic-W, .mull-card.land-basic-W, .sb-card.land-basic-W { border-color: rgba(240,230,190,0.85); }
+.card.land-basic-U, .mull-card.land-basic-U, .sb-card.land-basic-U { border-color: rgba(70,130,240,0.85); }
+.card.land-basic-B, .mull-card.land-basic-B, .sb-card.land-basic-B { border-color: rgba(130,90,170,0.85); }
+.card.land-basic-R, .mull-card.land-basic-R, .sb-card.land-basic-R { border-color: rgba(240,90,60,0.85); }
+.card.land-basic-G, .mull-card.land-basic-G, .sb-card.land-basic-G { border-color: rgba(60,170,90,0.85); }
+.card.color-W,    .mull-card.color-W, .sb-card.color-W    { background: rgba(240,235,210,0.15); border-color: rgba(240,230,190,0.6); color: #f0e8c8; }
+.card.color-U,    .mull-card.color-U, .sb-card.color-U    { background: rgba(40,80,170,0.25);   border-color: rgba(70,130,240,0.6);  color: #90b8f0; }
+.card.color-B,    .mull-card.color-B, .sb-card.color-B    { background: rgba(50,30,70,0.35);    border-color: rgba(110,70,150,0.6);  color: #b090c8; }
+.card.color-R,    .mull-card.color-R, .sb-card.color-R    { background: rgba(170,50,35,0.25);   border-color: rgba(240,90,60,0.6);   color: #f09070; }
+.card.color-G,    .mull-card.color-G, .sb-card.color-G    { background: rgba(30,110,55,0.25);   border-color: rgba(60,170,90,0.6);   color: #80c890; }
+.card.color-M,    .mull-card.color-M, .sb-card.color-M    { background: rgba(170,140,35,0.25);  border-color: rgba(220,185,55,0.6);  color: #e8c850; }
+.card.color-C,    .mull-card.color-C, .sb-card.color-C    { background: rgba(110,110,120,0.25); border-color: rgba(165,165,180,0.6); color: #c8c8d0; }
 .counter-badge {
   display: inline-block;
   background: var(--gold);
@@ -1032,7 +1107,7 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
 
   /* Setup screen */
   .setup-row { flex-direction: column; gap: 12px; }
-  #setup-screen { padding: 15px 10px; }
+  #setup-screen, #sideboard-screen { padding: 15px 10px; }
   #setup-screen h1 { font-size: 22px; }
 
   /* Game screen: single column, log becomes overlay */
@@ -34867,6 +34942,18 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 
   <div class="setup-options">
     <h3>Game Options</h3>
+    <label style="font-size:12px;color:var(--text-dim);margin-bottom:4px;display:block;">Match Format</label>
+    <div class="radio-group">
+      <label><input type="radio" name="match-format" value="bo1" checked onchange="updateMatchOptions()"> Best of One</label>
+      <label><input type="radio" name="match-format" value="bo3" onchange="updateMatchOptions()"> Best of Three</label>
+    </div>
+    <div id="bo1-options">
+      <label style="font-size:12px;color:var(--text-dim);margin-bottom:4px;display:block;">Best of One Decks</label>
+      <div class="radio-group">
+        <label><input type="radio" name="bo1-board" value="pre" checked> Game 1</label>
+        <label><input type="radio" name="bo1-board" value="post"> Post-Sideboard</label>
+      </div>
+    </div>
     <label style="font-size:12px;color:var(--text-dim);margin-bottom:4px;display:block;">Play/Draw</label>
     <div class="radio-group">
       <label><input type="radio" name="play-draw" value="OTP" checked> On the Play</label>
@@ -34885,9 +34972,33 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
   </div>
 </div>
 
+<!-- SIDEBOARD SCREEN -->
+<div id="sideboard-screen">
+  <h1>SIDEBOARDING</h1>
+  <p class="match-status" id="sideboard-status"></p>
+  <div class="setup-row">
+    <div class="setup-col hero" id="sb-hero"></div>
+    <div class="setup-col opp" id="sb-opp"></div>
+  </div>
+  <div class="setup-options" id="sb-play-draw">
+    <h3>Next Game</h3>
+    <div class="radio-group">
+      <label><input type="radio" name="sb-play-draw" value="OTP"> Hero on the Play</label>
+      <label><input type="radio" name="sb-play-draw" value="OTD"> Hero on the Draw</label>
+    </div>
+  </div>
+  <button class="start-btn" id="sb-done-btn" onclick="finishSideboarding()">DEAL HANDS</button>
+  <div class="between-games-actions">
+    <button class="file-btn" id="sb-back-btn" onclick="showScreen('setup')">Back to Deck Selection</button>
+    <button class="file-btn undo-result-btn" onclick="undoGameResult()">Undo Game Result</button>
+    <button class="file-btn export-between-btn" onclick="exportLog()">Export Log</button>
+  </div>
+</div>
+
 <!-- MULLIGAN SCREEN -->
 <div id="mulligan-screen">
   <h1 style="text-align:center;color:var(--accent);margin-bottom:20px;font-size:22px;">MULLIGAN PHASE</h1>
+  <p class="match-status hidden" id="mulligan-status"></p>
   
   <div class="mull-player hero" id="mull-hero">
     <h3>Hero Hand</h3>
@@ -34907,6 +35018,11 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <button class="mull-btn mull" onclick="mulliganHand('opp')">Mulligan</button>
     </div>
     <div id="mull-opp-status" style="font-size:12px;color:var(--text-dim);margin-top:5px;"></div>
+  </div>
+
+  <div class="between-games-actions">
+    <button class="file-btn undo-result-btn" onclick="undoGameResult()">Undo Game Result</button>
+    <button class="file-btn export-between-btn" onclick="exportLog()">Export Log</button>
   </div>
 </div>
 
@@ -35142,7 +35258,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <button class="action-btn" onclick="copyExport()">Copy to Clipboard</button>
     <button class="action-btn" onclick="downloadExport()">Download .txt</button>
     <button class="action-btn" onclick="backToGame()">Back to Game</button>
-    <button class="action-btn" onclick="playAgain()">Play Again (G+1)</button>
+    <button class="action-btn" id="btn-play-again" onclick="playAgain()">Play Again (G+1)</button>
     <button class="action-btn" onclick="newGame()">New Game</button>
   </div>
 </div>
@@ -35155,12 +35271,20 @@ let state = {
   // Setup
   heroDeckName: '',
   oppDeckName: '',
-  heroDeckList: [],  // [{name, count}]
+  heroDeckList: [],  // [{name, count}] the main deck for the current game
   oppDeckList: [],
+  heroMainList: [],  // main deck and sideboard as submitted
+  oppMainList: [],
+  heroSideList: [],
+  oppSideList: [],
   heroTokens: [],    // token names from decklist e.g. ['Blood Token', 'Goblin Token']
   oppTokens: [],
   playDraw: 'OTP',
   gameNumber: 1,
+
+  // Match: format 'bo1' or 'bo3'. sideboarded = the current game is played after sideboarding.
+  // firstPlayDraw is the setup choice, used again for game 1 of each new match.
+  match: { format: 'bo1', sideboarded: false, number: 1, game: 1, heroWins: 0, oppWins: 0, firstPlayDraw: 'OTP' },
 
   // Libraries (shuffled arrays of card name strings)
   heroLibrary: [],
@@ -35247,6 +35371,7 @@ const PHASES = ['uk', 'dr', 'm1', 'co', 'm2', 'et'];
 function parseDeckList(text) {
   const lines = text.split('\n');
   const cards = [];
+  const sideboard = [];
   let inLandSection = false;
   let inSideboard = false;
   let inTokenSection = false;
@@ -35255,7 +35380,6 @@ function parseDeckList(text) {
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    // Sideboard section: skip its cards but keep parsing for TOKENS
     if (/^SIDEBOARD/i.test(trimmed)) {
       inLandSection = false;
       inTokenSection = false;
@@ -35307,18 +35431,21 @@ function parseDeckList(text) {
     if (/^(#|\/\/)/.test(trimmed) || /^[A-Za-z][A-Za-z\s]*(\(\d+\))?$/.test(trimmed) && !/^\d/.test(trimmed)) {
       if (!/^\d/.test(trimmed)) { inLandSection = false; }
     }
-    if (!inSideboard) {
-      const match = trimmed.match(/^(\d+)\s+(.+)/);
-      if (match) {
-        const rawName = match[2].trim();
-        // Clean set codes/collector numbers so card name matches CARD_TYPES
-        const cleanName = typeof normalizeCardName === 'function' ? normalizeCardName(rawName) : rawName;
-        cards.push({ name: cleanName || rawName, count: parseInt(match[1]) });
-      }
+    const match = trimmed.match(/^(\d+)\s+(.+)/);
+    if (match) {
+      const rawName = match[2].trim();
+      // Clean set codes/collector numbers so card name matches CARD_TYPES
+      const cleanName = typeof normalizeCardName === 'function' ? normalizeCardName(rawName) : rawName;
+      (inSideboard ? sideboard : cards).push({ name: cleanName || rawName, count: parseInt(match[1]) });
     }
   }
-  cards._tokens = tokens; // attach tokens as metadata
+  cards._tokens = tokens; // attach tokens and sideboard as metadata
+  cards._sideboard = sideboard;
   return cards;
+}
+
+function countCards(list) {
+  return list.reduce((sum, c) => sum + c.count, 0);
 }
 
 function buildLibrary(deckList) {
@@ -35375,12 +35502,15 @@ function cleanDeckName(filename) {
 function applyDeckText(side, text, filename) {
   const list = parseDeckList(text);
   const tokens = list._tokens || [];
-  if (side === 'hero') { state.heroDeckList = list; state.heroTokens = tokens; }
-  else { state.oppDeckList = list; state.oppTokens = tokens; }
-  const total = list.reduce((s, c) => s + c.count, 0);
+  state[side + 'DeckList'] = list;
+  state[side + 'MainList'] = list;
+  state[side + 'SideList'] = list._sideboard;
+  state[side + 'Tokens'] = tokens;
+  const total = countCards(list);
+  const sideTotal = countCards(list._sideboard);
   const tkInfo = tokens.length ? `, ${tokens.length} tokens` : '';
   const status = document.getElementById(side + '-deck-status');
-  status.textContent = `Loaded: ${total} cards, ${list.length} unique${tkInfo}`;
+  status.textContent = `Loaded: ${total} cards, ${list.length} unique, ${sideTotal || 'no'} sideboard${tkInfo}`;
   status.className = 'deck-status loaded';
   if (!document.getElementById(side + '-deck-name').value) {
     document.getElementById(side + '-deck-name').value = cleanDeckName(filename);
@@ -35447,9 +35577,193 @@ async function initDeckLibrary() {
 }
 initDeckLibrary();
 
+function updateMatchOptions() {
+  const format = document.querySelector('input[name="match-format"]:checked').value;
+  document.getElementById('bo1-options').classList.toggle('hidden', format !== 'bo1');
+}
+updateMatchOptions(); // the browser may restore an earlier choice on reload
+
 function checkReady() {
   const ready = state.heroDeckList.length > 0 && state.oppDeckList.length > 0;
   document.getElementById('start-btn').disabled = !ready;
+}
+
+// ============================================================
+//  SCREENS
+// ============================================================
+let currentScreen = 'setup';
+
+function showScreen(name) {
+  for (const s of ['setup', 'sideboard', 'mulligan', 'export']) {
+    document.getElementById(s + '-screen').style.display = s === name ? 'block' : 'none';
+  }
+  document.getElementById('game-screen').classList.toggle('active', name === 'game');
+  currentScreen = name;
+}
+
+// ============================================================
+//  MATCHES / SIDEBOARDING
+// ============================================================
+const WINS_PER_MATCH = 2; // best of three
+
+// State, session log length and undo history from just before the last End Game,
+// kept until the next game starts so that a wrong result can be taken back
+let beforeLastResult = null;
+
+function resetToMainDecks() {
+  state.heroDeckList = state.heroMainList;
+  state.oppDeckList = state.oppMainList;
+}
+
+// Every card in a player's main deck and sideboard, in decklist order:
+// main = copies in the deck now, start = copies in the submitted main deck
+function getDeckPool(player) {
+  const pool = new Map();
+  const add = (list, field) => {
+    for (const { name, count } of list) {
+      if (!pool.has(name)) pool.set(name, { name, total: 0, start: 0, main: 0 });
+      pool.get(name)[field] += count;
+    }
+  };
+  add(state[player + 'MainList'], 'total');
+  add(state[player + 'MainList'], 'start');
+  add(state[player + 'SideList'], 'total');
+  add(state[player + 'DeckList'], 'main');
+  return [...pool.values()];
+}
+
+// Move one copy into (+1) or out of (-1) the main deck
+function swapSideboardCard(player, name, delta) {
+  const pool = getDeckPool(player);
+  pool.find(c => c.name === name).main += delta;
+  state[player + 'DeckList'] = pool.filter(c => c.main > 0).map(c => ({ name: c.name, count: c.main }));
+  renderSideboardScreen();
+}
+
+function resetSideboarding(player) {
+  state[player + 'DeckList'] = state[player + 'MainList'];
+  renderSideboardScreen();
+}
+
+// Swaps against the submitted deck, for the log: "+2 Ancient Grudge|-2 Rancor"
+function formatSideboardSwaps(player) {
+  const signed = getDeckPool(player).map(c => ({ name: c.name, diff: c.main - c.start }));
+  return [
+    ...signed.filter(c => c.diff > 0).map(c => `+${c.diff} ${c.name}`),
+    ...signed.filter(c => c.diff < 0).map(c => `${c.diff} ${c.name}`),
+  ].join('|');
+}
+
+function matchStatusText() {
+  const m = state.match;
+  if (m.format === 'bo3') return `Best of three, match ${m.number}, game ${m.game}. Hero ${m.heroWins}, Opponent ${m.oppWins}.`;
+  return m.sideboarded ? 'Best of one, post-sideboard.' : '';
+}
+
+function updateBetweenGamesButtons() {
+  document.querySelectorAll('.undo-result-btn').forEach(b => b.classList.toggle('hidden', !beforeLastResult));
+  document.querySelectorAll('.export-between-btn').forEach(b => b.classList.toggle('hidden', sessionLog.length === 0));
+}
+
+function showSideboardScreen() {
+  const betweenGames = state.match.format === 'bo3';
+  document.getElementById('sideboard-status').textContent = matchStatusText();
+  document.getElementById('sb-play-draw').classList.toggle('hidden', !betweenGames);
+  document.querySelector(`input[name="sb-play-draw"][value="${state.playDraw}"]`).checked = true;
+  document.getElementById('sb-back-btn').classList.toggle('hidden', betweenGames);
+  updateBetweenGamesButtons();
+  renderSideboardScreen();
+  showScreen('sideboard');
+  window.scrollTo(0, 0);
+}
+
+function renderSideboardScreen() {
+  let ready = true;
+  for (const player of ['hero', 'opp']) {
+    const pool = getDeckPool(player);
+    const mainCount = countCards(state[player + 'DeckList']);
+    const minimum = Math.min(60, countCards(state[player + 'MainList']));
+    const short = mainCount < minimum;
+    if (short) ready = false;
+
+    const col = document.getElementById('sb-' + player);
+    col.innerHTML = `
+      <h3>${player === 'hero' ? 'Hero' : 'Opponent'}: ${escHtml(state[player + 'DeckName'])}</h3>
+      <div class="sb-lists">
+        <div class="sb-main"><div class="sb-list-title">Main deck (${mainCount})</div></div>
+        <div class="sb-side"><div class="sb-list-title">Sideboard (${pool.reduce((sum, c) => sum + c.total - c.main, 0)})</div></div>
+      </div>
+      <div class="sb-footer${short ? ' short' : ''}">
+        <span>${short ? `Main deck needs at least ${minimum} cards` : 'Click a card to move one copy'}</span>
+        <button class="file-btn">Reset Deck</button>
+      </div>`;
+    col.querySelector('.sb-footer button').onclick = () => resetSideboarding(player);
+
+    const addRow = (selector, card, count, diff, delta) => {
+      const row = document.createElement('button');
+      const color = getCardColorClass(card.name, null);
+      row.className = 'sb-card' + (color ? ' ' + color : '');
+      row.innerHTML = `<span>${count}</span><span class="sb-name">${escHtml(card.name)}</span>`
+        + (diff ? `<span class="sb-diff ${diff > 0 ? 'in' : 'out'}">${diff > 0 ? '+' : ''}${diff}</span>` : '');
+      row.onclick = () => swapSideboardCard(player, card.name, delta);
+      col.querySelector(selector).appendChild(row);
+    };
+    for (const card of pool) {
+      const diff = card.main - card.start;
+      if (card.main > 0) addRow('.sb-main', card, card.main, diff, -1);
+      if (card.total > card.main) addRow('.sb-side', card, card.total - card.main, -diff, 1);
+    }
+    if (pool.every(c => c.total === c.main)) {
+      col.querySelector('.sb-side').insertAdjacentHTML('beforeend',
+        `<div class="sb-empty">${state[player + 'SideList'].length ? 'Empty' : 'This decklist has no sideboard'}</div>`);
+    }
+  }
+  document.getElementById('sb-done-btn').disabled = !ready;
+}
+
+function finishSideboarding() {
+  if (state.match.format === 'bo3') {
+    state.playDraw = document.querySelector('input[name="sb-play-draw"]:checked').value;
+  }
+  dealHands();
+}
+
+// After End Game: score the game and go to the next one. winner is 'hero', 'opp' or null (draw).
+function advanceMatch(winner) {
+  const m = state.match;
+  resetGameState();
+
+  if (m.format === 'bo1') {
+    m.number++;
+    dealHands();
+    return;
+  }
+
+  if (winner) m[winner + 'Wins']++;
+  if (winner && m[winner + 'Wins'] >= WINS_PER_MATCH) {
+    const notice = `${winner === 'hero' ? 'Hero' : 'Opponent'} won match ${m.number}, ${Math.max(m.heroWins, m.oppWins)}-${Math.min(m.heroWins, m.oppWins)}. Both decks are back to their main boards.`;
+    Object.assign(m, { number: m.number + 1, game: 1, heroWins: 0, oppWins: 0, sideboarded: false });
+    state.playDraw = m.firstPlayDraw;
+    resetToMainDecks();
+    dealHands(notice);
+    return;
+  }
+
+  m.game++;
+  m.sideboarded = true;
+  // The loser normally chooses to play first; the sideboard screen can change it
+  if (winner) state.playDraw = winner === 'hero' ? 'OTD' : 'OTP';
+  showSideboardScreen();
+}
+
+function undoGameResult() {
+  if (!beforeLastResult) return;
+  Object.assign(state, beforeLastResult.state);
+  snapshots = beforeLastResult.snapshots;
+  sessionLog.length = beforeLastResult.sessionLogLength;
+  beforeLastResult = null;
+  showScreen('game');
+  renderGame();
 }
 
 // ============================================================
@@ -35461,24 +35775,38 @@ function startGame() {
   state.playDraw = document.querySelector('input[name="play-draw"]:checked').value;
   state.gameNumber = parseInt(document.getElementById('game-number').value) || 1;
 
-  state.heroLibrary = buildLibrary(state.heroDeckList);
-  state.oppLibrary = buildLibrary(state.oppDeckList);
+  const format = document.querySelector('input[name="match-format"]:checked').value;
+  const sideboardFirst = format === 'bo1' && document.querySelector('input[name="bo1-board"]:checked').value === 'post';
+  state.match = {
+    format, sideboarded: sideboardFirst, number: 1, game: 1,
+    heroWins: 0, oppWins: 0, firstPlayDraw: state.playDraw,
+  };
+  resetToMainDecks();
 
+  if (sideboardFirst) showSideboardScreen();
+  else dealHands();
+}
+
+// Shuffle both decks, deal 7 to each and open the mulligan screen
+function dealHands(notice = '') {
   // Fetch P/T data from Scryfall (async, non-blocking)
   prefetchDeckPT().then(() => renderGame()).catch(() => {});
 
-  // Deal 7 to each
-  state.heroHand = state.heroLibrary.splice(0, 7).map(makeCard);
-  state.oppHand = state.oppLibrary.splice(0, 7).map(makeCard);
+  for (const p of ['hero', 'opp']) {
+    state[p + 'Library'] = buildLibrary(state[p + 'DeckList']);
+    state[p + 'Hand'] = state[p + 'Library'].splice(0, 7).map(makeCard);
+    state[p + 'Mulls'] = 0;
+    state[p + 'Kept'] = false;
+    // Re-enable mulligan buttons and reset status text that may have been locked in a prior game
+    document.getElementById(`mull-${p}`).querySelectorAll('.mull-btn').forEach(b => b.disabled = false);
+    document.getElementById(`mull-${p}-status`).style.color = '';
+  }
 
-  state.heroMulls = 0;
-  state.oppMulls = 0;
-  state.heroKept = false;
-  state.oppKept = false;
-
-  document.getElementById('setup-screen').style.display = 'none';
-  document.getElementById('mulligan-screen').classList.remove('hidden');
-  document.getElementById('mulligan-screen').style.display = 'block';
+  const status = document.getElementById('mulligan-status');
+  status.textContent = [notice, matchStatusText()].filter(Boolean).join(' ');
+  status.classList.toggle('hidden', !status.textContent);
+  updateBetweenGamesButtons();
+  showScreen('mulligan');
   renderMulliganHands();
 }
 
@@ -35540,6 +35868,7 @@ function keepHand(player) {
 }
 
 function beginGame() {
+  beforeLastResult = null;
   state.gameStarted = true;
   state.heroLife = 20;
   state.oppLife = 20;
@@ -35563,6 +35892,14 @@ function beginGame() {
   // Generate header log
   const today = new Date().toISOString().split('T')[0];
   addLogLine(`G${state.gameNumber} | vs ${state.oppDeckName} | ${today} | ${state.playDraw} | W/L`);
+  const m = state.match;
+  if (m.format === 'bo3' || m.sideboarded) {
+    addLogLine(`Match: ${m.format === 'bo3' ? 'Bo3' : 'Bo1'} | M${m.number} G${m.game} | ${m.heroWins}-${m.oppWins} | ${m.sideboarded ? 'post-board' : 'pre-board'}`);
+    const heroSwaps = formatSideboardSwaps('hero');
+    const oppSwaps = formatSideboardSwaps('opp');
+    if (heroSwaps) addLogLine(`SB_H: ${heroSwaps}`);
+    if (oppSwaps) addLogLine(`SB_O: ${oppSwaps}`);
+  }
   addLogLine('--0--');
   addLogLine(`Mull?: ${state.heroMulls}`);
   addLogLine(`Hand: ${formatHandList(state.heroHand)}`);
@@ -35589,8 +35926,7 @@ function beginGame() {
     addLogLine('uk: ');
   }
 
-  document.getElementById('mulligan-screen').style.display = 'none';
-  document.getElementById('game-screen').classList.add('active');
+  showScreen('game');
   initMobileToggle();
   renderGame();
 }
@@ -41948,19 +42284,28 @@ function endGame() {
   const result = prompt('Game result?\n1 = Hero wins (Opp concedes)\n2 = Hero loses (Hero concedes)\n3 = Custom');
   if (!result) return;
 
+  const beforeResult = {
+    state: JSON.parse(JSON.stringify(state)), snapshots, sessionLogLength: sessionLog.length,
+  };
+  let winner = null;
   let endLine = '';
   const endTurn = state.activePlayer === 'opp' ? state.turn + 1 : state.turn;
   if (result === '1') {
     endLine = `End: Opp concedes T${endTurn}.`;
-    // Update header W/L
-    state.log[0] = state.log[0].replace('W/L', 'W');
+    winner = 'hero';
   } else if (result === '2') {
     endLine = `End: Hero concedes T${endTurn}.`;
-    state.log[0] = state.log[0].replace('W/L', 'L');
+    winner = 'opp';
   } else {
     const custom = prompt('Enter End line:');
     if (custom) endLine = custom;
+    if (state.match.format === 'bo3') {
+      const who = prompt('Who won this game, for the match score?\n1 = Hero\n2 = Opponent\n3 = Nobody (draw)');
+      winner = { 1: 'hero', 2: 'opp' }[who] || null;
+    }
   }
+  // Update header W/L
+  if (winner) state.log[0] = state.log[0].replace('W/L', winner === 'hero' ? 'W' : 'L');
 
   if (endLine) {
     addLogLine('');
@@ -42006,8 +42351,15 @@ function endGame() {
   sessionLog.push(...state.log);
   sessionLog.push('');  // blank line between games
 
-  renderGame();
+  if (state.match.format === 'bo3' || state.match.sideboarded) {
+    beforeLastResult = beforeResult;
+    advanceMatch(winner);
+  } else {
+    renderGame();
+  }
 }
+
+let exportReturnScreen = 'game';
 
 function exportLog() {
   // Combine session log (finished games) with current game log
@@ -42019,16 +42371,21 @@ function exportLog() {
   const output = allLines.join('\n');
   document.getElementById('export-output').value = output;
   // Show game count in export header
-  const finishedCount = sessionLog.filter(l => l.startsWith('G')).length;
-  const currentEnded = state.log.some(l => l.startsWith('====='));
-  const totalGames = finishedCount + (currentEnded ? 0 : (state.log.length > 0 ? 1 : 0));
+  const totalGames = getLoggedGameNumbers(output).length;
   const headerEl = document.querySelector('#export-screen h2');
   headerEl.textContent = totalGames > 1
     ? `Session Log Export (${totalGames} games)`
     : 'Session Log Export';
 
-  document.getElementById('game-screen').classList.remove('active');
-  document.getElementById('export-screen').style.display = 'block';
+  // Between games the next one is already set up, so there is nothing to replay
+  exportReturnScreen = currentScreen;
+  document.getElementById('btn-play-again').classList.toggle('hidden', currentScreen !== 'game');
+  showScreen('export');
+}
+
+// Game numbers from the header lines of an exported log
+function getLoggedGameNumbers(text) {
+  return [...text.matchAll(/^G(\d+) \| vs /gm)].map(m => parseInt(m[1]));
 }
 
 function copyExport() {
@@ -42041,8 +42398,10 @@ function copyExport() {
 function downloadExport() {
   const text = document.getElementById('export-output').value;
   const today = new Date().toISOString().split('T')[0];
-  const firstGame = state.gameNumber - (sessionLog.length > 0 ? sessionLog.filter(l => l.startsWith('G')).length : 0);
-  const gameLabel = firstGame < state.gameNumber ? `G${firstGame}-${state.gameNumber}` : `G${state.gameNumber}`;
+  const numbers = getLoggedGameNumbers(text);
+  const firstGame = numbers[0] || state.gameNumber;
+  const lastGame = numbers[numbers.length - 1] || state.gameNumber;
+  const gameLabel = firstGame < lastGame ? `G${firstGame}-${lastGame}` : `G${lastGame}`;
   const filename = `session_${state.playDraw}-${state.oppDeckName}-${gameLabel}.txt`;
   const blob = new Blob([text], { type: 'text/plain' });
   const a = document.createElement('a');
@@ -42052,8 +42411,7 @@ function downloadExport() {
 }
 
 function backToGame() {
-  document.getElementById('export-screen').style.display = 'none';
-  document.getElementById('game-screen').classList.add('active');
+  showScreen(exportReturnScreen);
 }
 
 function newGame() {
@@ -42068,19 +42426,19 @@ function playAgain() {
     sessionLog.push('');  // blank line between games
   }
 
-  // Preserve deck config and increment game number
-  const heroDeckList = state.heroDeckList;
-  const oppDeckList = state.oppDeckList;
-  const heroDeckName = state.heroDeckName;
-  const oppDeckName = state.oppDeckName;
-  const heroTokens = state.heroTokens;
-  const oppTokens = state.oppTokens;
-  const playDraw = state.playDraw;
-  const gameNumber = state.gameNumber + 1;
+  resetGameState();
+  dealHands();
+}
 
-  // Reset all game state, keeping deck config
+// Clear the finished game and move to the next game number, keeping decks and match score
+function resetGameState() {
+  exitTargetingMode();
+  closeMenu();
+  madnessQueue = [];
+  lastRepeatFn = null;
+
   Object.assign(state, {
-    heroDeckList, oppDeckList, heroDeckName, oppDeckName, heroTokens, oppTokens, playDraw, gameNumber,
+    gameNumber: state.gameNumber + 1,
     heroLibrary: [], oppLibrary: [],
     heroHand: [], oppHand: [],
     heroBattlefield: [], oppBattlefield: [],
@@ -42103,25 +42461,6 @@ function playAgain() {
     log: [], nextId: 1,
   });
   snapshots = [];
-
-  // Rebuild libraries (seed order set in beginGame after mulligans)
-  state.heroLibrary = buildLibrary(state.heroDeckList);
-  state.oppLibrary = buildLibrary(state.oppDeckList);
-  state.heroHand = state.heroLibrary.splice(0, 7).map(makeCard);
-  state.oppHand = state.oppLibrary.splice(0, 7).map(makeCard);
-
-  document.getElementById('export-screen').style.display = 'none';
-  document.getElementById('game-screen').classList.remove('active');
-  // Re-enable mulligan buttons and reset status text that may have been locked in a prior game
-  ['hero', 'opp'].forEach(p => {
-    document.getElementById(`mull-${p}`).querySelectorAll('.mull-btn').forEach(b => b.disabled = false);
-    const s = document.getElementById(`mull-${p}-status`);
-    s.textContent = '';
-    s.style.color = '';
-  });
-  document.getElementById('mulligan-screen').classList.remove('hidden');
-  document.getElementById('mulligan-screen').style.display = 'block';
-  renderMulliganHands();
 }
 
 // ============================================================
@@ -42147,9 +42486,7 @@ function loadSavedGame() {
       try {
         const loaded = JSON.parse(ev.target.result);
         Object.assign(state, loaded);
-        document.getElementById('setup-screen').style.display = 'none';
-        document.getElementById('mulligan-screen').style.display = 'none';
-        document.getElementById('game-screen').classList.add('active');
+        showScreen('game');
         initMobileToggle();
         renderGame();
       } catch (e) {
@@ -42459,6 +42796,7 @@ function loadResumedState() {
   state.log = [];
   const today = new Date().toISOString().split('T')[0];
   addLogLine(`G${state.gameNumber} | vs ${state.oppDeckName} | ${today} | ${state.playDraw} | W/L`);
+  for (const line of rs.matchLines) addLogLine(line);
   addLogLine(`[Resumed from log at Turn ${rs.turn}]`);
   // Carry seed order into resumed log for future replays
   if (state.heroSeedOrder.length > 0) {
@@ -42471,9 +42809,7 @@ function loadResumedState() {
   addLogLine('uk: ');
 
   closeResumeModal();
-  document.getElementById('setup-screen').style.display = 'none';
-  document.getElementById('mulligan-screen').style.display = 'none';
-  document.getElementById('game-screen').classList.add('active');
+  showScreen('game');
   initMobileToggle();
   renderGame();
 }
@@ -42490,6 +42826,7 @@ function parseLogGame(text) {
     header: '', matchup: '', oppDeckName: '', playDraw: 'OTP', gameNumber: 1,
     heroMulls: 0, oppMulls: 0, heroHand: [], oppHand: [],
     heroSeedOrder: [], oppSeedOrder: [],
+    matchLines: [], // Match:, SB_H: and SB_O: lines, copied as they are
     events: [], maxTurn: 0
   };
 
@@ -42509,6 +42846,8 @@ function parseLogGame(text) {
       game.playDraw = hm[4];
       continue;
     }
+
+    if (/^(Match|SB_[HO]): /.test(line)) { game.matchLines.push(line); continue; }
 
     if (line === '--0--') { section = 'hero-setup'; continue; }
     if (line === '--Opp--' && section === 'hero-setup') { section = 'opp-setup'; continue; }
@@ -42585,6 +42924,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     heroDeckName: 'Hero', oppDeckName: game.oppDeckName,
     heroSeedOrder: game.heroSeedOrder || [],
     oppSeedOrder: game.oppSeedOrder || [],
+    matchLines: game.matchLines,
     heroOpeningHand: [...game.heroHand],
     oppOpeningHand: [...game.oppHand],
   };
