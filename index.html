@@ -250,6 +250,19 @@ body {
 .mull-btn.keep { background: var(--green); color: #111; }
 .mull-btn.mull { background: var(--gold); color: #111; }
 .mull-btn:hover { opacity: 0.85; }
+.mull-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+button.mull-card { font-family: inherit; cursor: pointer; }
+button.mull-card:hover { filter: brightness(1.3); }
+.mull-card.to-bottom { outline: 2px solid var(--gold); opacity: 0.6; }
+
+.mull-status {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-top: 5px;
+}
+
+.mull-status.kept { color: var(--green); }
 
 /* SIDEBOARD SCREEN */
 #sideboard-screen {
@@ -34942,6 +34955,12 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 
   <div class="setup-options">
     <h3>Game Options</h3>
+    <label style="font-size:12px;color:var(--text-dim);margin-bottom:4px;display:block;">Practice Mode</label>
+    <div class="radio-group" style="margin-bottom:4px;">
+      <label><input type="radio" name="practice-mode" value="casual" checked onchange="updateMatchOptions()"> Casual Practice</label>
+      <label><input type="radio" name="practice-mode" value="tournament" onchange="updateMatchOptions()"> Tournament Practice</label>
+    </div>
+    <div id="practice-mode-hint" style="font-size:12px;color:var(--text-dim);margin-bottom:10px;"></div>
     <label style="font-size:12px;color:var(--text-dim);margin-bottom:4px;display:block;">Match Format</label>
     <div class="radio-group">
       <label><input type="radio" name="match-format" value="bo1" checked onchange="updateMatchOptions()"> Best of One</label>
@@ -35007,7 +35026,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <button class="mull-btn keep" onclick="keepHand('hero')">Keep</button>
       <button class="mull-btn mull" onclick="mulliganHand('hero')">Mulligan</button>
     </div>
-    <div id="mull-hero-status" style="font-size:12px;color:var(--text-dim);margin-top:5px;"></div>
+    <div id="mull-hero-status" class="mull-status"></div>
   </div>
 
   <div class="mull-player opp" id="mull-opp">
@@ -35017,7 +35036,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <button class="mull-btn keep" onclick="keepHand('opp')">Keep</button>
       <button class="mull-btn mull" onclick="mulliganHand('opp')">Mulligan</button>
     </div>
-    <div id="mull-opp-status" style="font-size:12px;color:var(--text-dim);margin-top:5px;"></div>
+    <div id="mull-opp-status" class="mull-status"></div>
   </div>
 
   <div class="between-games-actions">
@@ -35284,7 +35303,7 @@ let state = {
 
   // Match: format 'bo1' or 'bo3'. sideboarded = the current game is played after sideboarding.
   // firstPlayDraw is the setup choice, used again for game 1 of each new match.
-  match: { format: 'bo1', sideboarded: false, number: 1, game: 1, heroWins: 0, oppWins: 0, firstPlayDraw: 'OTP' },
+  match: { format: 'bo1', mode: 'casual', sideboarded: false, number: 1, game: 1, heroWins: 0, oppWins: 0, firstPlayDraw: 'OTP' },
 
   // Libraries (shuffled arrays of card name strings)
   heroLibrary: [],
@@ -35581,6 +35600,10 @@ initDeckLibrary();
 function updateMatchOptions() {
   const format = document.querySelector('input[name="match-format"]:checked').value;
   document.getElementById('bo1-options').classList.toggle('hidden', format !== 'bo1');
+  const mode = document.querySelector('input[name="practice-mode"]:checked').value;
+  document.getElementById('practice-mode-hint').textContent = mode === 'tournament'
+    ? 'Mulligans are real: draw 7, then put one card on the bottom for each mulligan taken.'
+    : 'Mulligans are free: always keep 7 cards.';
 }
 updateMatchOptions(); // the browser may restore an earlier choice on reload
 
@@ -35657,8 +35680,9 @@ function formatSideboardSwaps(player) {
 
 function matchStatusText() {
   const m = state.match;
-  if (m.format === 'bo3') return `Best of three, match ${m.number}, game ${m.game}. Hero ${m.heroWins}, Opponent ${m.oppWins}.`;
-  return m.sideboarded ? 'Best of one, post-sideboard.' : '';
+  const mode = m.mode === 'tournament' ? 'Tournament practice. ' : '';
+  if (m.format === 'bo3') return `${mode}Best of three, match ${m.number}, game ${m.game}. Hero ${m.heroWins}, Opponent ${m.oppWins}.`;
+  return mode + (m.sideboarded ? 'Best of one, post-sideboard.' : '');
 }
 
 // Write or update the line above a best-of-three match's first game: score so far, then W, L or W/L.
@@ -35797,14 +35821,24 @@ function startGame() {
 
   const format = document.querySelector('input[name="match-format"]:checked').value;
   const sideboardFirst = format === 'bo1' && document.querySelector('input[name="bo1-board"]:checked').value === 'post';
+  const mode = document.querySelector('input[name="practice-mode"]:checked').value;
   state.match = {
-    format, sideboarded: sideboardFirst, number: 1, game: 1,
+    format, mode, sideboarded: sideboardFirst, number: 1, game: 1,
     heroWins: 0, oppWins: 0, firstPlayDraw: state.playDraw,
   };
   resetToMainDecks();
 
   if (sideboardFirst) showSideboardScreen();
   else dealHands();
+}
+
+// Tournament practice: ids of the cards a player is putting on the bottom, in the
+// order picked. null until that player has kept a hand they owe cards for.
+const bottomPicks = { hero: null, opp: null };
+
+// Cards a player must put on the bottom if they keep now
+function getBottomCount(player) {
+  return state.match.mode === 'tournament' ? state[player + 'Mulls'] : 0;
 }
 
 // Shuffle both decks, deal 7 to each and open the mulligan screen
@@ -35817,9 +35851,7 @@ function dealHands(notice = '') {
     state[p + 'Hand'] = state[p + 'Library'].splice(0, 7).map(makeCard);
     state[p + 'Mulls'] = 0;
     state[p + 'Kept'] = false;
-    // Re-enable mulligan buttons and reset status text that may have been locked in a prior game
-    document.getElementById(`mull-${p}`).querySelectorAll('.mull-btn').forEach(b => b.disabled = false);
-    document.getElementById(`mull-${p}-status`).style.color = '';
+    bottomPicks[p] = null;
   }
 
   const status = document.getElementById('mulligan-status');
@@ -35831,60 +35863,89 @@ function dealHands(notice = '') {
 }
 
 function renderMulliganHands() {
-  const heroDiv = document.getElementById('mull-hero-hand');
-  const oppDiv  = document.getElementById('mull-opp-hand');
-  const renderHand = (hand) => hand.map(c => {
-    const cc = getCardColorClass(c.name, null);
-    return `<span class="mull-card${cc ? ' '+cc : ''}">${escHtml(c.name)}</span>`;
-  }).join('');
-  heroDiv.innerHTML = renderHand(state.heroHand);
-  oppDiv.innerHTML  = renderHand(state.oppHand);
-
-  const landCount = (hand) => hand.filter(c => getCardType(c.name) === 'Land').length;
-  const heroLands = landCount(state.heroHand);
-  const oppLands  = landCount(state.oppHand);
-  const landLabel = (n, total) => {
-    const color = n === 0 || n === total ? 'var(--opp-accent)' : n >= 2 && n <= 4 ? 'var(--hero-accent)' : 'var(--gold)';
-    return `<span style="color:${color};font-weight:bold;">${n} land${n !== 1 ? 's' : ''}</span> / ${total} cards`;
-  };
-  document.getElementById('mull-hero-status').innerHTML =
-    landLabel(heroLands, state.heroHand.length) + (state.heroMulls > 0 ? ` — mulliganed ${state.heroMulls}x` : '');
-  document.getElementById('mull-opp-status').innerHTML =
-    landLabel(oppLands, state.oppHand.length) + (state.oppMulls > 0 ? ` — mulliganed ${state.oppMulls}x` : '');
+  renderMulliganHand('hero');
+  renderMulliganHand('opp');
 }
 
+function renderMulliganHand(player) {
+  const hand = state[player + 'Hand'];
+  const mulls = state[player + 'Mulls'];
+  const kept = state[player + 'Kept'];
+  const owed = getBottomCount(player);
+  const picks = bottomPicks[player];
+
+  const handEl = document.getElementById(`mull-${player}-hand`);
+  handEl.innerHTML = '';
+  for (const card of hand) {
+    const el = document.createElement(picks ? 'button' : 'span');
+    const color = getCardColorClass(card.name, null);
+    const order = picks ? picks.indexOf(card.id) + 1 : 0;
+    el.className = 'mull-card' + (color ? ' ' + color : '') + (order ? ' to-bottom' : '');
+    el.textContent = card.name + (order ? ` (bottom ${order})` : '');
+    if (picks) el.onclick = () => toggleBottomPick(player, card.id);
+    handEl.appendChild(el);
+  }
+
+  const keepBtn = document.querySelector(`#mull-${player} .mull-btn.keep`);
+  keepBtn.textContent = picks ? `Put ${owed} on Bottom` : 'Keep';
+  keepBtn.disabled = kept || (picks !== null && picks.length !== owed);
+  // In tournament practice a seventh mulligan already means an empty hand
+  document.querySelector(`#mull-${player} .mull-btn.mull`).disabled = kept || picks !== null || owed >= 7;
+
+  const statusEl = document.getElementById(`mull-${player}-status`);
+  statusEl.classList.toggle('kept', kept);
+  if (kept) {
+    statusEl.textContent = `Kept ${hand.length} card${hand.length !== 1 ? 's' : ''}`;
+    return;
+  }
+  if (picks) {
+    statusEl.textContent = `Pick ${owed} card${owed !== 1 ? 's' : ''} to put on the bottom of the library (${picks.length} of ${owed} picked).`
+      + (owed > 1 ? ' The last one picked is the bottom card.' : '');
+    return;
+  }
+  const lands = hand.filter(c => getCardType(c.name) === 'Land').length;
+  const color = lands === 0 || lands === hand.length ? 'var(--opp-accent)' : lands >= 2 && lands <= 4 ? 'var(--hero-accent)' : 'var(--gold)';
+  statusEl.innerHTML = `<span style="color:${color};font-weight:bold;">${lands} land${lands !== 1 ? 's' : ''}</span> / ${hand.length} cards`
+    + (mulls > 0 ? ` — mulliganed ${mulls}x` : '')
+    + (owed > 0 ? `, keeping puts ${owed} on the bottom` : '');
+}
+
+// Return the hand to the library, shuffle and draw a new 7
 function mulliganHand(player) {
-  if (player === 'hero') {
-    // Return hand to library, reshuffle randomly (seed not set until keep), draw 7
-    const names = state.heroHand.map(c => c.name);
-    state.heroLibrary.push(...names);
-    state.heroLibrary = shuffle(state.heroLibrary);
-    state.heroHand = state.heroLibrary.splice(0, 7).map(makeCard);
-    state.heroMulls++;
-  } else {
-    const names = state.oppHand.map(c => c.name);
-    state.oppLibrary.push(...names);
-    state.oppLibrary = shuffle(state.oppLibrary);
-    state.oppHand = state.oppLibrary.splice(0, 7).map(makeCard);
-    state.oppMulls++;
-  }
-  renderMulliganHands();
+  const library = state[player + 'Library'];
+  library.push(...state[player + 'Hand'].map(c => c.name));
+  shuffle(library);
+  state[player + 'Hand'] = library.splice(0, 7).map(makeCard);
+  state[player + 'Mulls']++;
+  renderMulliganHand(player);
 }
 
-function keepHand(player) {
-  if (player === 'hero') state.heroKept = true;
-  else state.oppKept = true;
+function toggleBottomPick(player, cardId) {
+  const picks = bottomPicks[player];
+  const idx = picks.indexOf(cardId);
+  if (idx !== -1) picks.splice(idx, 1);
+  else if (picks.length < getBottomCount(player)) picks.push(cardId);
+  renderMulliganHand(player);
+}
 
-  if (state.heroKept && state.oppKept) {
-    beginGame();
-  } else {
-    // Disable the keep/mull buttons for the player who kept
-    const container = document.getElementById(player === 'hero' ? 'mull-hero' : 'mull-opp');
-    container.querySelectorAll('.mull-btn').forEach(b => b.disabled = true);
-    const statusEl = document.getElementById(player === 'hero' ? 'mull-hero-status' : 'mull-opp-status');
-    statusEl.textContent = 'Kept!';
-    statusEl.style.color = 'var(--green)';
+// Keep the hand. A player who owes cards picks them first, then the same button confirms.
+function keepHand(player) {
+  const picks = bottomPicks[player];
+  if (!picks && getBottomCount(player) > 0) {
+    bottomPicks[player] = [];
+    renderMulliganHand(player);
+    return;
   }
+  if (picks) {
+    const hand = state[player + 'Hand'];
+    state[player + 'Library'].push(...picks.map(id => hand.find(c => c.id === id).name));
+    state[player + 'Hand'] = hand.filter(c => !picks.includes(c.id));
+    bottomPicks[player] = null;
+  }
+  state[player + 'Kept'] = true;
+
+  if (state.heroKept && state.oppKept) beginGame();
+  else renderMulliganHand(player);
 }
 
 function beginGame() {
@@ -42929,6 +42990,7 @@ function parseLogGame(text) {
 }
 
 function parseResumeHandCards(str) {
+  if (!str) return []; // mulliganed down to nothing
   return str.split(/,\s*/).flatMap(part => {
     const m = part.match(/^(\d+)x\s+(.+)/);
     if (m) return Array(parseInt(m[1])).fill(m[2]);
@@ -43034,8 +43096,8 @@ function reconstructStateAtTurn(game, targetTurn) {
   for (const c of rs.heroBattlefield) c.tapped = false;
 
   // Approximate library counts (assume 60-card decks)
-  rs.heroLibCount = Math.max(0, 60 - 7 - rs.heroDrawCount);
-  rs.oppLibCount = Math.max(0, 60 - 7 - rs.oppDrawCount);
+  rs.heroLibCount = Math.max(0, 60 - rs.heroOpeningHand.length - rs.heroDrawCount);
+  rs.oppLibCount = Math.max(0, 60 - rs.oppOpeningHand.length - rs.oppDrawCount);
 
   return rs;
 }

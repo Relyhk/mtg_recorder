@@ -3,7 +3,7 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 5 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Format version:** 6 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
 - **Phrase fingerprint:** `d17471ac27a9` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
@@ -54,8 +54,8 @@ Notes: ok game
 | Header | `G<number> \| vs <opponent deck> \| <YYYY-MM-DD> \| <OTP or OTD> \| <result>`. `OTP` means Hero is on the play, `OTD` on the draw. The result is `W` or `L` from Hero's side. It stays `W/L` while the game is unfinished, when a custom end line was typed in best of one, or when a best-of-three game was a draw. |
 | Match | Optional, see [Matches and sideboarding](#matches-and-sideboarding). |
 | Setup | `--0--`, then `Mull?:` (number of mulligans) and `Hand:` for Hero. Then `--Opp--`, `O.Mull?:` and `O.Hand:` for the opponent. |
-| Hands | The kept hand, in the order dealt. Duplicates are grouped at the first copy as `2x Forest`. A single copy has no `1x`. |
-| Seeds | `SEED_H:` and `SEED_O:` list each library after the opening hands, top card first, separated by `\|` with no spaces. A line is left out when that library is unknown or empty. |
+| Hands | The kept hand, in the order dealt. Duplicates are grouped at the first copy as `2x Forest`. A single copy has no `1x`. In tournament practice the hand is one card smaller for each mulligan; in casual practice it is always 7 cards. |
+| Seeds | `SEED_H:` and `SEED_O:` list each library after the opening hands, top card first, separated by `\|` with no spaces. In tournament practice, cards put on the bottom after a mulligan are the last cards here (after 2 mulligans, the last 2). A line is left out when that library is unknown or empty. |
 | Turns | See section 2. |
 | Footer | An empty line, the end line, then optional `Grades: `, `Problems: ` and `Notes: ` lines, each left out when blank. |
 | End line | `End: Opp concedes T<n>.` or `End: Hero concedes T<n>.`, with the final period. The recorder writes "concedes" however the game was lost. A custom end line can be any text. |
@@ -293,6 +293,7 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 
 | Version | Date | Change |
 |---|---|---|
+| 6 | 2026-12-23 | Added tournament practice, where `Hand:` and `O.Hand:` have one card fewer for each mulligan and those cards end the `SEED_` line. No new lines, and casual games are written as before |
 | 5 | 2026-12-23 | Added the `M<match>` header line with the result of each best-of-three match |
 | 4 | 2026-12-23 | An unearth ability now fizzles if its card leaves the graveyard before it resolves |
 | 3 | 2026-12-23 | Events moved to the phase they happen in: draw step dredge to `dr`, combat triggers to `co`, the monarch's draw to `et`. Combat damage and deaths now switch player prefix after a block |
