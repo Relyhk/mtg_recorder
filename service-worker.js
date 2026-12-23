@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtg-recorder-20261223-180337';
+const CACHE_NAME = 'mtg-recorder-20261223-181947';
 const ASSETS = [
   './',
   './index.html',
