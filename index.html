@@ -36838,7 +36838,6 @@ function addCounters(card, type, n) {
 function putOntoBattlefield(card, player, subzone, opts = {}) {
   card.subzone = subzone || inferSubzone(card.name);
   if (entersTapped(card, player) || opts.tapped) card.tapped = true;
-  if (opts.unearth) card.unearthed = true;
   getBattlefield(player).push(card);
   fireEnterTriggers(card, player);
   return card;
@@ -37789,15 +37788,12 @@ const ETB_AUTO_EFFECTS = {
     onResolve: function(player) {
       const opp = player === 'hero' ? 'opp' : 'hero';
       const targetGY = opp === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-      const targetExile = opp === 'hero' ? state.heroExile : state.oppExile;
       const count = targetGY.length;
       if (count === 0) {
         logAction('Bojuka Bog: opponent graveyard is empty', player);
         return;
       }
-      while (targetGY.length > 0) {
-        targetExile.push(targetGY.pop());
-      }
+      for (const card of [...targetGY].reverse()) moveCard(card, opp, 'graveyard', opp, 'exile');
       logAction(`Bojuka Bog exiles opponent's graveyard (${count} cards)`, player);
     }
   },
@@ -38072,8 +38068,8 @@ const targetIsCreature = ref => {
   return card && isCreatureCard(card) ? null : 'must be a creature on the battlefield';
 };
 const targetIsPermanent = ref => ref.zone === 'battlefield' ? null : 'must be a permanent';
-// Unearthed cards and cards returning through a trigger sit on the stack but aren't spells
-const isSpellItem = item => !!item && item.isCard && !item.unearth && !item.entersTapped;
+// Cards returning through a trigger sit on the stack but aren't spells
+const isSpellItem = item => !!item && item.isCard && !item.entersTapped;
 const targetIsSpell = (what, pred = () => true) => ref => {
   const item = getTargetStackItem(ref);
   return isSpellItem(item) && pred(item.cardObj) ? null : `must be ${what} on the stack`;
@@ -39449,6 +39445,13 @@ const TRIGGER_EFFECTS = {
     onResolve: (player, item, picks) => UNDERCITY_EFFECTS[item.room].onResolve(player, item, picks),
   },
   monarch: { onResolve: player => becomeMonarch(player) },
+  unearth: { onResolve: (player, item) => {
+    const card = getZone(player, 'graveyard').find(c => c.id === item.unearthCardId);
+    if (!card) return;
+    card.subzone = getCardType(card.name) === 'Creature' ? 'creature' : 'other';
+    card.unearthed = true;
+    moveCard(card, player, 'graveyard', player, 'battlefield');
+  } },
   initiative: { onResolve: player => takeInitiative(player) },
   copies: { onResolve: (player, item) => {
     const effect = getSpellResolveEffect(item.spell);
@@ -39521,6 +39524,7 @@ Object.assign(SPELL_RESOLVE_EFFECTS, {
     for (const card of back) {
       const gy = getZone(player, 'graveyard');
       gy.splice(gy.indexOf(card), 1);
+      clearUnearth(card);
       libraryOf(player).push(card.name);
       logAction(`shuffle ${card.name} into library`, player);
     }
@@ -39572,6 +39576,7 @@ const creatureToLibraryTop = {
     if (!pick) return;
     const gy = getZone(player, 'graveyard');
     gy.splice(gy.indexOf(pick.card), 1);
+    clearUnearth(pick.card);
     libraryOf(player).unshift(pick.card.name);
     logAction(`${pick.card.name} to top of library`, player);
   },
@@ -39797,29 +39802,25 @@ function hasUnearth(name) {
   return lookupCard(UNEARTH_CARDS, name) || false;
 }
 
+// The card stays in the graveyard while the ability is on the stack
 function unearthActivate(card, player) {
+  if (!getZone(player, 'graveyard').includes(card)) return;
   saveSnapshot();
-  const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-  const idx = gy.findIndex(c => c.id === card.id);
-  if (idx === -1) return;
-  gy.splice(idx, 1);
-  card.castableFrom = null;
-  card.tapped = false;
-  // Determine subzone based on card type
-  const cardType = getCardType(card.name);
-  card.subzone = cardType === 'Creature' ? 'creature' : 'other';
-  // Push to stack so opponent can respond before it enters
-  const stackItem = {
-    id: card.id,
-    name: `Unearth ${card.name} (haste, exile at EOT)`,
-    player,
-    isCard: true,
-    cardObj: card,
-    unearth: true
-  };
-  state.stack.push(stackItem);
-  logAction(`Unearth ${card.name} (haste, exile at EOT)`, player);
+  const notation = `Unearth ${card.name} (haste, exile at EOT)`;
+  pushTrigger(notation, player, { effect: 'unearth', unearthCardId: card.id });
+  logAction(notation, player);
   renderGame();
+}
+
+const isBeingUnearthed = card => state.stack.some(s => s.unearthCardId === card.id);
+
+// A card that leaves the graveyard can no longer be unearthed: take the ability off the stack.
+// Call before logging the move, so the log reader sees the fizzle first.
+function clearUnearth(card) {
+  for (const item of state.stack.filter(s => s.unearthCardId === card.id)) {
+    state.stack.splice(state.stack.indexOf(item), 1);
+    logEvent(`${item.name} fizzles`);
+  }
 }
 
 // ============================================================
@@ -40079,7 +40080,7 @@ function getActionsForCard(card, player, zone) {
       actions.push({ label: 'Cast with Flashback', fn: () => flashbackCast(card, player) });
     }
     // Unearth button for cards with unearth
-    if (hasUnearth(card.name)) {
+    if (hasUnearth(card.name) && !isBeingUnearthed(card)) {
       actions.push({ label: '⚡ Unearth (haste, exile EOT)', fn: () => unearthActivate(card, player) });
     }
     actions.push({ label: 'Return to Hand', fn: () => gyToHand(card, player) });
@@ -40201,6 +40202,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   if (leavingBattlefield) fireLeaveTriggers(card, fromPlayer, unearthExile ? 'exile' : toZone);
 
   from.splice(idx, 1);
+  if (fromZone === 'graveyard') clearUnearth(card);
   card.zc = (card.zc || 0) + 1; // a card that changed zones is no longer the same target
   card.damage = 0;
   card.tapped = false;
@@ -40717,23 +40719,23 @@ function upkeepCost(card, player) {
 
 function gyToHand(card, player) {
   saveSnapshot();
-  logAction(`Return ${card.name} to hand`, player);
   moveCard(card, player, 'graveyard', player, 'hand');
+  logAction(`Return ${card.name} to hand`, player);
   renderGame();
 }
 
 function gyToBattlefield(card, player, subzone) {
   saveSnapshot();
   card.subzone = subzone;
-  logAction(`${card.name} returns to battlefield`, player);
   moveCard(card, player, 'graveyard', player, 'battlefield');
+  logAction(`${card.name} returns to battlefield`, player);
   renderGame();
 }
 
 function gyToExile(card, player) {
   saveSnapshot();
-  logAction(`Exile ${card.name} from graveyard`, player);
   moveCard(card, player, 'graveyard', player, 'exile');
+  logAction(`Exile ${card.name} from graveyard`, player);
   renderGame();
 }
 
@@ -41047,7 +41049,7 @@ const expandedStackItems = new Set();
 function getDefaultResolveZone(item) {
   const card = item.cardObj;
   if (!card) return null;
-  if (item.unearth || item.entersTapped) return card.subzone === 'other' ? 'other' : 'creature';
+  if (item.entersTapped) return card.subzone === 'other' ? 'other' : 'creature';
   if (card.morphed) return 'creature';
   const type = getCardType(card.name);
   if (!type) return null;
@@ -41410,7 +41412,7 @@ function resolveAndLog(id, destination) {
       card.rebound = hasCardFlag(card.name, 'rb') && !item.castFrom && !item.flashback && !item.madness;
     } else {
       attachResolvingAura(item);
-      putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped, unearth: item.unearth });
+      putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped });
     }
   }
   applyTriggerResolveEffect(item);
@@ -41966,6 +41968,7 @@ function moveAllFromZone(player, sourceZone, destZone) {
       const idx = from.findIndex(c => c.id === card.id);
       if (idx !== -1) {
         from.splice(idx, 1);
+        if (actualFromZone === 'graveyard') clearUnearth(card);
         lib.push(card.name);
       }
     }
@@ -43051,6 +43054,14 @@ function processResumeAction(action, player, phase, rs, isToken) {
   // Skip pure annotations and informational events
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
   if (a.match(/^.+ resolves$/)) return;
+  // An unearthed card is placed on the battlefield when the ability is activated, so put it back
+  const unearthFizzleMatch = a.match(/^\[?Unearth (.+?) \(.*\) (?:fizzles|countered\])$/);
+  if (unearthFizzleMatch) {
+    const cn = unearthFizzleMatch[1];
+    if (removeBfCard(rs.heroBattlefield, cn)) rs.heroGraveyard.push(cn);
+    else if (removeBfCard(rs.oppBattlefield, cn)) rs.oppGraveyard.push(cn);
+    return;
+  }
   if (a.match(/^.+ fizzles$/)) return;
   if (a.match(/^.+ attacks?$/i)) return;
   if (a.match(/^Block /i)) return;
@@ -43180,6 +43191,12 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const shuffleInMatch = a.match(/^shuffle (.+?) into library$/);
   if (shuffleInMatch) {
     removeFromArray(gy, shuffleInMatch[1]);
+    return;
+  }
+
+  // Bojuka Bog exiles opponent's graveyard (N cards)
+  if (a.match(/^Bojuka Bog exiles opponent's graveyard/)) {
+    otherEx.push(...otherGy.splice(0));
     return;
   }
 

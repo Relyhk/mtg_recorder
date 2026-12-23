@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 3 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `654b119c227c` (changes when any log phrase in `index.html` changes)
+- **Format version:** 4 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `7ac7c25c47c4` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -177,6 +177,7 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Any other trigger resolves | ` // <trigger name> resolves`; the names are in the phrase list |
 | Triggered or activated by hand | `<card> triggered`, `<card> activated`, plus any `(<detail>)` and `@ <target>` |
 
+- If a card leaves the graveyard before its unearth ability resolves, ` // Unearth <card> (haste, exile at EOT) fizzles` comes just before the text for the move, and the card never reaches the battlefield.
 - `<text as cast>` is the whole cast text, with its detail and target. `Lightning Bolt @ Opp` later gives `Lightning Bolt @ Opp resolves`.
 - Automatic triggers are only logged when they resolve, not when they go on the stack.
 - Lands, and permanents played straight to the battlefield, have no `resolves`.
@@ -283,6 +284,7 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 
 | Version | Date | Change |
 |---|---|---|
+| 4 | 2026-12-23 | An unearth ability now fizzles if its card leaves the graveyard before it resolves |
 | 3 | 2026-12-23 | Events moved to the phase they happen in: draw step dredge to `dr`, combat triggers to `co`, the monarch's draw to `et`. Combat damage and deaths now switch player prefix after a block |
 | 2 | 2026-12-23 | Added the optional `Match:`, `SB_H:` and `SB_O:` lines for best-of-three and post-sideboard games. Other games are written as before |
 | 1 | 2026-12-23 | First published version |
@@ -471,7 +473,6 @@ Siege Smash: ${card.name} gets +3/+2
 takes ${desigName}
 takes the initiative
 uk: 
-Unearth ${card.name} (haste, exile at EOT)
 ventures → ${room}
 Winding Way (${chosenLabel}): library empty, nothing revealed
 Winding Way (${chosenLabel}): reveals ${revealed.length}: ${revNames} → hand: ${handNames}, GY: ${gyNames}
@@ -505,6 +506,7 @@ flashback ${card.name} (${ann})
 flashback ${card.name} (${parts})
 sacrificed ${sacNames.join(', ')}
 tapped ${tappedCreature.name}
+Unearth ${card.name} (haste, exile at EOT)
 ```
 
 ### Trigger names
