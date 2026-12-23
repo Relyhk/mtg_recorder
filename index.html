@@ -37197,8 +37197,7 @@ const SPECIFIC_TRIGGERS = [
       const foe = foes.length > 1 ? pickFromList('Stinkweed Imp: which creature did it damage', foes, true) : foes[0];
       if (!foe) return;
       const player = getBattlefield('hero').includes(foe) ? 'hero' : 'opp';
-      logAction(`${foe.morphed ? 'Morph' : foe.name} dies`, player);
-      moveCard(foe, player, 'battlefield', player, 'graveyard');
+      destroyPermanent(foe, player);
     } },
   { name: 'Ninja of the Deep Hours', zone: 'battlefield', event: 'combat_damage_player',
     check: yours, checkPerCopy: isSelf, triggerName: 'Ninja of the Deep Hours draw',
@@ -38275,8 +38274,8 @@ const INDESTRUCTIBLE = new Set(['Darksteel Citadel', 'Drossforge Bridge', 'Goldm
   'Darkmoss Bridge', 'Tanglepool Bridge', 'Thornglint Bridge']);
 const isIndestructible = card => !card.morphed && INDESTRUCTIBLE.has(card.name) || getGrantedKeywords(card).includes('indestructible');
 
-// Destroy a permanent as part of a resolving spell or ability. Returns false if it survived.
-function destroyPermanent(card, player) {
+// Destroy a permanent, by a resolving spell or ability or by combat damage. Returns false if it survived.
+function destroyPermanent(card, player, inCombat = false) {
   const name = card.morphed ? 'Morph' : card.name;
   if (isIndestructible(card)) { logEvent(`${name} is indestructible`); return false; }
   for (const p of ['hero', 'opp']) {
@@ -38287,7 +38286,8 @@ function destroyPermanent(card, player) {
     moveCard(umbra, p, 'battlefield', p, 'graveyard');
     return false;
   }
-  logAction(`${card.name} dies`, player);
+  if (inCombat) logAction(`${card.name} dies in combat`, player);
+  else logAction(`${card.name} dies`, player);
   moveCard(card, player, 'battlefield', player, 'graveyard');
   return true;
 }
@@ -40929,7 +40929,7 @@ function markMultiBlockDamage(attackerName, power, blockers, dying) {
 function dealCombatDamage() {
   const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
   const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
-  const deaths = []; // {card, player} to move to GY after all damage
+  const lethal = []; // {card, player} that took lethal damage, to destroy after all damage
 
   // --- Blocked combat: attacker vs blocker(s) ---
   const blockedAttackerIds = [...new Set(state.blockerAssignments.map(b => b.attackerCardId))];
@@ -40959,7 +40959,7 @@ function dealCombatDamage() {
       // Single blocker: auto-calculate
       const blk = blockerCards[0];
       if (atkPT && blk.pt && atkPT.p + (blk.card.damage || 0) >= blk.pt.t) {
-        deaths.push({ card: blk.card, player: blk.player });
+        lethal.push({ card: blk.card, player: blk.player });
       }
       if (atkPT) markCombatDamage(blk.card, atkPT.p);
     } else if (blockerCards.length > 1) {
@@ -40979,7 +40979,7 @@ function dealCombatDamage() {
         for (const idx of indices) {
           if (idx >= 0 && idx < blockerCards.length && !dying.includes(blockerCards[idx])) {
             dying.push(blockerCards[idx]);
-            deaths.push({ card: blockerCards[idx].card, player: blockerCards[idx].player });
+            lethal.push({ card: blockerCards[idx].card, player: blockerCards[idx].player });
           }
         }
       }
@@ -40988,7 +40988,7 @@ function dealCombatDamage() {
 
     // Check if attacker dies (total blocker power vs attacker toughness)
     if (atkPT && totalDamageToAttacker + (attackerCard.damage || 0) >= atkPT.t) {
-      deaths.push({ card: attackerCard, player: attackerInfo.player });
+      lethal.push({ card: attackerCard, player: attackerInfo.player });
     }
     markCombatDamage(attackerCard, totalDamageToAttacker);
   }
@@ -41039,6 +41039,8 @@ function dealCombatDamage() {
   onEndOfCombat();
 
   // --- Move dead creatures to graveyard ---
+  // Each creature once, even if it fought twice, so umbra armor saves it from the whole combat
+  const deaths = [...new Map(lethal.map(d => [d.card.id, d])).values()];
   if (deaths.length > 0) {
     // Confirm deaths with user (they may want to adjust for pump spells, etc.)
     const deathList = deaths.map(d => `${d.card.name} (${d.player === 'hero' ? 'Hero' : 'Opp'})`).join('\n');
@@ -41048,8 +41050,7 @@ function dealCombatDamage() {
         // Check card is still on battlefield (might have been removed by earlier death trigger)
         const bf = d.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
         if (bf.find(c => c.id === d.card.id)) {
-          logAction(`${d.card.name} dies in combat`, d.player);
-          moveCard(d.card, d.player, 'battlefield', d.player, 'graveyard');
+          destroyPermanent(d.card, d.player, true);
         }
       }
     }
