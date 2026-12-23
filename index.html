@@ -37603,7 +37603,7 @@ function promptDiscardFromHand(player, count, optional, excludeId) {
     if (isNaN(num) || num < 1 || num > remaining.length) return null;
     chosen.push(remaining[num - 1]);
   }
-  return chosen;
+  return orderForGraveyard(player, chosen);
 }
 
 // Execute a rummage ETB effect when its trigger resolves.
@@ -37705,7 +37705,7 @@ function executeSpellLoot(item) {
     // Tolarian Winds: discard entire hand, draw that many
     const hand = player === 'hero' ? state.heroHand : state.oppHand;
     const handSize = hand.length;
-    const discarded = hand.slice(); // snapshot
+    const discarded = orderForGraveyard(player, hand); // snapshot
     for (const card of discarded) {
       discardToGY(card, player);
     }
@@ -37779,7 +37779,60 @@ function getDredgeOptions(player) {
   });
 }
 
-// Mill N cards from library to graveyard, returning array of milled card objects.
+// The spell that is resolving. It is already in the graveyard array, but by the rules it gets
+// there last, so cards its effect puts there go below it.
+let resolvingCardId = null;
+
+// Put the resolving spell on top of the graveyard: its effect is done.
+function finishResolvingCard() {
+  for (const p of ['hero', 'opp']) {
+    const gy = getZone(p, 'graveyard');
+    const idx = gy.findIndex(c => c.id === resolvingCardId);
+    if (idx !== -1) gy.push(...gy.splice(idx, 1));
+  }
+  resolvingCardId = null;
+}
+
+// Order for cards that reach a player's graveyard together (last = top): each Death Spark that is
+// on top of the graveyard, or among the cards, gets a creature card directly above it if there is one.
+// The other cards keep their order.
+function orderForGraveyard(player, cards, gy = getZone(player, 'graveyard')) {
+  const isSpark = c => normalizeCardName(c.name) === 'Death Spark';
+  const top = gy.filter(c => c.id !== resolvingCardId && !cards.includes(c)).pop();
+  const sparkOnTop = !!top && isSpark(top);
+  const covers = cards.filter(c => getCardType(c.name) === 'Creature' && !c.isToken && !c.unearthed)
+    .slice(0, cards.filter(isSpark).length + (sparkOnTop ? 1 : 0));
+  const others = cards.filter(c => !covers.includes(c));
+  const ordered = sparkOnTop ? covers.splice(0, 1) : [];
+  for (const card of others) {
+    ordered.push(card);
+    if (isSpark(card)) ordered.push(...covers.splice(0, 1));
+  }
+  return ordered;
+}
+
+// The same for permanents of both players ([{ card, player }]) that die together
+function orderDeaths(deaths) {
+  const queues = {};
+  for (const p of ['hero', 'opp']) {
+    const own = deaths.filter(d => d.player === p);
+    queues[p] = orderForGraveyard(p, own.map(d => d.card)).map(card => own.find(d => d.card === card));
+  }
+  return deaths.map(d => queues[d.player].shift());
+}
+
+// Reorder just-milled cards once it is known which one is taken out again. That one goes on top,
+// so that the log lists the cards in graveyard order.
+function arrangeMilled(player, milled, picked) {
+  const gy = getZone(player, 'graveyard');
+  for (const card of milled) gy.splice(gy.indexOf(card), 1);
+  const ordered = orderForGraveyard(player, milled.filter(c => c !== picked));
+  if (picked) ordered.push(picked);
+  gy.push(...ordered);
+  return ordered;
+}
+
+// Mill N cards from library to graveyard, returning array of milled card objects in graveyard order.
 // Automatically flags castable cards (Task #9).
 function millCards(player, count) {
   const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
@@ -37794,10 +37847,11 @@ function millCards(player, count) {
     if (autoZone === 'graveyard') {
       card.castableFrom = 'graveyard';
     }
-    gy.push(card);
     milled.push(card);
   }
-  return milled;
+  const ordered = orderForGraveyard(player, milled);
+  gy.push(...ordered);
+  return ordered;
 }
 
 // Perform dredge: mill N from library, return dredge card from GY to hand
@@ -37807,15 +37861,11 @@ function executeDredge(player, dredgeCard) {
 
   const gy   = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
 
-  // Mill N
-  const milled = millCards(player, n);
-
-  // Move dredge card from GY to hand
+  // Take the dredge card out first, so the milled cards are ordered for the graveyard it leaves behind
   const idx = gy.findIndex(c => c.id === dredgeCard.id);
-  if (idx !== -1) {
-    gy.splice(idx, 1);
-    putKnownCardInHand(dredgeCard, player);
-  }
+  if (idx !== -1) gy.splice(idx, 1);
+  const milled = millCards(player, n);
+  if (idx !== -1) putKnownCardInHand(dredgeCard, player);
 
   return { milled, dredgeCard };
 }
@@ -37923,35 +37973,29 @@ function executeMillPick(player, effectName) {
     return true;
   }
 
-  // Show all milled cards
-  const milledNames = milled.map(c => {
-    const castFlag = c.castableFrom ? ' ★' : '';
-    return c.name + castFlag;
-  }).join(', ');
-  logEvent(`${effectName} mills ${milled.length}: ${milledNames}`);
+  const describe = cards => cards.map(c => c.name + (c.castableFrom ? ' ★' : '')).join(', ');
 
   // Find eligible cards to pick
   const eligible = milled.filter(c => effect.filter(c.name));
+  let picked = null;
   if (eligible.length > 0) {
     const list = eligible.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
     const input = prompt(
-      `${effectName} milled: ${milledNames}\n\nPick a ${effect.label} to put in hand (0 for none):\n${list}`,
+      `${effectName} milled: ${describe(milled)}\n\nPick a ${effect.label} to put in hand (0 for none):\n${list}`,
       eligible.length === 1 ? '1' : '0'
     );
     if (input !== null && input.trim() !== '' && input.trim() !== '0') {
       const choice = parseInt(input, 10) - 1;
-      if (!isNaN(choice) && choice >= 0 && choice < eligible.length) {
-        const picked = eligible[choice];
-        // Move from GY to hand
-        const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-        const gIdx = gy.findIndex(c => c.id === picked.id);
-        if (gIdx !== -1) {
-          gy.splice(gIdx, 1);
-          putKnownCardInHand(picked, player);
-          logAction(`${effectName} picks ${picked.name}`, player);
-        }
-      }
+      if (!isNaN(choice) && choice >= 0 && choice < eligible.length) picked = eligible[choice];
     }
+  }
+
+  const milledNames = describe(arrangeMilled(player, milled, picked));
+  logEvent(`${effectName} mills ${milled.length}: ${milledNames}`);
+  if (picked) {
+    getZone(player, 'graveyard').pop(); // arrangeMilled left it on top
+    putKnownCardInHand(picked, player);
+    logAction(`${effectName} picks ${picked.name}`, player);
   }
 
   // Apply bonus effect (e.g. Malevolent Rumble gain 3 life)
@@ -38210,7 +38254,7 @@ const SPELL_RESOLVE_EFFECTS = {
 
     const revNames = revealed.map(c => c.name).join(', ');
     const toHand = revealed.filter(c => getCardType(c.name) === chosenType);
-    const toGY   = revealed.filter(c => getCardType(c.name) !== chosenType);
+    const toGY   = orderForGraveyard(player, revealed.filter(c => getCardType(c.name) !== chosenType));
 
     // Put chosen type in hand, rest in GY
     for (const c of toHand) putKnownCardInHand(c, player);
@@ -38454,7 +38498,8 @@ function settleDeaths(sourceName, affected, opts = {}) {
   } else if (lethal.length > 1) {
     dying = lethal.filter(d => confirm(`${describe(d)}\n\n${verb}?`));
   }
-  for (const d of dying) {
+  if (dying.length > 0) finishResolvingCard(); // they die after the spell has finished resolving
+  for (const d of orderDeaths(dying)) {
     if (!getBattlefield(d.player).includes(d.card)) continue;
     if (opts.exile) exilePermanent(d.card, d.player);
     else if (d.toughness !== null && d.toughness <= 0) {
@@ -38628,7 +38673,7 @@ const VANDALBLAST = {
   resolve: item => {
     const player = opponentOf(item.player);
     if (item.target) { destroyTarget('theirArtifact').resolve(item); return; }
-    for (const card of getBattlefield(player).filter(faceUpArtifact)) destroyPermanent(card, player);
+    for (const card of orderForGraveyard(player, getBattlefield(player).filter(faceUpArtifact))) destroyPermanent(card, player);
   },
 };
 
@@ -39562,7 +39607,7 @@ function arrangeTop(player, n, source, verb) {
   const kept = keep.map(i => top[i]);
   const rest = top.filter((_, i) => !keep.includes(i));
   lib.splice(0, top.length, ...kept);
-  const buried = verb === 'surveil' ? rest.map(name => makeCard(name)) : [];
+  const buried = verb === 'surveil' ? orderForGraveyard(player, rest.map(name => makeCard(name))) : [];
   for (const card of buried) {
     autoCastableFlag(card, 'graveyard');
     getZone(player, 'graveyard').push(card);
@@ -40179,12 +40224,9 @@ Object.assign(ETB_AUTO_EFFECTS, {
     targets: () => [{ label: 'Balustrade Spy: target player mills until a land', player: true }],
     onResolve: (player, item, [pick]) => {
       const who = pick ? pick.player : player;
-      const milled = [];
-      while (libraryOf(who).length) {
-        milled.push(...millCards(who, 1));
-        if (getCardType(milled[milled.length - 1].name) === 'Land') break;
-      }
-      logMill('Balustrade Spy', who, milled);
+      const lib = libraryOf(who);
+      const land = lib.findIndex(name => getCardType(name) === 'Land');
+      logMill('Balustrade Spy', who, millCards(who, land === -1 ? lib.length : land + 1));
     },
   },
   "Black Mage's Rod": { onResolve: (player, item) => {
@@ -40202,9 +40244,9 @@ Object.assign(ETB_AUTO_EFFECTS, {
   'Faerie Seer': { onResolve: player => arrangeTop(player, 2, 'Faerie Seer', 'scry') },
   'Fallaji Archaeologist': { onResolve: (player, item) => {
     const milled = millCards(player, 3);
-    logMill('Fallaji Archaeologist', player, milled);
     const legal = milled.filter(c => !['Creature', 'Land'].includes(getCardType(c.name)));
     const picked = pickFromList(`Fallaji Archaeologist milled ${listNames(milled)}. Take`, legal, true);
+    logMill('Fallaji Archaeologist', player, arrangeMilled(player, milled, picked));
     if (picked) graveyardToHand(picked, player);
     else growCreature(findBattlefieldCard(item.sourceCardId), 1, player);
   } },
@@ -40773,8 +40815,9 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   // Both players saw a card that reaches hand from the battlefield, graveyard or exile
   card.revealed = toZone === 'hand';
 
+  let firstAura = null;
   if (leavingBattlefield) {
-    detachAllFrom(card);
+    firstAura = detachAllFrom(card).find(c => to.includes(c));
     card.attachedTo = null;
     card.counters = {};
     card.morphed = false;
@@ -40805,20 +40848,27 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   // Auto-flag castable based on keyword data when entering GY or exile
   if (toZone === 'graveyard' || toZone === 'exile') autoCastableFlag(card, toZone);
 
-  to.push(card);
+  // Auras follow the permanent they were on, so it goes below them
+  if (toZone === 'graveyard' && firstAura) to.splice(to.indexOf(firstAura), 0, card);
+  else to.push(card);
   if (toZone === 'battlefield') fireEnterTriggers(card, toPlayer);
 }
 
 // When a permanent leaves the battlefield: Auras attached to it go to the
 // graveyard (firing their own triggers, e.g. Rancor); Equipment stays unattached.
+// Returns the Auras.
 function detachAllFrom(host) {
+  const auras = [];
   for (const p of ['hero', 'opp']) {
     const attached = getBattlefield(p).filter(c => c.attachedTo === host.id);
     for (const c of attached) {
       c.attachedTo = null;
-      if (getCardType(c.name) === 'Enchantment') moveCard(c, p, 'battlefield', p, 'graveyard');
+      if (getCardType(c.name) !== 'Enchantment') continue;
+      moveCard(c, p, 'battlefield', p, 'graveyard');
+      auras.push(c);
     }
   }
+  return auras;
 }
 
 function toggleCastable(card, player, fromZone) {
@@ -41569,7 +41619,7 @@ function dealCombatDamage() {
     const deathList = deaths.map(d => `${d.card.name} (${d.player === 'hero' ? 'Hero' : 'Opp'})`).join('\n');
     const confirmDeaths = confirm(`Creatures that die in combat:\n${deathList}\n\nProceed?`);
     if (confirmDeaths) {
-      for (const d of deaths) {
+      for (const d of orderDeaths(deaths)) {
         // Check card is still on battlefield (might have been removed by earlier death trigger)
         const bf = d.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
         if (bf.find(c => c.id === d.card.id)) {
@@ -42062,20 +42112,25 @@ function resolveAndLog(id, destination) {
       putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped });
     }
   }
-  applyTriggerResolveEffect(item);
+  if (item.isCard && destination === 'graveyard') resolvingCardId = item.cardObj.id;
+  try {
+    applyTriggerResolveEffect(item);
 
-  // Auto-execute spell rummage/loot draw effects on resolve
-  if (item.isCard && item.cardObj) {
-    executeSpellLoot(item);
-    // Auto-execute spell mill/pick effects on resolve (Malevolent Rumble etc.)
-    const millEffect = getMillETBEffect(item.cardObj.name);
-    if (millEffect && millEffect.type === 'spell_mill_pick') {
-      executeMillPick(item.player, item.cardObj.name);
+    // Auto-execute spell rummage/loot draw effects on resolve
+    if (item.isCard && item.cardObj) {
+      executeSpellLoot(item);
+      // Auto-execute spell mill/pick effects on resolve (Malevolent Rumble etc.)
+      const millEffect = getMillETBEffect(item.cardObj.name);
+      if (millEffect && millEffect.type === 'spell_mill_pick') {
+        executeMillPick(item.player, item.cardObj.name);
+      }
+      // Auto-execute spell resolve effects (Gnaw to the Bone etc.)
+      const spellFn = getSpellResolveEffect(item.cardObj.name);
+      if (spellFn) spellFn(item.player, item);
+      resolveTargetedSpell(item, destination);
     }
-    // Auto-execute spell resolve effects (Gnaw to the Bone etc.)
-    const spellFn = getSpellResolveEffect(item.cardObj.name);
-    if (spellFn) spellFn(item.player, item);
-    resolveTargetedSpell(item, destination);
+  } finally {
+    finishResolvingCard();
   }
 
   renderGame();
@@ -42627,7 +42682,7 @@ function moveAllFromZone(player, sourceZone, destZone) {
     logAction(`all ${sourceLabel} (${count}) to library, shuffle`, player);
   } else {
     // Move all via moveCard
-    const toMove = [...cards];
+    const toMove = destZone === 'graveyard' ? orderForGraveyard(player, cards) : [...cards];
     for (const card of toMove) {
       if (sourceZone === 'hand' && destZone === 'graveyard') checkSpecificTriggers('card_discarded', card, player);
       moveCard(card, player, actualFromZone, player, destZone);
@@ -43614,8 +43669,34 @@ function reconstructStateAtTurn(game, targetTurn) {
   const untapOpp = () => { for (const c of rs.oppBattlefield) c.tapped = false; };
   const lastOppTurnIdx = eventsToProcess.findIndex(e => e.turn === targetTurn - 1 && e.activePlayer === 'opp');
 
+  // An instant or sorcery is added to the graveyard when it is cast, but it gets there last when it
+  // resolves: above anything that went there in response, and above what its own effect mills or discards.
+  let resolving = null; // { name, player }
+  const graveyardOf = p => rs[p + 'Graveyard'];
+  const raiseResolved = from => {
+    const gy = graveyardOf(resolving.player);
+    const idx = gy.lastIndexOf(resolving.name);
+    if (idx >= from) gy.push(...gy.splice(idx, 1));
+  };
+  const noteResolved = ev => {
+    const m = ev.text.match(/^(.+?)(?: \(.*?\))*(?: @ .+?)? resolves(?:,|$)/);
+    if (!m) return;
+    const isSpell = ['Instant', 'Sorcery'].includes(getCardType(m[1]));
+    const player = [ev.activePlayer, ev.activePlayer === 'hero' ? 'opp' : 'hero'].find(p => graveyardOf(p).includes(m[1]));
+    resolving = isSpell && player ? { name: m[1], player } : null;
+    if (resolving) raiseResolved(0);
+  };
+  // Run one step of the log; what it mills or discards goes below the resolving spell
+  const keepSpellOnTop = (text, step) => {
+    const before = resolving ? graveyardOf(resolving.player).length : 0;
+    const wasOnTop = resolving && graveyardOf(resolving.player)[before - 1] === resolving.name;
+    step();
+    if (wasOnTop && /^(discard|Dredge) | mills \d|^Winding Way .*reveals/.test(text)) raiseResolved(before - 2);
+  };
+
   for (const [evIdx, ev] of eventsToProcess.entries()) {
     if (evIdx === lastOppTurnIdx) untapOpp();
+    noteResolved(ev);
     const hlMatches = [...ev.text.matchAll(/\(HL([+-]\d+)\)/g)];
     for (const m of hlMatches) rs.heroLife += parseInt(m[1]);
     const olMatches = [...ev.text.matchAll(/\(OL([+-]\d+)\)/g)];
@@ -43624,16 +43705,18 @@ function reconstructStateAtTurn(game, targetTurn) {
     // Pre-process: Winding Way reveal descriptions contain commas and → separators
     const windingMatch = ev.text.match(/^Winding Way \([^)]+\): reveals \d+:.+→ hand:\s*(.*?),?\s*GY:\s*(.*)$/i);
     if (windingMatch) {
-      const handStr = windingMatch[1].trim();
-      const gyStr   = windingMatch[2].trim();
-      const hand = ev.player === 'hero' ? rs.heroHand : rs.oppHand;
-      const gy   = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
-      if (handStr && handStr !== '(none)') {
-        for (const cn of handStr.split(',').map(s => s.trim()).filter(Boolean)) hand.push(cn);
-      }
-      if (gyStr && gyStr !== '(none)') {
-        for (const cn of gyStr.split(',').map(s => s.trim()).filter(Boolean)) { if (!isToken(cn)) gy.push(cn); }
-      }
+      keepSpellOnTop(ev.text, () => {
+        const handStr = windingMatch[1].trim();
+        const gyStr   = windingMatch[2].trim();
+        const hand = ev.player === 'hero' ? rs.heroHand : rs.oppHand;
+        const gy   = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
+        if (handStr && handStr !== '(none)') {
+          for (const cn of handStr.split(',').map(s => s.trim()).filter(Boolean)) hand.push(cn);
+        }
+        if (gyStr && gyStr !== '(none)') {
+          for (const cn of gyStr.split(',').map(s => s.trim()).filter(Boolean)) { if (!isToken(cn)) gy.push(cn); }
+        }
+      });
       continue;
     }
 
@@ -43648,10 +43731,12 @@ function reconstructStateAtTurn(game, targetTurn) {
       const milledNames = allParts.slice(0, millCount);
       const remainingParts = allParts.slice(millCount);
       const dest = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
-      for (const mn of milledNames) {
-        const clean = mn.replace(/\s*★$/, '').trim();
-        if (clean && !isToken(clean)) dest.push(clean);
-      }
+      keepSpellOnTop(ev.text, () => {
+        for (const mn of milledNames) {
+          const clean = mn.replace(/\s*★$/, '').trim();
+          if (clean && !isToken(clean)) dest.push(clean);
+        }
+      });
       // Process any remaining actions (e.g., "Town Greeter picks Malevolent Rumble")
       for (const rem of remainingParts) {
         if (rem.trim()) processResumeAction(rem.trim(), ev.player, ev.phase, rs, isToken);
@@ -43668,7 +43753,7 @@ function reconstructStateAtTurn(game, targetTurn) {
       if (lastAction === `Sac ${replaced[1]}` || lastAction.startsWith(`${replaced[1]} `)) actions.pop();
     }
     for (const action of actions) {
-      processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken);
+      keepSpellOnTop(action.trim(), () => processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken));
       restoreFrontFaces(rs);
     }
   }
@@ -43782,6 +43867,10 @@ function processResumeAction(action, player, phase, rs, isToken) {
       rs[player + 'Battlefield'] = bf.filter(c => c.subzone !== subzone);
     } else {
       names = { graveyard: gy, exile: ex, hand }[source].splice(0);
+    }
+    if (dest === 'GY') {
+      const asCards = list => list.map(name => ({ name }));
+      names = orderForGraveyard(player, asCards(names), asCards(gy)).map(c => c.name);
     }
     ({ GY: gy, exile: ex, hand, library: rs[player + 'ShuffledIn'] })[dest].push(...names);
     return;
