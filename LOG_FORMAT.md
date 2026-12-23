@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 2 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `298436bb5ca6` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `58e6d62a87b2` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -447,6 +447,7 @@ rest to bottom (${top.join(', ') || 'none'})
 Return ${card.name} to hand
 Return ${card.name} to hand from exile
 reveal ${card.name}
+reveal ${cardName}, ${cardName} to hand
 reveal ${picked.name}, ${picked.name} to hand
 reveal ${top}
 reveal top ten (${top.join(', ')})
