@@ -3,7 +3,7 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 8 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Format version:** 9 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
 - **Phrase fingerprint:** `1e4f0b1d7239` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
@@ -52,6 +52,7 @@ Notes: ok game
 | Part | Rule |
 |---|---|
 | Header | `G<number> \| vs <opponent deck> \| <YYYY-MM-DD> \| <OTP or OTD> \| <result>`. `OTP` means Hero is on the play, `OTD` on the draw. The result is `W` or `L` from Hero's side. It stays `W/L` while the game is unfinished, when a custom end line was typed in best of one, or when a best-of-three game was a draw. |
+| Format, source | Only in translated logs, see [Translated logs](#translated-logs). |
 | Match | Optional, see [Matches and sideboarding](#matches-and-sideboarding). |
 | Setup | `--0--`, then `Mull?:` (number of mulligans) and `Hand:` for Hero. Then `--Opp--`, `O.Mull?:` and `O.Hand:` for the opponent. |
 | Hands | The kept hand, in the order dealt. Duplicates are grouped at the first copy as `2x Forest`. A single copy has no `1x`. In tournament practice the hand is one card smaller for each mulligan; in casual practice it is always 7 cards. |
@@ -75,7 +76,7 @@ G1 | vs Mono Red Madness | 2026-12-23 | OTP | W
 
 `M<match> | vs <opponent deck> | <YYYY-MM-DD> | Bo3 | <Hero wins>-<Opp wins> | <result>`. The result is `W` or `L` from Hero's side, and `W/L` while the match is unfinished. The score and result are updated after every game. The first game of a match therefore doesn't start its block of text: look for the `G<number>` line, not the first line after a separator.
 
-Each game can also have up to three lines between the header and `--0--`. They are only written for best-of-three games and for best-of-one games played post-sideboard. A best-of-one game 1 has none of them.
+Each game can also have up to three match lines between the header and `--0--`, after any `Format:` and `Source:` lines. They are only written for best-of-three games and for best-of-one games played post-sideboard. A best-of-one game 1 has none of them.
 
 ```
 G2 | vs Mono Red Madness | 2026-12-23 | OTD | L
@@ -93,6 +94,45 @@ SB_O: +2 Pyroblast|-2 Guttersnipe
 - A match ends when a player has 2 wins. The next game is `G1` of the next match, `0-0` and `pre-board`.
 - A drawn game counts as a game but not as a win, so a match can go past `G3`.
 - A game abandoned without a result and played again keeps the same `M` and `G`.
+
+### Translated logs
+
+A translated log is one written by another tool from another source, such as a game played on MTGO. It follows every rule in this file, plus the three below. The recorder never writes these itself.
+
+```
+G1 | vs Mono Red Madness | 2026-12-23 | OTP | W
+Format: 9
+Source: MTGO | SomePlayer | League | 123456789
+--0--
+Mull?: 0
+Hand: 2x Forest, Khalni Garden, Satyr Wayfinder, Thraben Inspector, Rancor, Swamp
+--Opp--
+O.Mull?: 1
+O.Hand: 6x Unknown
+```
+
+| Line | Rule |
+|---|---|
+| `Format:` | `Format: <version>`: the format version of this file that the translator followed. Required in every game of a translated log, on the line right after the `G<number>` header. |
+| `Source:` | `Source: MTGO \| <opponent username> \| <event> \| <match ID>`, on the line after `Format:`. Optional, repeated in every game of the match. The event is `League`, `Casual`, or the event's own name. Always write all four parts, with `?` for one you don't know. |
+
+- The order is header, `Format:`, `Source:`, `Match:`, `SB_H:`, `SB_O:`, `--0--`.
+- The opponent's username goes only in `Source:`. The header still names their deck, or `Unknown` if you can't tell what it is.
+- A log with no `Format:` line came from the recorder, or from a translator older than version 9.
+
+**Hidden cards** are written as `Unknown`, exactly like a card name:
+
+| Where | Text |
+|---|---|
+| Opening hand | `O.Hand: 7x Unknown`, or `O.Hand: Lightning Bolt, 6x Unknown` if one card is known |
+| Draw step | `dr: Unknown` |
+| Other draws | `draw Unknown`, `Opp draws 2 (Unknown, Unknown)` |
+| Any other action | `Unknown` in place of the card name, for example `Unknown to bottom of library`, `search, Unknown to hand` or `Morph (Unknown)` |
+
+- `Unknown` stands for one card, so the number of cards stays right. Only hands use `<n>x`.
+- Write what was known at that moment. If the card is seen later, use its name from then on and leave the earlier `Unknown` as it is.
+- When a player uses a card that isn't among the known cards in their hand, a reader should count it as one of their `Unknown` cards.
+- Leave out a `SEED_` line unless you know that whole library in order. Never put `Unknown` in one.
 
 ## 2. Turns and phases
 
@@ -272,7 +312,7 @@ Combat damage, lifelink, `dies in combat`, and the triggers they cause (such as 
 
 These are oddities in what the recorder writes today. Handle them when reading, but don't copy them when writing.
 
-- Logs written before format version 3 (2026-12-23) differ in four ways. The log itself doesn't say which version wrote it.
+- Logs written before format version 3 (2026-12-23) differ in four ways. A recorder log doesn't say which version wrote it; a translated log does, in its `Format:` line.
   - A dredge in the draw step is at the end of the `uk` line, and the draw line is `dr: (dredge)`.
   - The monarch's end step draw is at the end of the `m2` line.
   - Triggers from combat damage and combat deaths resolve on the `m2` line. If the turn was ended early, they and any end step triggers resolve on the next turn's `uk` line.
@@ -292,13 +332,14 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 6. `resolves` repeats the full cast text.
 7. No `(HL±n)` or `(OL±n)` for combat damage.
 8. Exact Scryfall names, and `2x` grouping only in hands and repeated additions.
-
-The recorder sees both hands and libraries, so it has no way to write a hidden card. If your source can't see one, leave out the `SEED_` lines, and agree on a wording for unknown cards before using one.
+9. `Format: <version>` right after every `G<number>` header, then `Source:` if you have the details.
+10. `Unknown` for every card your source can't see, and no `SEED_` line for a library you can't see.
 
 ## Changes
 
 | Version | Date | Change |
 |---|---|---|
+| 9 | 2026-12-23 | Added rules for translated logs: a required `Format:` line, an optional `Source:` line, and `Unknown` for hidden cards. The recorder's own logs are written as before |
 | 8 | 2026-12-23 | Milled and discarded cards are listed in graveyard order, which puts a creature card directly above Death Spark. A resolving instant or sorcery now goes above the cards its effect mills or discards. No new lines |
 | 7 | 2026-12-23 | Life gained from lifelink is now written as `<card> lifelink (HL+<n>)`, in combat and outside it. Before, it was missing or added by hand as a bare `(HL+<n>)` |
 | 6 | 2026-12-23 | Added tournament practice, where `Hand:` and `O.Hand:` have one card fewer for each mulligan and those cards end the `SEED_` line. No new lines, and casual games are written as before |
