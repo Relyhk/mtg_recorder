@@ -3,7 +3,7 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 6 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Format version:** 7 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
 - **Phrase fingerprint:** `a77c6d252f7e` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
@@ -223,6 +223,9 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 
 "Graveyard" is `GY` after `to`, and `graveyard` after `from`.
 
+Milled cards, and cards discarded together, are listed in the order they go into the graveyard, bottom first. That can differ from their library order: when a Death Spark would be directly below them, a creature card is put first.
+An instant or sorcery goes into the graveyard after the cards its own effect mills or discards.
+
 A dredge that replaces the draw step's draw goes on the `dr` line in place of the card name: `dr: Dredge <card> (mill <n>: <card>, <card>)`. The monarch's end step draw goes on the `et` line.
 
 ### Combat
@@ -293,6 +296,7 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 
 | Version | Date | Change |
 |---|---|---|
+| 7 | 2026-12-23 | Milled and discarded cards are listed in graveyard order, which puts a creature card directly above Death Spark. A resolving instant or sorcery now goes above the cards its effect mills or discards. No new lines |
 | 6 | 2026-12-23 | Added tournament practice, where `Hand:` and `O.Hand:` have one card fewer for each mulligan and those cards end the `SEED_` line. No new lines, and casual games are written as before |
 | 5 | 2026-12-23 | Added the `M<match>` header line with the result of each best-of-three match |
 | 4 | 2026-12-23 | An unearth ability now fizzles if its card leaves the graveyard before it resolves |
