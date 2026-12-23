@@ -43612,7 +43612,7 @@ function parseLogGame(text) {
 
 function parseResumeHandCards(str) {
   if (!str) return []; // mulliganed down to nothing
-  return str.split(/,\s*/).flatMap(part => {
+  return splitCardNames(str).flatMap(part => {
     const m = part.match(/^(\d+)x\s+(.+)/);
     if (m) return Array(parseInt(m[1])).fill(m[2]);
     return [part];
@@ -43745,7 +43745,8 @@ function reconstructStateAtTurn(game, targetTurn) {
       const lastAction = actions[actions.length - 1].trim();
       if (lastAction === `Sac ${replaced[1]}` || lastAction.startsWith(`${replaced[1]} `)) actions.pop();
     }
-    for (const action of actions) {
+    for (const [i, action] of actions.entries()) {
+      tapResumeAttackers(actions, i, rs[ev.player + 'Battlefield']);
       keepSpellOnTop(action.trim(), () => processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken));
       restoreFrontFaces(rs);
     }
@@ -43776,15 +43777,45 @@ function splitOldMills(text) {
     .map(part => part.replace(/^(Ceti Eel|HYDRA Troopers) mills (?!\d+:|nothing)/, '$1 mills 2: '));
 }
 
+// Positions of the commas in a text that belong to a card name, such as "Page, Loose Leaf"
+let namesWithComma = null;
+function getNameCommas(text) {
+  const commas = new Set();
+  if (!text.includes(', ')) return commas;
+  namesWithComma ||= Object.keys(CARD_TYPES).filter(n => n.includes(','));
+  const isLetter = ch => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  for (const name of namesWithComma) {
+    for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
+      if (isLetter(text[at - 1]) || isLetter(text[at + name.length])) continue;
+      for (let i = 0; i < name.length; i++) if (name[i] === ',') commas.add(at + i);
+    }
+  }
+  return commas;
+}
+
 // Split a comma-separated list of cards, keeping names such as "Page, Loose Leaf" whole
 function splitCardNames(text) {
-  const names = [];
-  for (const part of text.split(',').map(s => s.trim())) {
-    const joined = `${names[names.length - 1]}, ${part}`;
-    if (names.length && getCardEntry(joined)) names[names.length - 1] = joined;
-    else names.push(part);
-  }
-  return names;
+  const nameCommas = getNameCommas(text);
+  const names = [''];
+  text.split('').forEach((ch, i) => {
+    if (ch === ',' && !nameCommas.has(i)) names.push('');
+    else names[names.length - 1] += ch;
+  });
+  return names.map(n => n.trim());
+}
+
+// "X attacks", or "X, Y attack" for several: tap the attackers
+function tapResumeAttackers(actions, idx, bf) {
+  const m = actions[idx].trim().match(/^(.+?) attack(s?)(?: \([HO]L[+-]\d+\))*$/);
+  if (!m) return;
+  const tap = name => {
+    const card = bf.find(c => !c.tapped && (name === 'Morph' ? c.morphed : c.name === name));
+    if (card) card.tapped = true;
+    return !!card;
+  };
+  tap(m[1]);
+  if (m[2]) return;
+  while (--idx >= 0 && tap(actions[idx].trim()));
 }
 
 // "Winding Way (creature): reveals 4: A | B | C | D → hand: A | B; GY: C | D", then any further actions.
@@ -43812,13 +43843,14 @@ function parseWindingWay(text) {
 
 function splitResumeActions(text) {
   const parts = [];
+  const nameCommas = getNameCommas(text);
   let depth = 0;
   let current = '';
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '(') depth++;
     else if (ch === ')') depth--;
-    else if (ch === ',' && depth === 0) {
+    else if (ch === ',' && depth === 0 && !nameCommas.has(i)) {
       parts.push(current);
       current = '';
       continue;
@@ -43919,8 +43951,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
-  // draw CARDNAME
-  const drawMatch = a.match(/^draw (.+?)(?:\s*\(.*\))?$/i);
+  // draw CARDNAME, or "Ninja of the Deep Hours: draw CARDNAME"
+  const drawMatch = a.match(/^(?:[^:]+: )?draw (.+?)(?:\s*\(.*\))?$/i);
   if (drawMatch) {
     hand.push(drawMatch[1].trim());
     if (player === 'hero') rs.heroDrawCount++; else rs.oppDrawCount++;
@@ -43930,7 +43962,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   // Hero draws 2 (CARDNAME, CARDNAME)
   const drawsMatch = a.match(/^(Hero|Opp) draws \d+ \((.+)\)$/);
   if (drawsMatch) {
-    const drawn = drawsMatch[2].split(',').map(n => n.trim());
+    const drawn = splitCardNames(drawsMatch[2]);
     if (drawsMatch[1] === 'Hero') { rs.heroHand.push(...drawn); rs.heroDrawCount += drawn.length; }
     else { rs.oppHand.push(...drawn); rs.oppDrawCount += drawn.length; }
     return;
@@ -44092,7 +44124,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
     const cn = dredgeMatch[1].trim();
     removeFromArray(gy, cn);
     hand.push(cn);
-    const milledCards = dredgeMatch[2].split(',').map(s => s.trim().replace(/\s*★$/, '')).filter(Boolean);
+    const milledCards = splitCardNames(dredgeMatch[2]).map(s => s.replace(/\s*★$/, '')).filter(Boolean);
     for (const mc of milledCards) { if (!isToken(mc)) gy.push(mc); }
     return;
   }
@@ -44203,7 +44235,9 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (putIntoPlayMatch) {
     const cn = putIntoPlayMatch[1].trim();
     removeFromArray(hand, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn);
-    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: false, counters: {} });
+    // A creature put into play with ninjutsu is tapped and attacking
+    const tapped = a.includes(' [tapped]') || (phase === 'co' && hasCardFlag(cn, 'N'));
+    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped, counters: {} });
     return;
   }
 
