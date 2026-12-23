@@ -36806,6 +36806,72 @@ function getGrantedKeywords(card) {
   return [...new Set([...granted, ...(card.tempKeywords || [])])];
 }
 
+// Every Pauper-legal creature with printed lifelink or deathtouch (Scryfall, Dec 2026). Ones that only have
+// it sometimes, and tokens, are left out: give those a "lifelink" or "deathtouch" counter by hand.
+const LIFELINK_CREATURES = new Set([
+  "Aardvark Sloth", "Abzan Guide", "Ajani's Sunstriker", "Alabaster Host Sanctifier", "Anointed Chorister",
+  "Arcbound Mouser", "Banehound", "Basri's Acolyte", "Beloved Princess", "Bishop's Soldier", "Blessed Ghoul",
+  "Blood Glutton", "Brave Brawler", "Breathless Knight", "Caravan Hurda", "Champion of Arashin",
+  "Charity Extractor", "Charmed Stray", "Child of Night", "Comet Crawler", "Consuming Aetherborn",
+  "Daggerdrome Imp", "Dawnstrike Paladin", "Daybreak Chaplain", "Depraved Harvester", "Desperate Bloodseeker",
+  "Desperate Farmer", "Disciple of the Sun", "Dreamdrinker Vampire", "Elgaud Inquisitor", "Faithbearer Paladin",
+  "Farbog Revenant", "Felidar Savior", "Flensermite", "Foot Mystic", "Ghastly Gloomhunter",
+  "Golden-Tail Disciple", "Healer's Hawk", "Hopeful Eidolon", "Ichor Drinker", "Kin-Tree Nurturer",
+  "Kindly Ancestor", "Kingpin's Enforcers", "Koma's Faithful", "Mandible Justiciar", "Markov Patrician",
+  "Merciless Enforcers", "Mesa Unicorn", "Mold Folk", "Moldering Karok", "Mukotai Ambusher", "Nip Gwyllion",
+  "Outlaw Medic", "Prideful Feastling", "Queen's Agent", "Relentless Drednok", "Rooftop Assassin", "Sacred Cat",
+  "Sanctum Spirit", "Sanguine Savior", "Scarblade Scout", "Scourge of the Undercity", "Scrounger of Souls",
+  "Seraph of Dawn", "Shattered Acolyte", "Sickbay Orderly", "Sidisi's Pet", "Sky Crier", "Smitten Swordmaster",
+  "Songbird, Sonic Screamer", "Steadfast Paladin", "Story Seeker", "Sunblade Angel", "Sungrace Pegasus",
+  "Thirsting Shade", "Tithe Drinker", "Trained Caracal", "Vault Skirge", "Vizkopa Vampire", "Windwright Mage",
+  "Yotian Medic",
+]);
+const DEATHTOUCH_CREATURES = new Set([
+  "Aether Poisoner", "Aetherblade Agent", "Ahriman", "Ambush Viper", "Ankle Biter", "Arcane Amphisbaena",
+  "Armed Assailant", "Attercop", "Baleful Eidolon", "Baleful Strix", "Blooming Stinger", "Bone Picker",
+  "Burrog Banemaker", "Bushmaster, Coiled Henchman", "Cackling Slasher", "Canyon Crawler", "Cruel Grimnarch",
+  "Daggerback Basilisk", "Daggerfang Duo", "Deadly Recluse", "Deathbloom Gardener", "Deathcap Marionette",
+  "Deathgaze Cockatrice", "Diregraf Scavenger", "Engine Rat", "Fang of Shigeki", "Feral Abomination",
+  "Feral Deathgorger", "Flesh Burrower", "Frog Butler", "Giant Scorpion", "Gilacorn", "Gitaxian Mindstinger",
+  "Goring Warplow", "Gran Pulse Ochu", "Greater Basilisk", "Guildsworn Prowler", "Gutless Plunderer",
+  "Hand of Silumgar", "Hired Poisoner", "Hoarding Recluse", "Hobbling Zombie", "Hullcarver",
+  "Ichorspit Basilisk", "Jewel-Eyed Cobra", "Kami of Jealous Thirst", "Kederekt Creeper", "Kessig Recluse",
+  "Kraul Stinger", "Maze Abomination", "Midnight Assassin", "Mire Triton", "Mirkwood Spider",
+  "Moonglove Winnower", "Moopsy", "Moss Viper", "Needlethorn Drake", "Nightblade Brigade", "Nightshade Dryad",
+  "Ninja of the Hand", "Noxious Groodion", "Noxious Newt", "Ornery Dilophosaur", "Pestilent Kathari",
+  "Pharika's Chosen", "Pharika's Disciple", "Pirate Peddlers", "Pitiless Gorgon", "Putrid Pals",
+  "Rakish Scoundrel", "Rampart Hunter", "Rancid Rats", "Ravening Warg", "Ruin Rat", "Ruthless Ripper",
+  "Scream Puff", "Sedge Scorpion", "Serpent Specialist", "Serpent-Blade Assailant", "Shambling Attendants",
+  "Sluiceway Scorpion", "Spiteful Squad", "Squirrelanoids", "Sultai Devotee", "Tajuru Blightblade",
+  "Thorn of the Black Rose", "Thornweald Archer", "Thrill-Kill Assassin", "Tidehollow Strix", "Toxic Scorpion",
+  "Treetop Snarespinner", "Typhoid Rats", "Underdark Basilisk", "Vampire Champion", "Vegetation Abomination",
+  "Venom, Evil Unleashed", "Venomized Cat", "Venomous Changeling", "Venomous Hierophant", "Venomsac Lagac",
+  "Walltop Sentries", "Wasteland Scorpion", "Winged Coatl", "Writhing Necromass", "Yuan-Ti Fang-Blade",
+]);
+
+// Lifelink and deathtouch a permanent has right now: printed, granted or from a keyword counter
+function getDamageKeywords(card) {
+  const name = normalizeCardName(card.name);
+  const gained = getGrantedKeywords(card);
+  const counters = Object.keys(card.counters || {}).filter(type => card.counters[type] > 0).map(type => type.toLowerCase());
+  const has = (keyword, printed) => (!card.morphed && printed.has(name)) || gained.includes(keyword) || counters.includes(keyword);
+  return { lifelink: has('lifelink', LIFELINK_CREATURES), deathtouch: has('deathtouch', DEATHTOUCH_CREATURES) };
+}
+
+// The same for the source of a trigger or ability. If it left the battlefield first, moveCard
+// noted what it had.
+function getSourceKeywords(item) {
+  if (item.sourceKeywords) return item.sourceKeywords;
+  const source = findBattlefieldCard(item.sourceCardId);
+  return source ? getDamageKeywords(source) : {};
+}
+
+function gainFromLifelink(sourceName, player, amount) {
+  if (!(amount > 0)) return;
+  logAction(`${sourceName} lifelink`, player);
+  adjustLife(player, amount);
+}
+
 // Creatures and tokens in decks/ with printed vigilance, which Solid Footing checks
 const VIGILANCE_CREATURES = new Set([
   'Goliath Paladin', 'Imposing Vantasaur', 'Jewel Thief', 'Undergrowth Leopard', 'Warrior', 'Warrior Token',
@@ -37024,17 +37090,22 @@ const hasCreatureCardAbove = (card, player) => {
   return !!above && getCardType(above.name) === 'Creature';
 };
 
+// Damage to the opponent from the creature whose trigger is resolving
+function damageOpponent(owner, item, amount) {
+  dealDamage(item.sourceCardName, owner, [{ target: makeTargetRef(opponentOf(owner)), amount }], { keywords: getSourceKeywords(item) });
+}
+
 const SPECIFIC_TRIGGERS = [
   // ---- spells cast ----
   { name: 'Guttersnipe', zone: 'battlefield', event: 'spell_cast',
     check: youCast(isInstantOrSorcery), triggerName: 'Guttersnipe deals 2 damage',
-    onResolve: owner => adjustLife(opponentOf(owner), -2) },
+    onResolve: (owner, item) => damageOpponent(owner, item, 2) },
   { name: 'Kessig Flamebreather', zone: 'battlefield', event: 'spell_cast',
     check: youCast(isNoncreatureSpell), triggerName: 'Kessig Flamebreather deals 1 damage',
-    onResolve: owner => adjustLife(opponentOf(owner), -1) },
+    onResolve: (owner, item) => damageOpponent(owner, item, 1) },
   { name: 'Seeker of the Way', zone: 'battlefield', event: 'spell_cast',
     check: youCast(isNoncreatureSpell), triggerName: 'Seeker of the Way prowess +1/+1 & lifelink',
-    onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c) addTempPT(c, 1, 1); } },
+    onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c) { addTempPT(c, 1, 1); addTempKeyword(c, 'lifelink'); } } },
   { name: 'Murmuring Mystic', zone: 'battlefield', event: 'spell_cast',
     check: youCast(isInstantOrSorcery), triggerName: 'Murmuring Mystic creates a Bird Illusion',
     onResolve: owner => createToken('Bird Illusion', owner) },
@@ -37074,7 +37145,12 @@ const SPECIFIC_TRIGGERS = [
     } })),
   { name: "Black Mage's Rod", zone: 'battlefield', event: 'spell_cast',
     check: youCast(isNoncreatureSpell), checkPerCopy: copy => copy.attachedTo != null,
-    triggerName: "Black Mage's Rod deals 1 damage", onResolve: owner => adjustLife(opponentOf(owner), -1) },
+    triggerName: "Black Mage's Rod deals 1 damage",
+    onResolve: (owner, item) => { // the equipped creature deals it
+      const rod = findBattlefieldCard(item.sourceCardId);
+      const host = rod && findBattlefieldCard(rod.attachedTo);
+      damageOpponent(owner, host ? { sourceCardId: host.id, sourceCardName: host.morphed ? 'Morph' : host.name } : item, 1);
+    } },
 
   // ---- draws ----
   { name: 'Sneaky Snacker', zone: 'graveyard', event: 'card_drawn',
@@ -37090,7 +37166,7 @@ const SPECIFIC_TRIGGERS = [
     onResolve: owner => adjustLife(owner, 1) },
   { name: 'Drannith Stinger', zone: 'battlefield', event: 'card_cycled',
     check: yours, checkPerCopy: notSelf, triggerName: 'Drannith Stinger deals 1 damage',
-    onResolve: owner => adjustLife(opponentOf(owner), -1) },
+    onResolve: (owner, item) => damageOpponent(owner, item, 1) },
   { name: 'Horror of the Broken Lands', zone: 'battlefield', event: 'card_discarded',
     check: yours, checkPerCopy: notSelf, triggerName: 'Horror of the Broken Lands +2/+1',
     onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c) addTempPT(c, 2, 1); } },
@@ -37106,7 +37182,7 @@ const SPECIFIC_TRIGGERS = [
   // ---- creatures entering ----
   { name: 'Molten Gatekeeper', zone: 'battlefield', event: 'creature_etb',
     check: yours, checkPerCopy: notSelf, triggerName: 'Molten Gatekeeper deals 1 damage',
-    onResolve: owner => adjustLife(opponentOf(owner), -1) },
+    onResolve: (owner, item) => damageOpponent(owner, item, 1) },
   { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_etb',
     check: yours, checkPerCopy: notSelf, triggerName: 'Lunarch Veteran gain 1',
     onResolve: owner => adjustLife(owner, 1) },
@@ -37851,13 +37927,14 @@ const ETB_AUTO_EFFECTS = {
   },
   'Lotleth Giant': {
     description: 'Deal 1 damage per creature in GY',
-    onResolve: function(player) {
+    onResolve: function(player, item) {
       const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
       const creatureCount = gy.filter(c => getCardType(c.name) === 'Creature').length;
       if (creatureCount > 0) {
         if (player === 'hero') { state.oppLife -= creatureCount; }
         else { state.heroLife -= creatureCount; }
         logEvent(`Lotleth Giant deals ${creatureCount} damage (${creatureCount} creatures in GY)`);
+        if (getSourceKeywords(item).lifelink) gainFromLifelink('Lotleth Giant', player, creatureCount);
       } else {
         logEvent('Lotleth Giant: no creatures in graveyard');
       }
@@ -37891,10 +37968,9 @@ const ETB_AUTO_EFFECTS = {
     }
   },
   'Voldaren Epicure': {
-    description: 'Each opponent loses 1 life, create a Blood token',
-    onResolve: function(player) {
-      // Opponent loses 1 life
-      adjustLife(opponentOf(player), -1);
+    description: '1 damage to each opponent, create a Blood token',
+    onResolve: function(player, item) {
+      damageOpponent(player, item, 1);
       createToken('Blood', player);
       logAction('creates a Blood token', player);
     }
@@ -38252,20 +38328,26 @@ function chooseSpellTargets(card, player, label, cb, onCancel) {
 
 // Deal damage from one source, all at once, then ask about creatures that took lethal damage.
 // hits: [{ target: ref, amount }]. opts.exile: exile instead of destroying.
+// opts.keywords: { lifelink, deathtouch } of the source, controlled by player. opts.lifelinkName: its name, if not sourceName.
 function dealDamage(sourceName, player, hits, opts = {}) {
   const damaged = [];
+  const { lifelink, deathtouch } = opts.keywords || {};
+  let dealt = 0;
   for (const { target, amount } of hits) {
     if (!(amount > 0)) continue;
     if (target.cardId === null) {
       adjustLife(target.player, -amount);
+      dealt += amount;
       continue;
     }
     const card = getTargetCard(target);
     if (!card) { logEvent(`${sourceName}: ${target.name} is gone`); continue; }
     card.damage = (card.damage || 0) + amount;
     logEvent(`${sourceName} deals ${amount} damage to ${target.name}`);
-    damaged.push({ card, player: target.player, name: target.name });
+    dealt += amount;
+    damaged.push({ card, player: target.player, name: target.name, deathtouch });
   }
+  if (lifelink) gainFromLifelink(opts.lifelinkName || sourceName, player, dealt);
   settleDeaths(sourceName, damaged, opts);
 }
 
@@ -38298,21 +38380,21 @@ function exilePermanent(card, player) {
 }
 
 // Ask about the affected creatures ([{ card, player, name }]) that now have lethal damage or
-// no toughness left, and remove the ones that die. Creatures of unknown toughness are always asked about.
+// no toughness left, or were hit by deathtouch, and remove the ones that die. Creatures of unknown toughness are always asked about.
 function settleDeaths(sourceName, affected, opts = {}) {
   const lethal = affected.map(d => {
     const pt = getEffectivePT(d.card);
     return { ...d, toughness: pt ? pt.t : null };
   }).filter(d => {
     if (d.toughness !== null && d.toughness <= 0) return true;
-    if (d.toughness !== null && !(d.card.damage >= d.toughness)) return false;
+    if (d.toughness !== null && !(d.card.damage >= d.toughness) && !d.deathtouch) return false;
     if (isIndestructible(d.card)) { logEvent(`${d.name} is indestructible`); return false; }
     return true;
   });
   if (lethal.length === 0) return;
 
   const verb = opts.exile ? 'Exile' : 'Destroy';
-  const describe = d => `${d.name} (${playerLabel(d.player)}): ${d.card.damage ? `${d.card.damage} damage, ` : ''}toughness ${d.toughness === null ? 'unknown' : d.toughness}`;
+  const describe = d => `${d.name} (${playerLabel(d.player)}): ${d.card.damage ? `${d.card.damage} damage${d.deathtouch ? ' (deathtouch)' : ''}, ` : ''}toughness ${d.toughness === null ? 'unknown' : d.toughness}`;
   let dying = [];
   if (confirm(`${sourceName}\n${lethal.map(describe).join('\n')}\n\n${verb}${lethal.length > 1 ? ' all of them' : ''}?`)) {
     dying = lethal;
@@ -38406,7 +38488,8 @@ const damageTarget = (rule, amount, extra = {}) => ({
 });
 
 // One of your creatures (first target) deals damage equal to its power to the second
-const creatureDealsDamage = (sourceRule, targetRule, after) => ({
+// (the spell itself deals it with spellIsSource)
+const creatureDealsDamage = (sourceRule, targetRule, after, spellIsSource = false) => ({
   steps: [
     { rule: sourceRule, prompt: 'click the creature dealing the damage' },
     { rule: targetRule, prompt: 'click the creature taking the damage' },
@@ -38418,7 +38501,8 @@ const creatureDealsDamage = (sourceRule, targetRule, after) => ({
     if (!source) { logEvent(`${item.cardObj.name}: ${sourceRef.name} is gone`); return; }
     const pt = getEffectivePT(source);
     dealDamage(item.cardObj.name, item.player,
-      [{ target, amount: pt ? pt.p : promptAmount(`${sourceRef.name}'s power?`, 0) }]);
+      [{ target, amount: pt ? pt.p : promptAmount(`${sourceRef.name}'s power?`, 0) }],
+      spellIsSource ? {} : { keywords: getDamageKeywords(source), lifelinkName: sourceRef.name });
     if (after) after(item);
   },
 });
@@ -38628,7 +38712,7 @@ const TARGETED_SPELLS = {
   } },
 
   'Ram Through':          creatureDealsDamage('yourCreature', 'theirCreature'),
-  'Monstrous Emergence':  creatureDealsDamage('yourCreatureOrHand', 'creature'),
+  'Monstrous Emergence':  creatureDealsDamage('yourCreatureOrHand', 'creature', null, true),
   'Horrific Assault':     creatureDealsDamage('yourCreature', 'theirCreature', item => {
     if (getBattlefield(item.player).some(c => ELDRAZI.has(c.name))) adjustLife(item.player, 3);
   }),
@@ -38700,6 +38784,21 @@ const TARGETED_SPELLS = {
     if (graveyardWithout(item.player, item).length < 7) return;
     dealDamage('Rancid Earth', item.player,
       [{ target: makeTargetRef('hero'), amount: 1 }, { target: makeTargetRef('opp'), amount: 1 }, ...hitEachCreature(1)]);
+  }),
+
+  // Lifelink and deathtouch
+  'Toxin Analysis': actOnTargets(['creature'], (card, owner, item, ref) => {
+    addTempKeyword(card, 'deathtouch');
+    addTempKeyword(card, 'lifelink');
+    logEvent(`${ref.name} gains deathtouch and lifelink`);
+  }, item => {
+    createToken('Clue', item.player);
+    logAction('Toxin Analysis creates a Clue token', item.player);
+  }),
+  'Unexpected Fangs': actOnTargets(['creature'], (card, owner, item, ref) => {
+    growCreature(card, 1, item.player);
+    addCounters(card, 'lifelink', 1);
+    logAction(`${ref.name} +1 lifelink (${card.counters.lifelink} total)`, item.player);
   }),
 
   // -X/-X until end of turn
@@ -38781,7 +38880,7 @@ const hasFlying = card => (!card.morphed && FLYING_CREATURES.has(card.name.repla
   || getGrantedKeywords(card).includes('flying');
 
 const abilityDamage = amount => item => {
-  if (item.target) dealDamage(item.sourceCardName, item.player, [{ target: item.target, amount }]);
+  if (item.target) dealDamage(item.sourceCardName, item.player, [{ target: item.target, amount }], { keywords: getSourceKeywords(item) });
 };
 const abilityDestroy = item => {
   if (!item.target) return;
@@ -38797,12 +38896,13 @@ const ACTIVATED_ABILITIES = {
     tap: true, sacrificeSelf: true, resolve: abilityDamage(5) },
   'Desert': { label: 'Tap: 1 damage to attacker', steps: [{ rule: 'attackingCreature' }], tap: true, resolve: abilityDamage(1) },
   'Scattershot Archer': { label: 'Tap: 1 damage to each flyer', tap: true,
-    resolve: item => dealDamage('Scattershot Archer', item.player, hitEachCreature(1, hasFlying)) },
+    resolve: item => dealDamage('Scattershot Archer', item.player, hitEachCreature(1, hasFlying), { keywords: getSourceKeywords(item) }) },
   'Krark-Clan Shaman': { label: 'Sacrifice artifact: 1 damage to each nonflyer', sacrifice: faceUpArtifact,
-    resolve: item => dealDamage('Krark-Clan Shaman', item.player, hitEachCreature(1, c => !hasFlying(c))) },
+    resolve: item => dealDamage('Krark-Clan Shaman', item.player, hitEachCreature(1, c => !hasFlying(c)), { keywords: getSourceKeywords(item) }) },
   'Crypt Rats': { label: '{X}: X damage to everything', x: true,
     resolve: item => dealDamage('Crypt Rats', item.player,
-      [{ target: makeTargetRef('hero'), amount: item.x }, { target: makeTargetRef('opp'), amount: item.x }, ...hitEachCreature(item.x)]) },
+      [{ target: makeTargetRef('hero'), amount: item.x }, { target: makeTargetRef('opp'), amount: item.x }, ...hitEachCreature(item.x)],
+      { keywords: getSourceKeywords(item) }) },
   "Giant's Boulder": { label: '{7}, tap, sacrifice: destroy', steps: [{ rule: 'permanent' }],
     tap: true, sacrificeSelf: true, resolve: abilityDestroy },
   'Undergrowth Leopard': { label: '{1}, sacrifice: destroy', steps: [{ rule: 'artifactOrEnchantment' }],
@@ -40282,6 +40382,13 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   // Leave triggers fire while the card is still on the battlefield
   if (leavingBattlefield) fireLeaveTriggers(card, fromPlayer, unearthExile ? 'exile' : toZone);
 
+  if (leavingBattlefield) {
+    // Its triggers and abilities still on the stack deal damage with the keywords it has now
+    for (const item of state.stack) {
+      if (item.sourceCardId === card.id && !item.sourceKeywords) item.sourceKeywords = getDamageKeywords(card);
+    }
+  }
+
   from.splice(idx, 1);
   if (fromZone === 'graveyard') clearUnearth(card);
   card.zc = (card.zc || 0) + 1; // a card that changed zones is no longer the same target
@@ -40898,9 +41005,9 @@ function markCombatDamage(card, amount) {
 
 // Damage from an attacker blocked by several creatures. blockers: [{ card, pt }], dying: the
 // ones picked to die. Those take lethal damage and the rest of the attacker's power goes to the
-// survivors; the split is asked for only when more than one survives.
-function markMultiBlockDamage(attackerName, power, blockers, dying) {
-  const lethal = b => b.pt ? Math.max(0, b.pt.t - (b.card.damage || 0)) : 0;
+// survivors; the split is asked for only when more than one survives. With deathtouch 1 damage is lethal.
+function markMultiBlockDamage(attackerName, power, blockers, dying, deathtouch = false) {
+  const lethal = b => deathtouch ? 1 : b.pt ? Math.max(0, b.pt.t - (b.card.damage || 0)) : 0;
   let left = power;
   for (const b of dying) {
     const amount = Math.min(left, lethal(b));
@@ -40924,12 +41031,39 @@ function markMultiBlockDamage(attackerName, power, blockers, dying) {
   survivors.forEach((b, i) => markCombatDamage(b.card, amounts[i]));
 }
 
+// Lifelink of the unblocked attackers, once dmg was dealt to the player. If the total was changed by hand,
+// ask how much of it came from the creatures with lifelink, unless there was only one attacker.
+function noteUnblockedLifelink(unblocked, dmg, expected, anyBlocked, gains) {
+  const linkers = unblocked.map(a => ({ card: findBattlefieldCard(a.cardId), player: a.player }))
+    .filter(({ card }) => card && getDamageKeywords(card).lifelink)
+    .map(({ card, player }) => {
+      const pt = getCombatPT(card);
+      return { id: card.id, name: card.morphed ? 'Morph' : card.name, player, amount: pt ? Math.max(0, pt.p) : 0 };
+    });
+  if (linkers.length === 0) return;
+  if (dmg === expected) {
+    for (const { id, ...gain } of linkers) gains.set(id, gain);
+    return;
+  }
+  const names = linkers.map(l => l.name).join(' and ');
+  const amount = unblocked.length === 1 && !anyBlocked ? dmg
+    : promptAmount(`You changed the damage to ${dmg}. How much of it did ${names} deal? (lifelink)`,
+      Math.min(dmg, linkers.reduce((n, l) => n + l.amount, 0)));
+  gains.set(linkers[0].id, { name: names, player: linkers[0].player, amount });
+}
+
 // Combat damage, then the creatures that die. Triggers from both go on the stack,
 // to be resolved while it is still combat.
 function dealCombatDamage() {
   const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
   const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
   const lethal = []; // {card, player} that took lethal damage, to destroy after all damage
+  const lifelinkGains = new Map(); // card id -> { name, player, amount }, once per creature
+  const noteLifelink = (card, player, pt) => {
+    if (pt && getDamageKeywords(card).lifelink) {
+      lifelinkGains.set(card.id, { name: card.morphed ? 'Morph' : card.name, player, amount: pt.p });
+    }
+  };
 
   // --- Blocked combat: attacker vs blocker(s) ---
   const blockedAttackerIds = [...new Set(state.blockerAssignments.map(b => b.attackerCardId))];
@@ -40943,6 +41077,8 @@ function dealCombatDamage() {
 
     const blockers = state.blockerAssignments.filter(b => b.attackerCardId === attackerCardId);
     let totalDamageToAttacker = 0;
+    let hitByDeathtouch = false;
+    const deathtouch = !!atkPT && atkPT.p > 0 && getDamageKeywords(attackerCard).deathtouch;
 
     // Gather blocker info
     const blockerCards = [];
@@ -40953,12 +41089,15 @@ function dealCombatDamage() {
       const blkPT = getCombatPT(blockerCard);
       blockerCards.push({ card: blockerCard, player: b.blockerPlayer, pt: blkPT });
       if (blkPT) totalDamageToAttacker += Math.max(0, blkPT.p);
+      if (blkPT && blkPT.p > 0 && getDamageKeywords(blockerCard).deathtouch) hitByDeathtouch = true;
+      noteLifelink(blockerCard, b.blockerPlayer, blkPT);
     }
+    if (blockerCards.length > 0) noteLifelink(attackerCard, attackerInfo.player, atkPT);
 
     if (blockerCards.length === 1) {
       // Single blocker: auto-calculate
       const blk = blockerCards[0];
-      if (atkPT && blk.pt && atkPT.p + (blk.card.damage || 0) >= blk.pt.t) {
+      if (deathtouch || (atkPT && blk.pt && atkPT.p + (blk.card.damage || 0) >= blk.pt.t)) {
         lethal.push({ card: blk.card, player: blk.player });
       }
       if (atkPT) markCombatDamage(blk.card, atkPT.p);
@@ -40968,10 +41107,13 @@ function dealCombatDamage() {
         const ptStr = b.pt ? ` (${b.pt.p}/${b.pt.t})` : '';
         return `${i}: ${b.card.name}${ptStr}`;
       }).join('\n');
-      const atkStr = atkPT ? ` (${atkPT.p}/${atkPT.t})` : '';
+      const atkStr = atkPT ? ` (${atkPT.p}/${atkPT.t}${deathtouch ? ', deathtouch' : ''})` : '';
+      // 1 damage each is enough with deathtouch, so suggest as many as its power reaches
+      const suggested = deathtouch
+        ? blockerCards.map((b, i) => i).filter(i => !isIndestructible(blockerCards[i].card)).slice(0, atkPT.p).join(', ') : '';
       const picks = prompt(
         `${attackerInfo.name}${atkStr} is blocked by multiple creatures:\n${opts}\n\nEnter numbers of blockers that die (comma-separated), or leave empty for none:`,
-        ''
+        suggested
       );
       const dying = [];
       if (picks !== null && picks.trim() !== '') {
@@ -40983,11 +41125,11 @@ function dealCombatDamage() {
           }
         }
       }
-      if (atkPT) markMultiBlockDamage(attackerInfo.name, atkPT.p, blockerCards, dying);
+      if (atkPT) markMultiBlockDamage(attackerInfo.name, atkPT.p, blockerCards, dying, deathtouch);
     }
 
     // Check if attacker dies (total blocker power vs attacker toughness)
-    if (atkPT && totalDamageToAttacker + (attackerCard.damage || 0) >= atkPT.t) {
+    if (hitByDeathtouch || (atkPT && totalDamageToAttacker + (attackerCard.damage || 0) >= atkPT.t)) {
       lethal.push({ card: attackerCard, player: attackerInfo.player });
     }
     markCombatDamage(attackerCard, totalDamageToAttacker);
@@ -41029,11 +41171,14 @@ function dealCombatDamage() {
             const pt = atkCard ? getCombatPT(atkCard) : null;
             if (atkCard && (!pt || pt.p > 0)) onCombatDamageToPlayer(atkCard, a.player, pt ? pt.p : 0);
           }
+          noteUnblockedLifelink(unblocked, dmg, totalDamage, blockedAttackerIds.length > 0, lifelinkGains);
           onPlayerHitInCombat(state.activePlayer);
         }
       }
     }
   }
+
+  for (const { name, player, amount } of lifelinkGains.values()) gainFromLifelink(name, player, amount);
 
   onBlockedCombatDamage();
   onEndOfCombat();
@@ -43205,6 +43350,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/ gets? [+-]\d|is indestructible$|: no creature to sacrifice$/)) return;
   if (a.match(/ activated \(/)) return;                          // "X activated (sacrificed Y) @ Z"
   if (a.match(/ deals \d+ damage/)) return;                      // "Lightning Bolt deals 3 damage to X"
+  if (a.match(/ lifelink$/)) return;                             // "Sacred Cat lifelink (HL+1)", "X gains deathtouch and lifelink"
   if (a.match(/library empty/i)) return;                         // "X: library empty, nothing milled"
   if (a.match(/chose not to mill/i)) return;                     // "X: chose not to mill"
   if (a.match(/creates? /i) && !a.match(/[Tt]oken$/)) return;     // "creates" descriptions (non-token, skip)
@@ -43548,13 +43694,13 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
-  // Counter tracking: CARDNAME +N +1/+1 (M total)
-  const counterMatch = a.match(/^(.+?) \+(\d+) \+1\/\+1 \((\d+) total\)$/);
+  // Counter tracking: CARDNAME +N TYPE (M total)
+  const counterMatch = a.match(/^(.+?) \+\d+ (.+) \((\d+) total\)$/);
   if (counterMatch) {
     const cn = counterMatch[1].trim();
     const total = parseInt(counterMatch[3]);
     const card = bf.find(c => c.name === cn) || otherBf.find(c => c.name === cn);
-    if (card) card.counters = { '+1/+1': total };
+    if (card) card.counters = { ...card.counters, [counterMatch[2]]: total };
     return;
   }
 
