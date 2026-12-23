@@ -36200,12 +36200,9 @@ function renderCombat() {
     return;
   }
   zone.classList.add('active');
-  // Show Attack All button only when active player has untapped creatures that haven't attacked
+  // Show Attack All button only when it would attack with something
   if (attackAllBtn) {
-    const activeBf = state.activePlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-    const availableCreatures = activeBf.filter(c => c.subzone === 'creature' && !c.tapped && !c.morphed);
-    const unattacked = availableCreatures.filter(c => !state.attackers.some(a => a.cardId === c.id));
-    attackAllBtn.style.display = unattacked.length > 0 && !state.combatDamageDealt ? 'inline-block' : 'none';
+    attackAllBtn.style.display = getAttackAllCreatures().length > 0 && !state.combatDamageDealt ? 'inline-block' : 'none';
   }
   if (state.attackers.length === 0) {
     pairs.innerHTML = `<span style="color:#888;font-style:italic;font-size:12px;">${state.combatDamageDealt ? 'Combat damage dealt' : 'No attackers declared'}</span>`;
@@ -36282,9 +36279,11 @@ function renderZone(elementId, cards, player, zoneName, castableCards, hiddenHan
     }
     const keywordBadges = zoneName === 'battlefield' && isCreatureCard(card)
       ? getGrantedKeywords(card).map(k => `<span class="counter-badge" style="background:#47a;color:#fff" title="Gained from another effect or a condition">${escHtml(k)}</span>`).join('') : '';
+    const sickBadge = zoneName === 'battlefield' && isSummoningSick(card, player)
+      ? `<span class="counter-badge" style="background:#555;color:#ddd" title="Summoning sick: skipped by Attack All">sick</span>` : '';
     const damageBadge = zoneName === 'battlefield' && card.damage
       ? `<span class="counter-badge" style="background:#a33;color:#fff" title="Damage this turn">-${card.damage}</span>` : '';
-    const cardHtml = `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${zoneName}" onclick="cardClick(event, ${card.id}, '${player}', '${zoneName}')">${displayName}${badges}${enchantedBadge}${castableTag}${ratingBadge}${unearthBadge}${ptBadge}${keywordBadges}${damageBadge}</span>`;
+    const cardHtml = `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${zoneName}" onclick="cardClick(event, ${card.id}, '${player}', '${zoneName}')">${displayName}${badges}${enchantedBadge}${castableTag}${ratingBadge}${unearthBadge}${ptBadge}${keywordBadges}${sickBadge}${damageBadge}</span>`;
     if (!hosted) return cardHtml;
     const attachHtml = hosted.map(a => {
       const aPlayer = state.heroBattlefield.find(c => c.id === a.id) ? 'hero' : 'opp';
@@ -36671,7 +36670,7 @@ async function prefetchDeckPT() {
 const TRIGGER_PT = {
   'Plant': { p: 0, t: 1 }, 'Eldrazi Spawn': { p: 0, t: 1 }, 'Wizard': { p: 0, t: 1 },
   'Bird Illusion': { p: 1, t: 1 }, 'Warrior': { p: 1, t: 1 }, 'Robot': { p: 1, t: 1 }, 'Hero Token': { p: 1, t: 1 },
-  'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Samurai': { p: 2, t: 2 }, 'Zombie': { p: 2, t: 2 },
+  'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Samurai': { p: 2, t: 2 }, 'Human Soldier': { p: 1, t: 1 }, 'Zombie': { p: 2, t: 2 },
   'Skeleton': { p: 4, t: 1 },
 };
 for (const entry of Object.values(BACK_FACES)) {
@@ -36866,6 +36865,53 @@ function getSourceKeywords(item) {
   return source ? getDamageKeywords(source) : {};
 }
 
+// Every Pauper-legal creature with printed haste (Scryfall, Dec 2026). Ones that only have it sometimes, and
+// tokens, are left out: give those a "haste" counter by hand.
+const HASTE_CREATURES = new Set([
+  "Akoum Battlesinger", "Ambush Party", "Arc Runner", "Arcbound Hybrid", "Avarax", "Balduvian War-Makers",
+  "Banehound", "Barging Sergeant", "Bellowing Bruiser", "Blackcleave Goblin", "Blitz Automaton",
+  "Bloodthorn Taunter", "Boarding Party", "Brazen Buccaneers", "Breakneck Berserker", "Cerodon Yearling",
+  "Chandra's Emberling", "Chimney Rabble", "Chittering Host", "Clockwork Percussionist", "Crested Craghorn",
+  "Crypt Ripper", "Daybreak Combatants", "Deepcavern Imp", "Devoted Duelist", "Dissatisfied Customer",
+  "Dragon Moose", "Dreg Mangler", "Ember-Eye Wolf", "Embereth Paladin", "Erdwal Ripper", "Fanatical Firebrand",
+  "Fervent Cathar", "Fire Nation Soldier", "Fireblade Artist", "Firefiend Elemental", "Flameborn Hellion",
+  "Frogtosser Banneret", "Furnace Host Charger", "Furnace Spirit", "Gerrard's Irregulars", "Gingerbrute",
+  "Glitterfang", "Goblin Assault Team", "Goblin Champion", "Goblin Chariot", "Goblin Fire Fiend",
+  "Goblin Javelineer", "Goblin Smuggler", "Goblin Striker", "Goblin War Buggy", "Goblin-town Flunkies",
+  "Harried Spearguard", "Heartlash Cinder", "Henchfiend of Ukor", "Hill Gigas", "Hostile Minotaur", "Hotfoot Gnome",
+  "Hotheaded Giant", "Igneous Pouncer", "Impetuous Sunchaser", "Iron League Steed", "Ironhoof Boar",
+  "Keldon Overseer", "Kitchen Imp", "Kolaghan Stormsinger", "Lava Serpent", "Lightning Elemental",
+  "Lightning Shrieker", "Macetail Hystrodon", "Mad Prophet", "Magma Hellion", "Manor Skeleton", "Masked Meower",
+  "Maze Rusher", "Minotaur Skullcleaver", "Minotaur Tactician", "Mountain Bandit", "Mudbrawler Cohort",
+  "Nameless Conqueror", "Nest Robber", "Oggyar Battle-Seer", "Ogre Berserker", "Oxidda Golem", "Pardic Firecat",
+  "Prowcatcher Specialist", "Pyromantic Pilgrim", "Quicksilver, Pietro Maximoff", "Raging Cougar", "Raging Goblin",
+  "Raging Minotaur", "Rakdos Shred-Freak", "Rearing Embermare", "Reckless Brute", "Reckless Lackey", "Red Herring",
+  "Red Tiger Mechan", "Rip-Clan Crasher", "Ronin Houndmaster", "Sarpadian Simulacrum", "Sawblade Scamp",
+  "Seshiro's Living Legacy", "Sewn-Eye Drake", "Shinen of Fury's Fire", "Skitter of Lizards",
+  "Skyknight Legionnaire", "Slash Panther", "Sootstoke Kindler", "Spark Elemental", "Spike Jester",
+  "Starfleet Security", "Stormshriek Feral", "Streaking Oilgorger", "Suq'Ata Lancer", "Swiftgear Drake",
+  "Talruum Minotaur", "Tenement Crasher", "Tenth District Legionnaire", "Thundering Giant", "Tiamat's Fanatics",
+  "Tin Street Dodger", "Tome Shredder", "Torch Courier", "Trailblazing Historian", "Treetop Freedom Fighters",
+  "Tuktuk Grunts", "Tyrranax Atrocity", "Uktabi Drake", "Valley Dasher", "Viashino Branchrider",
+  "Viashino Firstblade", "Viashino Sandscout", "Viashino Sandsprinter", "Village Messenger", "Volcanic Villain",
+  "Voldaren Duelist", "Vulshok Berserker", "Vulshok Sorcerer", "Wild Colos",
+]);
+
+function hasHaste(card) {
+  if (card.unearthed) return true;
+  if (!card.morphed && HASTE_CREATURES.has(normalizeCardName(card.name))) return true;
+  return getGrantedKeywords(card).includes('haste')
+    || Object.keys(card.counters || {}).some(type => type.toLowerCase() === 'haste' && card.counters[type] > 0);
+}
+
+// Summoning sick: a creature without haste that its controller has not had since their latest turn began.
+// Cards from a resumed log have no controlledSince and count as having been there.
+function isSummoningSick(card, player) {
+  if (card.controlledSince === undefined || !isCreatureCard(card)) return false;
+  const latestTurn = turnIndex() - (player === state.activePlayer ? 0 : 1);
+  return card.controlledSince >= latestTurn && !hasHaste(card);
+}
+
 function gainFromLifelink(sourceName, player, amount) {
   if (!(amount > 0)) return;
   logAction(`${sourceName} lifelink`, player);
@@ -37000,6 +37046,7 @@ function createToken(name, player, opts = {}) {
 }
 
 function fireEnterTriggers(card, player) {
+  card.controlledSince = turnIndex(); // for summoning sickness
   // Goes on first, so the enter trigger above it resolves before the sacrifice
   if (card.castMode === 'evoked') {
     pushTrigger(`${card.name} evoke — sacrifice`, player, { effect: 'evoke', sourceCardId: card.id, sourceCardName: card.name });
@@ -40034,9 +40081,22 @@ const TRIGGER_EFFECTS = {
     }
   } },
   firstDay: { onResolve: (player, item) => {
-    growCreature(findBattlefieldCard(item.sourceCardId), 1, player);
+    const card = findBattlefieldCard(item.sourceCardId);
+    growCreature(card, 1, player);
+    if (card) addTempKeyword(card, 'haste');
   } },
 };
+
+// Humans in decks/, which Rally at the Hornburg checks
+const HUMANS = new Set([
+  'Akroan Skyguard', 'Archaeomancer', 'Boarding Party', 'Burning-Tree Emissary', 'Coalition Honor Guard',
+  'Deftblade Elite', 'Delver of Secrets', 'Drannith Healer', 'Drannith Stinger', 'Fallaji Archaeologist',
+  'Gixian Infiltrator', "God-Pharaoh's Faithful", 'Murmuring Mystic', 'Ninja of the Deep Hours', 'Novice Inspector',
+  'Outlaw Medic', 'Search Party Captain', 'Skyward Spider', 'Spinewoods Paladin', 'Standard Bearer',
+  'Thorn of the Black Rose', 'Thraben Inspector', 'Town Greeter', 'Vizier of Tumbling Sands',
+  'Human', 'Human Token', 'Human Soldier', 'Human Soldier Token',
+]);
+const isHuman = card => !card.morphed && isCreatureCard(card) && HUMANS.has(normalizeCardName(card.name));
 
 // ============================================================
 //  SPELLS THAT SET UP OR COPY TRIGGERS
@@ -40079,6 +40139,13 @@ Object.assign(SPELL_RESOLVE_EFFECTS, {
     if (!card) return;
     discardToGY(card, player);
     drawCards(player, 1, 'Learn');
+  },
+  'Rally at the Hornburg': player => {
+    for (let i = 0; i < 2; i++) {
+      createToken('Human Soldier', player);
+      logAction('creates a 1/1 Human Soldier token', player);
+    }
+    for (const c of getBattlefield(player)) if (isHuman(c)) addTempKeyword(c, 'haste');
   },
   'Rotten Reunion': (player, item) => {
     const cards = ['hero', 'opp'].flatMap(p => graveyardWithout(p, item).map(card => ({ card, player: p, name: `${card.name} (${playerLabel(p)})` })));
@@ -40548,7 +40615,7 @@ function getActionsForCard(card, player, zone) {
     if ((card.subzone === 'creature' || card.morphed) && !card.tapped && state.phase === 'co') {
       const isActivePlayer = player === state.activePlayer;
       if (isActivePlayer) {
-        actions.push({ label: `Attack: ${displayName}`, fn: () => attackWithCreature(card, player) });
+        actions.push({ label: `Attack: ${displayName}`, fn: () => attackWithCreature(card, player), warn: isSummoningSick(card, player) });
       } else {
         for (const attacker of state.attackers) {
           actions.push({ label: `Block ${attacker.name}`, fn: () => blockWithCreature(card, player, attacker.cardId, attacker.name) });
@@ -40949,11 +41016,16 @@ function attackWithCreature(card, player) {
   renderGame();
 }
 
+// The active player's untapped creatures that can attack and haven't yet
+function getAttackAllCreatures() {
+  const player = state.activePlayer;
+  return getBattlefield(player).filter(c => c.subzone === 'creature' && c.attachedTo == null && !c.tapped && !c.morphed &&
+    !isSummoningSick(c, player) && !state.attackers.some(a => a.cardId === c.id));
+}
+
 function attackWithAll() {
   const player = state.activePlayer;
-  const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-  const creatures = bf.filter(c => c.subzone === 'creature' && c.attachedTo == null && !c.tapped && !c.morphed &&
-    !state.attackers.some(a => a.cardId === c.id));
+  const creatures = getAttackAllCreatures();
   if (creatures.length === 0) return;
   saveSnapshot();
   const names = [];
