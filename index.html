@@ -38077,8 +38077,7 @@ const ETB_AUTO_EFFECTS = {
         logAction('HYDRA Troopers creates a tapped 2/1 Villain token with menace', player);
       } else {
         // Library holds card names; millCards takes from the top and makes card objects
-        const milled = millCards(player, 2).map(c => c.name);
-        logAction(`HYDRA Troopers mills ${milled.join(', ') || 'nothing (library empty)'}`, player);
+        logMill('HYDRA Troopers', player, millCards(player, 2));
       }
     }
   },
@@ -38088,10 +38087,7 @@ const ETB_AUTO_EFFECTS = {
       const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
       const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
       // Mill 2 (library holds card names; millCards takes from the top and makes card objects)
-      const milled = millCards(player, 2).map(c => c.name);
-      if (milled.length > 0) {
-        logAction(`Ceti Eel mills ${milled.join(', ')}`, player);
-      }
+      logMill('Ceti Eel', player, millCards(player, 2));
       // Count artifacts and creatures in GY (including just-milled cards)
       const eligibleCount = gy.filter(c => {
         return getCardType(c.name) === 'Creature' || isArtifactCard(c);
@@ -38252,7 +38248,8 @@ const SPELL_RESOLVE_EFFECTS = {
       return;
     }
 
-    const revNames = revealed.map(c => c.name).join(', ');
+    // Separated by " | ", since some card names contain a comma
+    const list = cards => cards.map(c => c.name).join(' | ') || '(none)';
     const toHand = revealed.filter(c => getCardType(c.name) === chosenType);
     const toGY   = orderForGraveyard(player, revealed.filter(c => getCardType(c.name) !== chosenType));
 
@@ -38260,9 +38257,7 @@ const SPELL_RESOLVE_EFFECTS = {
     for (const c of toHand) putKnownCardInHand(c, player);
     for (const c of toGY) gy.push(c);
 
-    const handNames = toHand.map(c => c.name).join(', ') || '(none)';
-    const gyNames   = toGY.map(c => c.name).join(', ') || '(none)';
-    logEvent(`Winding Way (${chosenLabel}): reveals ${revealed.length}: ${revNames} → hand: ${handNames}, GY: ${gyNames}`);
+    logEvent(`Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → hand: ${list(toHand)}; GY: ${list(toGY)}`);
   },
 };
 
@@ -43604,7 +43599,9 @@ function parseLogGame(text) {
           let evText = seg.trim();
           if (evText.match(/^hero:\s*/i)) { evPlayer = 'hero'; evText = evText.replace(/^hero:\s*/i, ''); }
           else if (evText.match(/^opp:\s*/i)) { evPlayer = 'opp'; evText = evText.replace(/^opp:\s*/i, ''); }
-          game.events.push({ turn: currentTurn, activePlayer: currentPlayer, player: evPlayer, phase, text: evText });
+          for (const text of splitOldMills(evText)) {
+            game.events.push({ turn: currentTurn, activePlayer: currentPlayer, player: evPlayer, phase, text });
+          }
         }
       }
     }
@@ -43702,21 +43699,17 @@ function reconstructStateAtTurn(game, targetTurn) {
     const olMatches = [...ev.text.matchAll(/\(OL([+-]\d+)\)/g)];
     for (const m of olMatches) rs.oppLife += parseInt(m[1]);
 
-    // Pre-process: Winding Way reveal descriptions contain commas and → separators
-    const windingMatch = ev.text.match(/^Winding Way \([^)]+\): reveals \d+:.+→ hand:\s*(.*?),?\s*GY:\s*(.*)$/i);
-    if (windingMatch) {
+    // Pre-process: Winding Way lists several cards for each zone
+    const winding = parseWindingWay(ev.text);
+    if (winding) {
       keepSpellOnTop(ev.text, () => {
-        const handStr = windingMatch[1].trim();
-        const gyStr   = windingMatch[2].trim();
-        const hand = ev.player === 'hero' ? rs.heroHand : rs.oppHand;
-        const gy   = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
-        if (handStr && handStr !== '(none)') {
-          for (const cn of handStr.split(',').map(s => s.trim()).filter(Boolean)) hand.push(cn);
-        }
-        if (gyStr && gyStr !== '(none)') {
-          for (const cn of gyStr.split(',').map(s => s.trim()).filter(Boolean)) { if (!isToken(cn)) gy.push(cn); }
-        }
+        rs[ev.player + 'Hand'].push(...winding.hand);
+        graveyardOf(ev.player).push(...winding.graveyard);
       });
+      for (const action of splitResumeActions(winding.rest)) {
+        processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken);
+        restoreFrontFaces(rs);
+      }
       continue;
     }
 
@@ -43726,7 +43719,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     if (millDescMatch) {
       const millCount = parseInt(millDescMatch[2]);
       const afterColon = millDescMatch[3];
-      const allParts = afterColon.split(',').map(s => s.trim());
+      const allParts = splitCardNames(afterColon);
       // First N parts are milled card names; the rest are subsequent actions
       const milledNames = allParts.slice(0, millCount);
       const remainingParts = allParts.slice(millCount);
@@ -43774,6 +43767,47 @@ function restoreFrontFaces(rs) {
   for (const p of ['hero', 'opp']) {
     for (const zone of ['Hand', 'Graveyard', 'Exile']) rs[p + zone] = rs[p + zone].map(getFrontFace);
   }
+}
+
+// Before log format version 10, Ceti Eel and HYDRA Troopers wrote "X mills A, B" in the middle of a
+// segment, without the count. Give it its own segment and the count every other mill has.
+function splitOldMills(text) {
+  return text.split(/, (?=(?:Ceti Eel|HYDRA Troopers) mills (?!\d+:|nothing))/)
+    .map(part => part.replace(/^(Ceti Eel|HYDRA Troopers) mills (?!\d+:|nothing)/, '$1 mills 2: '));
+}
+
+// Split a comma-separated list of cards, keeping names such as "Page, Loose Leaf" whole
+function splitCardNames(text) {
+  const names = [];
+  for (const part of text.split(',').map(s => s.trim())) {
+    const joined = `${names[names.length - 1]}, ${part}`;
+    if (names.length && getCardEntry(joined)) names[names.length - 1] = joined;
+    else names.push(part);
+  }
+  return names;
+}
+
+// "Winding Way (creature): reveals 4: A | B | C | D → hand: A | B; GY: C | D", then any further actions.
+// Before log format version 10 it was "reveals 4: A, B, C, D → hand: A, B, GY: C, D".
+// Returns { hand, graveyard, rest }, or null for any other text.
+function parseWindingWay(text) {
+  const m = text.match(/^Winding Way \([^)]+\): reveals (\d+): (.+?) → hand: (.*?)([;,]) GY: (.*)$/);
+  if (!m) return null;
+  const [, count, revealed, handText, separator, gyText] = m;
+  const isNew = separator === ';';
+  const split = list => isNew ? list.split(' | ') : splitCardNames(list);
+  const hand = handText === '(none)' ? [] : split(handText);
+  const inGraveyard = Number(count) - hand.length;
+  if (inGraveyard <= 0) return { hand, graveyard: [], rest: gyText.replace(/^\(none\),?\s*/, '') };
+
+  const parts = split(gyText);
+  if (!isNew) return { hand, graveyard: parts.slice(0, inGraveyard), rest: parts.slice(inGraveyard).join(', ') };
+  // The text after the last " | " is the last card and whatever happened next. That card is
+  // the longest revealed name it starts with.
+  const graveyard = parts.slice(0, inGraveyard - 1);
+  const tail = parts.slice(inGraveyard - 1).join(' | ');
+  const last = split(revealed).filter(name => tail.startsWith(name)).sort((x, y) => y.length - x.length)[0] || tail;
+  return { hand, graveyard: [...graveyard, last], rest: tail.slice(last.length).replace(/^,?\s*/, '') };
 }
 
 function splitResumeActions(text) {

@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 9 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `1e4f0b1d7239` (changes when any log phrase in `index.html` changes)
+- **Format version:** 10 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `df0691caba2a` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -101,7 +101,7 @@ A translated log is one written by another tool from another source, such as a g
 
 ```
 G1 | vs Mono Red Madness | 2026-12-23 | OTP | W
-Format: 9
+Format: 10
 Source: MTGO | SomePlayer | League | 123456789
 --0--
 Mull?: 0
@@ -253,7 +253,8 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Graveyard to battlefield | `<card> returns to battlefield` |
 | Exile to battlefield | `<card> returns to battlefield from exile` |
 | To library | `<card> to top of library`, `<card> to bottom of library` |
-| Mill | ` // <source> mills <n>: <card>, <card>` |
+| Mill | ` // <source> mills <n>: <card>, <card>`, or ` // <source>: library empty, nothing milled` |
+| Winding Way | ` // Winding Way (<creature or land>): reveals <n>: <card> \| <card> → hand: <card>; GY: <card> \| <card>`, see below |
 | Take a milled card | `<source> picks <card>` |
 | Search | `search, <card> to hand`, `search, <card> to GY`, or `search, <card>` for the battlefield |
 | Search for several cards | `search, <card>, <card> to hand`; the ending applies to every card after `search` |
@@ -262,6 +263,14 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Reveal | `reveal <card>`, `reveals hand: <card>, <card>` |
 
 "Graveyard" is `GY` after `to`, and `graveyard` after `from`.
+
+Every mill says how many cards were milled. Count off that many names to find where the list ends, because the player's next action can follow after `, `.
+
+Winding Way puts ` | ` between card names, since some names contain a comma, and `; ` between the hand list and the graveyard list. An empty list is `(none)`. The hand and graveyard cards add up to the number revealed:
+
+```
+Winding Way (creature): reveals 4: Page, Loose Leaf | Forest | Swamp | Satyr Wayfinder → hand: Page, Loose Leaf | Satyr Wayfinder; GY: Forest | Swamp
+```
 
 Milled cards, and cards discarded together, are listed in the order they go into the graveyard, bottom first. That can differ from their library order: when a Death Spark would be directly below them, a creature card is put first.
 An instant or sorcery goes into the graveyard after the cards its own effect mills or discards.
@@ -318,7 +327,9 @@ These are oddities in what the recorder writes today. Handle them when reading, 
   - Triggers from combat damage and combat deaths resolve on the `m2` line. If the turn was ended early, they and any end step triggers resolve on the next turn's `uk` line.
   - After a block, the attacker's combat damage and deaths can follow `// opp:` (or `// hero:`) without switching back: `// opp: Block Plant with Guttersnipe, Combat damage: 6 to Opp (Lotleth Giant), Plant dies in combat`. Use the names, not the prefix, to decide whose they are.
 - `[... countered]` and `[... fizzles]` never get a prefix, whoever is acting.
-- Ceti Eel and HYDRA Troopers write `<card> mills <card>, <card>` without the count.
+- Logs written before format version 10 differ in two ways:
+  - Ceti Eel and HYDRA Troopers write `, <card> mills <card>, <card>` with no count and no ` // ` before it. They mill two cards, or fewer if the library ran out.
+  - Winding Way separates everything with commas: `reveals 4: A, B, C, D → hand: A, B, GY: C, D`.
 - An opponent conceding on their own turn after `--T3--` is written `T4` in the end line, not `T3`.
 - Lines can be edited by hand, so any line may contain free text.
 
@@ -339,6 +350,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 10 | 2026-12-23 | Winding Way separates card names with ` \| ` and its two lists with `; `. Ceti Eel and HYDRA Troopers now write mills like every other card, with the count: ` // Ceti Eel mills 2: <card>, <card>` |
 | 9 | 2026-12-23 | Added rules for translated logs: a required `Format:` line, an optional `Source:` line, and `Unknown` for hidden cards. The recorder's own logs are written as before |
 | 8 | 2026-12-23 | Milled and discarded cards are listed in graveyard order, which puts a creature card directly above Death Spark. A resolving instant or sorcery now goes above the cards its effect mills or discards. No new lines |
 | 7 | 2026-12-23 | Life gained from lifelink is now written as `<card> lifelink (HL+<n>)`, in combat and outside it. Before, it was missing or added by hand as a bare `(HL+<n>)` |
@@ -460,7 +472,6 @@ Bojuka Bog: opponent graveyard is empty
 Burning-Tree Emissary adds {R}{G}
 cascade ${hit ? `hits ${hit}` : 'misses'}${exiled.length ? ` (past ${exiled.join(', ')})` : ''}
 Ceti Eel gets ${eligibleCount} +1/+1 counter${eligibleCount !== 1 ? 's' : ''} (${eligibleCount} artifacts/creatures in GY)
-Ceti Eel mills ${milled.join(', ')}
 co: skipped
 combat damage to and by Deftblade Elite is prevented this turn
 Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})
@@ -498,7 +509,6 @@ Grades: ${grades}
 Hand: ${formatHandList(state.heroHand)}
 Hero Token [put into play]
 HYDRA Troopers creates a tapped 2/1 Villain token with menace
-HYDRA Troopers mills ${milled.join(', ') || 'nothing (library empty)'}
 Khalni Garden creates a 0/1 Plant token
 Late to Dinner creates a Food token
 Lembas no longer in graveyard
@@ -556,7 +566,7 @@ Toxin Analysis creates a Clue token
 uk: 
 ventures → ${room}
 Winding Way (${chosenLabel}): library empty, nothing revealed
-Winding Way (${chosenLabel}): reveals ${revealed.length}: ${revNames} → hand: ${handNames}, GY: ${gyNames}
+Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → hand: ${list(toHand)}; GY: ${list(toGY)}
 
 ${allBlockerNames.join(' and ')} block ${attackerName}
 ${baseName} @ ${target}
