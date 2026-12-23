@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 6 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `d17471ac27a9` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `a77c6d252f7e` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -317,6 +317,7 @@ ${card.name} -1 ${type}${note}
 ${card.name} @ ${stackItem.target.name}
 ${card.name} [put into play]
 ${card.name} dies
+${card.name} dies in combat
 ${card.name} enchants ${hostCard.morphed ? 'Morph' : hostCard.name}
 ${card.name} exiled (unearth end step)
 ${card.name} exiled (unearth — would leave battlefield)
@@ -341,13 +342,11 @@ ${cardName} to hand
 ${cardName}: chose not to mill
 ${cardName}: library empty, nothing milled
 ${d.card.name} dies
-${d.card.name} dies in combat
 ${d.name} is indestructible
 ${displayName} attacks
 ${effectName} mills ${milled.length}: ${milledNames}
 ${effectName} picks ${picked.name}
 ${effectName}: library empty, nothing milled
-${foe.morphed ? 'Morph' : foe.name} dies
 ${item.cardObj.name} enchants ${item.target.name}
 ${item.cardObj.name}: ${item.target.name} is no longer in the graveyard
 ${item.cardObj.name}: ${ref.name} is gone
