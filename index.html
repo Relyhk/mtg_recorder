@@ -42940,7 +42940,8 @@ function parseLogGame(text) {
 
     if (line === '--0--') { section = 'hero-setup'; continue; }
     if (line === '--Opp--' && section === 'hero-setup') { section = 'opp-setup'; continue; }
-    if (line === '--Opp--' && (section === 'hero-turn' || section === 'opp-turn')) {
+    // Right after the setup block, --Opp-- is the opponent's first turn in an OTD game (turn 0)
+    if (line === '--Opp--' && ['opp-setup', 'hero-turn', 'opp-turn'].includes(section)) {
       section = 'opp-turn'; currentPlayer = 'opp'; continue;
     }
 
@@ -43028,7 +43029,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     'Elf', 'Faerie', 'Illusion', 'Merfolk', 'Rat',
     'Sliver', 'Snake', 'Wolf', 'Wurm', 'Construct',
     'Golem', 'Powerstone', 'Incubator', 'Robot',
-    'Cat Zombie', 'Human Soldier', 'Eldrazi Spawn',
+    'Cat Zombie', 'Human Soldier', 'Eldrazi Spawn', 'Bird Illusion', 'Villain',
   ]);
   // Also add "X Token" forms and any token names from the deck lists
   for (const n of [...TOKEN_NAMES]) TOKEN_NAMES.add(n + ' Token');
@@ -43040,7 +43041,7 @@ function reconstructStateAtTurn(game, targetTurn) {
 
   const eventsToProcess = game.events.filter(e => e.turn < targetTurn);
 
-  for (const ev of eventsToProcess) {
+  for (const [evIdx, ev] of eventsToProcess.entries()) {
     const hlMatches = [...ev.text.matchAll(/\(HL([+-]\d+)\)/g)];
     for (const m of hlMatches) rs.heroLife += parseInt(m[1]);
     const olMatches = [...ev.text.matchAll(/\(OL([+-]\d+)\)/g)];
@@ -43086,6 +43087,12 @@ function reconstructStateAtTurn(game, targetTurn) {
     }
 
     const actions = splitResumeActions(ev.text);
+    // "Sac X // X exiled (unearth — would leave battlefield)": X never got where the first action says
+    const replaced = eventsToProcess[evIdx + 1]?.text.match(/^(.+) exiled \(unearth — would leave battlefield\)$/);
+    if (replaced) {
+      const lastAction = actions[actions.length - 1].trim();
+      if (lastAction === `Sac ${replaced[1]}` || lastAction.startsWith(`${replaced[1]} `)) actions.pop();
+    }
     for (const action of actions) {
       processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken);
       restoreFrontFaces(rs);
@@ -43163,7 +43170,6 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/chose not to mill/i)) return;                     // "X: chose not to mill"
   if (a.match(/creates? /i) && !a.match(/[Tt]oken$/)) return;     // "creates" descriptions (non-token, skip)
   if (a.match(/enchants /i)) return;                             // "Aura enchants X"
-  if (a.match(/\bexiled \(unearth/i)) return;                    // "X exiled (unearth — would leave battlefield)"
 
   const bf = player === 'hero' ? rs.heroBattlefield : rs.oppBattlefield;
   const hand = player === 'hero' ? rs.heroHand : rs.oppHand;
@@ -43173,6 +43179,21 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const otherGy = player === 'hero' ? rs.oppGraveyard : rs.heroGraveyard;
   const otherEx = player === 'hero' ? rs.oppExile : rs.heroExile;
   const otherHand = player === 'hero' ? rs.oppHand : rs.heroHand;
+
+  // CARDNAME exiled (unearth end step), or (unearth — would leave battlefield)
+  const unearthExileMatch = a.match(/^(.+?) exiled \(unearth/);
+  if (unearthExileMatch) {
+    const cn = unearthExileMatch[1];
+    const isIt = c => c.name === cn && c.unearthed;
+    const fromOther = !bf.some(isIt) && (otherBf.some(isIt) || !bf.some(c => c.name === cn));
+    const from = fromOther ? otherBf : bf;
+    const idx = from.some(isIt) ? from.findIndex(isIt) : from.findIndex(c => c.name === cn);
+    if (idx >= 0) {
+      from.splice(idx, 1);
+      (fromOther ? otherEx : ex).push(cn);
+    }
+    return;
+  }
 
   // [CARDNAME @ target countered], or fizzles for an Aura whose target is gone: a permanent spell was placed on the battlefield when it was cast
   const counteredMatch = a.match(/^\[(.+?)(?: \(.*?\))*(?: @ .+)? (?:countered|fizzles)\]$/);
@@ -43226,8 +43247,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
-  // CARDNAME dies
-  const diesMatch = a.match(/^(.+?) dies$/i);
+  // CARDNAME dies, or CARDNAME dies in combat
+  const diesMatch = a.match(/^(.+?) dies(?: in combat)?$/i);
   if (diesMatch) {
     const cn = diesMatch[1].trim();
     if (removeBfCard(bf, cn)) { if (!isToken(cn)) gy.push(cn); }
