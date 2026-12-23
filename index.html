@@ -40891,6 +40891,39 @@ document.addEventListener('keydown', function(e) {
   if (key === 't') { e.preventDefault(); nextTurn(); }
 });
 
+// Remember combat damage on a creature until end of turn, like damage from spells
+function markCombatDamage(card, amount) {
+  if (amount > 0) card.damage = (card.damage || 0) + amount;
+}
+
+// Damage from an attacker blocked by several creatures. blockers: [{ card, pt }], dying: the
+// ones picked to die. Those take lethal damage and the rest of the attacker's power goes to the
+// survivors; the split is asked for only when more than one survives.
+function markMultiBlockDamage(attackerName, power, blockers, dying) {
+  const lethal = b => b.pt ? Math.max(0, b.pt.t - (b.card.damage || 0)) : 0;
+  let left = power;
+  for (const b of dying) {
+    const amount = Math.min(left, lethal(b));
+    markCombatDamage(b.card, amount);
+    left -= amount;
+  }
+  const survivors = blockers.filter(b => !dying.includes(b));
+  if (left <= 0 || survivors.length === 0) return;
+  // They were said to survive, so by default none takes lethal damage
+  const most = b => b.pt ? Math.max(0, lethal(b) - 1) : left;
+  let amounts = survivors.map(b => {
+    const amount = Math.min(left, most(b));
+    left -= amount;
+    return amount;
+  });
+  if (survivors.length > 1) {
+    const list = survivors.map(b => `${b.card.name}${b.pt ? ` (${b.pt.p}/${b.pt.t})` : ''}`).join('\n');
+    const answer = prompt(`Damage from ${attackerName} to each surviving blocker, in this order (comma-separated):\n${list}`, amounts.join(', '));
+    if (answer !== null) amounts = answer.split(',').map(n => parseInt(n) || 0);
+  }
+  survivors.forEach((b, i) => markCombatDamage(b.card, amounts[i]));
+}
+
 // Combat damage, then the creatures that die. Triggers from both go on the stack,
 // to be resolved while it is still combat.
 function dealCombatDamage() {
@@ -40919,7 +40952,7 @@ function dealCombatDamage() {
       if (!blockerCard) continue;
       const blkPT = getCombatPT(blockerCard);
       blockerCards.push({ card: blockerCard, player: b.blockerPlayer, pt: blkPT });
-      if (blkPT) totalDamageToAttacker += blkPT.p;
+      if (blkPT) totalDamageToAttacker += Math.max(0, blkPT.p);
     }
 
     if (blockerCards.length === 1) {
@@ -40928,6 +40961,7 @@ function dealCombatDamage() {
       if (atkPT && blk.pt && atkPT.p + (blk.card.damage || 0) >= blk.pt.t) {
         deaths.push({ card: blk.card, player: blk.player });
       }
+      if (atkPT) markCombatDamage(blk.card, atkPT.p);
     } else if (blockerCards.length > 1) {
       // Multiple blockers: let user pick which die
       const opts = blockerCards.map((b, i) => {
@@ -40939,20 +40973,24 @@ function dealCombatDamage() {
         `${attackerInfo.name}${atkStr} is blocked by multiple creatures:\n${opts}\n\nEnter numbers of blockers that die (comma-separated), or leave empty for none:`,
         ''
       );
+      const dying = [];
       if (picks !== null && picks.trim() !== '') {
         const indices = picks.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n));
         for (const idx of indices) {
-          if (idx >= 0 && idx < blockerCards.length) {
+          if (idx >= 0 && idx < blockerCards.length && !dying.includes(blockerCards[idx])) {
+            dying.push(blockerCards[idx]);
             deaths.push({ card: blockerCards[idx].card, player: blockerCards[idx].player });
           }
         }
       }
+      if (atkPT) markMultiBlockDamage(attackerInfo.name, atkPT.p, blockerCards, dying);
     }
 
     // Check if attacker dies (total blocker power vs attacker toughness)
     if (atkPT && totalDamageToAttacker + (attackerCard.damage || 0) >= atkPT.t) {
       deaths.push({ card: attackerCard, player: attackerInfo.player });
     }
+    markCombatDamage(attackerCard, totalDamageToAttacker);
   }
 
   // --- Unblocked combat: damage to defending player ---
