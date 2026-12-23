@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 5 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `ab52fc2fbd36` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `d17471ac27a9` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -186,6 +186,7 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Any other trigger resolves | ` // <trigger name> resolves`; the names are in the phrase list |
 | Triggered or activated by hand | `<card> triggered`, `<card> activated`, plus any `(<detail>)` and `@ <target>` |
 
+- If a card leaves the graveyard before its unearth ability resolves, ` // Unearth <card> (haste, exile at EOT) fizzles` comes just before the text for the move, and the card never reaches the battlefield.
 - `<text as cast>` is the whole cast text, with its detail and target. `Lightning Bolt @ Opp` later gives `Lightning Bolt @ Opp resolves`.
 - Automatic triggers are only logged when they resolve, not when they go on the stack.
 - Lands, and permanents played straight to the battlefield, have no `resolves`.
@@ -222,10 +223,7 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 
 "Graveyard" is `GY` after `to`, and `graveyard` after `from`.
 
-Two draws are written on the line before the one you would expect:
-
-- A dredge that replaces the draw step's draw goes on the `uk` line, and the draw line is `dr: (dredge)`.
-- The monarch's end step draw goes on the `m2` line, not `et`.
+A dredge that replaces the draw step's draw goes on the `dr` line in place of the card name: `dr: Dredge <card> (mill <n>: <card>, <card>)`. The monarch's end step draw goes on the `et` line.
 
 ### Combat
 
@@ -235,6 +233,8 @@ Two draws are written on the line before the one you would expect:
 | Block | `Block <attacker> with <blocker>` |
 | Several blockers | `<blocker> and <blocker> block <attacker>` |
 | Damage to a player | `Combat damage: <n> to Opp (<attacker>, <attacker>)`, one total for all unblocked attackers |
+
+Combat damage, `dies in combat`, and the triggers they cause (such as becoming the monarch) are all on the `co` line, in that order.
 
 ### Everything else
 
@@ -266,7 +266,11 @@ Two draws are written on the line before the one you would expect:
 
 These are oddities in what the recorder writes today. Handle them when reading, but don't copy them when writing.
 
-- After a block, the attacker's combat damage and deaths can follow `// opp:` (or `// hero:`) without switching back: `// opp: Block Plant with Guttersnipe, Combat damage: 6 to Opp (Lotleth Giant), Plant dies in combat`. Use the names, not the prefix, to decide whose they are.
+- Logs written before format version 3 (2026-12-23) differ in four ways. The log itself doesn't say which version wrote it.
+  - A dredge in the draw step is at the end of the `uk` line, and the draw line is `dr: (dredge)`.
+  - The monarch's end step draw is at the end of the `m2` line.
+  - Triggers from combat damage and combat deaths resolve on the `m2` line. If the turn was ended early, they and any end step triggers resolve on the next turn's `uk` line.
+  - After a block, the attacker's combat damage and deaths can follow `// opp:` (or `// hero:`) without switching back: `// opp: Block Plant with Guttersnipe, Combat damage: 6 to Opp (Lotleth Giant), Plant dies in combat`. Use the names, not the prefix, to decide whose they are.
 - `[... countered]` and `[... fizzles]` never get a prefix, whoever is acting.
 - Ceti Eel and HYDRA Troopers write `<card> mills <card>, <card>` without the count.
 - An opponent conceding on their own turn after `--T3--` is written `T4` in the end line, not `T3`.
@@ -290,6 +294,8 @@ The recorder sees both hands and libraries, so it has no way to write a hidden c
 | Version | Date | Change |
 |---|---|---|
 | 5 | 2026-12-23 | Added the `M<match>` header line with the result of each best-of-three match |
+| 4 | 2026-12-23 | An unearth ability now fizzles if its card leaves the graveyard before it resolves |
+| 3 | 2026-12-23 | Events moved to the phase they happen in: draw step dredge to `dr`, combat triggers to `co`, the monarch's draw to `et`. Combat damage and deaths now switch player prefix after a block |
 | 2 | 2026-12-23 | Added the optional `Match:`, `SB_H:` and `SB_O:` lines for best-of-three and post-sideboard games. Other games are written as before |
 | 1 | 2026-12-23 | First published version |
 
@@ -407,9 +413,6 @@ Cut Down: no effect on ${item.target.name}
 Cycle ${card.name}
 discard ${back.name}
 discard ${card.name}
-dr: 
-dr: ${drawn.name}
-dr: (dredge)
 draw ${card.name}
 draw ${card.name} (${source})
 Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})
@@ -480,7 +483,6 @@ Siege Smash: ${card.name} gets +3/+2
 takes ${desigName}
 takes the initiative
 uk: 
-Unearth ${card.name} (haste, exile at EOT)
 ventures → ${room}
 Winding Way (${chosenLabel}): library empty, nothing revealed
 Winding Way (${chosenLabel}): reveals ${revealed.length}: ${revNames} → hand: ${handNames}, GY: ${gyNames}
@@ -515,6 +517,7 @@ flashback ${card.name} (${parts})
 M${m.number} | vs ${state.oppDeckName} | ${today} | Bo3 | ${score} | ${result}
 sacrificed ${sacNames.join(', ')}
 tapped ${tappedCreature.name}
+Unearth ${card.name} (haste, exile at EOT)
 ```
 
 ### Trigger names

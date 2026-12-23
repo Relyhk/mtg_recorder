@@ -35326,6 +35326,7 @@ let state = {
   // Declared attackers this combat [{cardId, player, name}]
   attackers: [],
   blockerAssignments: [],
+  combatDamageDealt: false, // this combat's damage is done, but it is still combat
 
   // Who last logged an action on the current phase line (null = phase just started)
   lastLogPlayer: null,
@@ -36088,7 +36089,9 @@ function renderGame() {
 
   // Disable phase/turn advance when stack has items
   const stackBlocked = state.stack.length > 0;
-  document.getElementById('btn-next-phase').disabled = stackBlocked;
+  const nextPhaseBtn = document.getElementById('btn-next-phase');
+  nextPhaseBtn.disabled = stackBlocked;
+  nextPhaseBtn.textContent = state.phase === 'co' && state.attackers.length > 0 ? 'Combat Damage [P]' : 'Next Phase [P]';
   document.getElementById('btn-next-turn').disabled = stackBlocked;
   document.getElementById('btn-repeat').disabled = !lastRepeatFn;
 
@@ -36141,10 +36144,10 @@ function renderCombat() {
     const activeBf = state.activePlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
     const availableCreatures = activeBf.filter(c => c.subzone === 'creature' && !c.tapped && !c.morphed);
     const unattacked = availableCreatures.filter(c => !state.attackers.some(a => a.cardId === c.id));
-    attackAllBtn.style.display = unattacked.length > 0 ? 'inline-block' : 'none';
+    attackAllBtn.style.display = unattacked.length > 0 && !state.combatDamageDealt ? 'inline-block' : 'none';
   }
   if (state.attackers.length === 0) {
-    pairs.innerHTML = '<span style="color:#888;font-style:italic;font-size:12px;">No attackers declared</span>';
+    pairs.innerHTML = `<span style="color:#888;font-style:italic;font-size:12px;">${state.combatDamageDealt ? 'Combat damage dealt' : 'No attackers declared'}</span>`;
     return;
   }
   pairs.innerHTML = state.attackers.map(attacker => {
@@ -36855,7 +36858,6 @@ function addCounters(card, type, n) {
 function putOntoBattlefield(card, player, subzone, opts = {}) {
   card.subzone = subzone || inferSubzone(card.name);
   if (entersTapped(card, player) || opts.tapped) card.tapped = true;
-  if (opts.unearth) card.unearthed = true;
   getBattlefield(player).push(card);
   fireEnterTriggers(card, player);
   return card;
@@ -37806,15 +37808,12 @@ const ETB_AUTO_EFFECTS = {
     onResolve: function(player) {
       const opp = player === 'hero' ? 'opp' : 'hero';
       const targetGY = opp === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-      const targetExile = opp === 'hero' ? state.heroExile : state.oppExile;
       const count = targetGY.length;
       if (count === 0) {
         logAction('Bojuka Bog: opponent graveyard is empty', player);
         return;
       }
-      while (targetGY.length > 0) {
-        targetExile.push(targetGY.pop());
-      }
+      for (const card of [...targetGY].reverse()) moveCard(card, opp, 'graveyard', opp, 'exile');
       logAction(`Bojuka Bog exiles opponent's graveyard (${count} cards)`, player);
     }
   },
@@ -38089,8 +38088,8 @@ const targetIsCreature = ref => {
   return card && isCreatureCard(card) ? null : 'must be a creature on the battlefield';
 };
 const targetIsPermanent = ref => ref.zone === 'battlefield' ? null : 'must be a permanent';
-// Unearthed cards and cards returning through a trigger sit on the stack but aren't spells
-const isSpellItem = item => !!item && item.isCard && !item.unearth && !item.entersTapped;
+// Cards returning through a trigger sit on the stack but aren't spells
+const isSpellItem = item => !!item && item.isCard && !item.entersTapped;
 const targetIsSpell = (what, pred = () => true) => ref => {
   const item = getTargetStackItem(ref);
   return isSpellItem(item) && pred(item.cardObj) ? null : `must be ${what} on the stack`;
@@ -39466,6 +39465,13 @@ const TRIGGER_EFFECTS = {
     onResolve: (player, item, picks) => UNDERCITY_EFFECTS[item.room].onResolve(player, item, picks),
   },
   monarch: { onResolve: player => becomeMonarch(player) },
+  unearth: { onResolve: (player, item) => {
+    const card = getZone(player, 'graveyard').find(c => c.id === item.unearthCardId);
+    if (!card) return;
+    card.subzone = getCardType(card.name) === 'Creature' ? 'creature' : 'other';
+    card.unearthed = true;
+    moveCard(card, player, 'graveyard', player, 'battlefield');
+  } },
   initiative: { onResolve: player => takeInitiative(player) },
   copies: { onResolve: (player, item) => {
     const effect = getSpellResolveEffect(item.spell);
@@ -39538,6 +39544,7 @@ Object.assign(SPELL_RESOLVE_EFFECTS, {
     for (const card of back) {
       const gy = getZone(player, 'graveyard');
       gy.splice(gy.indexOf(card), 1);
+      clearUnearth(card);
       libraryOf(player).push(card.name);
       logAction(`shuffle ${card.name} into library`, player);
     }
@@ -39589,6 +39596,7 @@ const creatureToLibraryTop = {
     if (!pick) return;
     const gy = getZone(player, 'graveyard');
     gy.splice(gy.indexOf(pick.card), 1);
+    clearUnearth(pick.card);
     libraryOf(player).unshift(pick.card.name);
     logAction(`${pick.card.name} to top of library`, player);
   },
@@ -39814,29 +39822,25 @@ function hasUnearth(name) {
   return lookupCard(UNEARTH_CARDS, name) || false;
 }
 
+// The card stays in the graveyard while the ability is on the stack
 function unearthActivate(card, player) {
+  if (!getZone(player, 'graveyard').includes(card)) return;
   saveSnapshot();
-  const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-  const idx = gy.findIndex(c => c.id === card.id);
-  if (idx === -1) return;
-  gy.splice(idx, 1);
-  card.castableFrom = null;
-  card.tapped = false;
-  // Determine subzone based on card type
-  const cardType = getCardType(card.name);
-  card.subzone = cardType === 'Creature' ? 'creature' : 'other';
-  // Push to stack so opponent can respond before it enters
-  const stackItem = {
-    id: card.id,
-    name: `Unearth ${card.name} (haste, exile at EOT)`,
-    player,
-    isCard: true,
-    cardObj: card,
-    unearth: true
-  };
-  state.stack.push(stackItem);
-  logAction(`Unearth ${card.name} (haste, exile at EOT)`, player);
+  const notation = `Unearth ${card.name} (haste, exile at EOT)`;
+  pushTrigger(notation, player, { effect: 'unearth', unearthCardId: card.id });
+  logAction(notation, player);
   renderGame();
+}
+
+const isBeingUnearthed = card => state.stack.some(s => s.unearthCardId === card.id);
+
+// A card that leaves the graveyard can no longer be unearthed: take the ability off the stack.
+// Call before logging the move, so the log reader sees the fizzle first.
+function clearUnearth(card) {
+  for (const item of state.stack.filter(s => s.unearthCardId === card.id)) {
+    state.stack.splice(state.stack.indexOf(item), 1);
+    logEvent(`${item.name} fizzles`);
+  }
 }
 
 // ============================================================
@@ -40096,7 +40100,7 @@ function getActionsForCard(card, player, zone) {
       actions.push({ label: 'Cast with Flashback', fn: () => flashbackCast(card, player) });
     }
     // Unearth button for cards with unearth
-    if (hasUnearth(card.name)) {
+    if (hasUnearth(card.name) && !isBeingUnearthed(card)) {
       actions.push({ label: '⚡ Unearth (haste, exile EOT)', fn: () => unearthActivate(card, player) });
     }
     actions.push({ label: 'Return to Hand', fn: () => gyToHand(card, player) });
@@ -40218,6 +40222,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   if (leavingBattlefield) fireLeaveTriggers(card, fromPlayer, unearthExile ? 'exile' : toZone);
 
   from.splice(idx, 1);
+  if (fromZone === 'graveyard') clearUnearth(card);
   card.zc = (card.zc || 0) + 1; // a card that changed zones is no longer the same target
   card.damage = 0;
   card.tapped = false;
@@ -40734,23 +40739,23 @@ function upkeepCost(card, player) {
 
 function gyToHand(card, player) {
   saveSnapshot();
-  logAction(`Return ${card.name} to hand`, player);
   moveCard(card, player, 'graveyard', player, 'hand');
+  logAction(`Return ${card.name} to hand`, player);
   renderGame();
 }
 
 function gyToBattlefield(card, player, subzone) {
   saveSnapshot();
   card.subzone = subzone;
-  logAction(`${card.name} returns to battlefield`, player);
   moveCard(card, player, 'graveyard', player, 'battlefield');
+  logAction(`${card.name} returns to battlefield`, player);
   renderGame();
 }
 
 function gyToExile(card, player) {
   saveSnapshot();
-  logAction(`Exile ${card.name} from graveyard`, player);
   moveCard(card, player, 'graveyard', player, 'exile');
+  logAction(`Exile ${card.name} from graveyard`, player);
   renderGame();
 }
 
@@ -40804,10 +40809,12 @@ function nextTurn() {
   saveSnapshot();
   const startTurn = state.turn;
   const startPlayer = state.activePlayer;
-  // Advance phases until we land on UK of the next active player/turn
+  // Advance phases until we land on UK of the next active player/turn, or until something
+  // triggers: it has to be resolved in the phase it happened in
   do {
     advancePhase(false);
-  } while (state.phaseIndex !== 0 || (state.turn === startTurn && state.activePlayer === startPlayer));
+  } while (state.stack.length === 0
+    && (state.phaseIndex !== 0 || (state.turn === startTurn && state.activePlayer === startPlayer)));
   renderGame();
 }
 
@@ -40823,9 +40830,147 @@ document.addEventListener('keydown', function(e) {
   if (key === 't') { e.preventDefault(); nextTurn(); }
 });
 
+// Combat damage, then the creatures that die. Triggers from both go on the stack,
+// to be resolved while it is still combat.
+function dealCombatDamage() {
+  const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
+  const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
+  const deaths = []; // {card, player} to move to GY after all damage
+
+  // --- Blocked combat: attacker vs blocker(s) ---
+  const blockedAttackerIds = [...new Set(state.blockerAssignments.map(b => b.attackerCardId))];
+  for (const attackerCardId of blockedAttackerIds) {
+    const attackerInfo = state.attackers.find(a => a.cardId === attackerCardId);
+    if (!attackerInfo) continue;
+    const atkBf = attackerInfo.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+    const attackerCard = atkBf.find(c => c.id === attackerCardId);
+    if (!attackerCard) continue;
+    const atkPT = getCombatPT(attackerCard);
+
+    const blockers = state.blockerAssignments.filter(b => b.attackerCardId === attackerCardId);
+    let totalDamageToAttacker = 0;
+
+    // Gather blocker info
+    const blockerCards = [];
+    for (const b of blockers) {
+      const blkBf = b.blockerPlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+      const blockerCard = blkBf.find(c => c.id === b.blockerCardId);
+      if (!blockerCard) continue;
+      const blkPT = getCombatPT(blockerCard);
+      blockerCards.push({ card: blockerCard, player: b.blockerPlayer, pt: blkPT });
+      if (blkPT) totalDamageToAttacker += blkPT.p;
+    }
+
+    if (blockerCards.length === 1) {
+      // Single blocker: auto-calculate
+      const blk = blockerCards[0];
+      if (atkPT && blk.pt && atkPT.p + (blk.card.damage || 0) >= blk.pt.t) {
+        deaths.push({ card: blk.card, player: blk.player });
+      }
+    } else if (blockerCards.length > 1) {
+      // Multiple blockers: let user pick which die
+      const opts = blockerCards.map((b, i) => {
+        const ptStr = b.pt ? ` (${b.pt.p}/${b.pt.t})` : '';
+        return `${i}: ${b.card.name}${ptStr}`;
+      }).join('\n');
+      const atkStr = atkPT ? ` (${atkPT.p}/${atkPT.t})` : '';
+      const picks = prompt(
+        `${attackerInfo.name}${atkStr} is blocked by multiple creatures:\n${opts}\n\nEnter numbers of blockers that die (comma-separated), or leave empty for none:`,
+        ''
+      );
+      if (picks !== null && picks.trim() !== '') {
+        const indices = picks.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n));
+        for (const idx of indices) {
+          if (idx >= 0 && idx < blockerCards.length) {
+            deaths.push({ card: blockerCards[idx].card, player: blockerCards[idx].player });
+          }
+        }
+      }
+    }
+
+    // Check if attacker dies (total blocker power vs attacker toughness)
+    if (atkPT && totalDamageToAttacker + (attackerCard.damage || 0) >= atkPT.t) {
+      deaths.push({ card: attackerCard, player: attackerInfo.player });
+    }
+  }
+
+  // --- Unblocked combat: damage to defending player ---
+  const unblocked = state.attackers.filter(a =>
+    !state.blockerAssignments.some(b => b.attackerCardId === a.cardId)
+  );
+  if (unblocked.length > 0) {
+    let totalDamage = 0;
+    const damageDetails = [];
+    for (const a of unblocked) {
+      const bf = a.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+      const card = bf.find(c => c.id === a.cardId);
+      if (card) {
+        const pt = getCombatPT(card);
+        const power = pt ? pt.p : 0;
+        totalDamage += power;
+        damageDetails.push(`${a.name} (${power})`);
+      }
+    }
+    if (totalDamage > 0) {
+      const adjusted = prompt(
+        `Deal combat damage? Unblocked:\n${damageDetails.join('\n')}\n\nTotal damage to ${defLabel}: ${totalDamage}\n\nAdjust if needed (trample, etc.) or OK to confirm:`,
+        String(totalDamage)
+      );
+      if (adjusted !== null) {
+        const dmg = parseInt(adjusted);
+        if (!isNaN(dmg) && dmg > 0) {
+          if (defendingPlayer === 'hero') {
+            state.heroLife -= dmg;
+          } else {
+            state.oppLife -= dmg;
+          }
+          logAction(`Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})`, state.activePlayer);
+          for (const a of unblocked) {
+            const atkCard = findBattlefieldCard(a.cardId);
+            const pt = atkCard ? getCombatPT(atkCard) : null;
+            if (atkCard && (!pt || pt.p > 0)) onCombatDamageToPlayer(atkCard, a.player, pt ? pt.p : 0);
+          }
+          onPlayerHitInCombat(state.activePlayer);
+        }
+      }
+    }
+  }
+
+  onBlockedCombatDamage();
+  onEndOfCombat();
+
+  // --- Move dead creatures to graveyard ---
+  if (deaths.length > 0) {
+    // Confirm deaths with user (they may want to adjust for pump spells, etc.)
+    const deathList = deaths.map(d => `${d.card.name} (${d.player === 'hero' ? 'Hero' : 'Opp'})`).join('\n');
+    const confirmDeaths = confirm(`Creatures that die in combat:\n${deathList}\n\nProceed?`);
+    if (confirmDeaths) {
+      for (const d of deaths) {
+        // Check card is still on battlefield (might have been removed by earlier death trigger)
+        const bf = d.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
+        if (bf.find(c => c.id === d.card.id)) {
+          logAction(`${d.card.name} dies in combat`, d.player);
+          moveCard(d.card, d.player, 'battlefield', d.player, 'graveyard');
+        }
+      }
+    }
+  }
+
+  state.attackers = [];
+  state.blockerAssignments = [];
+  state.combatDamageDealt = true;
+}
+
 function advancePhase(doRender = true) {
+  // Leaving combat takes two steps when creatures attacked: damage first, then main phase 2
+  if (state.phase === 'co' && state.attackers.length > 0) {
+    dealCombatDamage();
+    if (doRender) renderGame();
+    return;
+  }
+
   state.phaseIndex++;
-  
+
   if (state.phaseIndex >= PHASES.length) {
     // End of turn — switch active player
     state.phaseIndex = 0;
@@ -40857,140 +41002,8 @@ function advancePhase(doRender = true) {
 
   state.phase = PHASES[state.phaseIndex];
   state.lastLogPlayer = null;
+  state.combatDamageDealt = false;
   lastCounterInfo = { cardId: null, type: null, direction: null };
-
-  // Combat damage auto-calculation when moving to m2
-  if (state.phase === 'm2' && state.attackers.length > 0) {
-    const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
-    const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
-    const deaths = []; // {card, player} to move to GY after all damage
-
-    // --- Blocked combat: attacker vs blocker(s) ---
-    const blockedAttackerIds = [...new Set(state.blockerAssignments.map(b => b.attackerCardId))];
-    for (const attackerCardId of blockedAttackerIds) {
-      const attackerInfo = state.attackers.find(a => a.cardId === attackerCardId);
-      if (!attackerInfo) continue;
-      const atkBf = attackerInfo.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-      const attackerCard = atkBf.find(c => c.id === attackerCardId);
-      if (!attackerCard) continue;
-      const atkPT = getCombatPT(attackerCard);
-
-      const blockers = state.blockerAssignments.filter(b => b.attackerCardId === attackerCardId);
-      let totalDamageToAttacker = 0;
-
-      // Gather blocker info
-      const blockerCards = [];
-      for (const b of blockers) {
-        const blkBf = b.blockerPlayer === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-        const blockerCard = blkBf.find(c => c.id === b.blockerCardId);
-        if (!blockerCard) continue;
-        const blkPT = getCombatPT(blockerCard);
-        blockerCards.push({ card: blockerCard, player: b.blockerPlayer, pt: blkPT });
-        if (blkPT) totalDamageToAttacker += blkPT.p;
-      }
-
-      if (blockerCards.length === 1) {
-        // Single blocker: auto-calculate
-        const blk = blockerCards[0];
-        if (atkPT && blk.pt && atkPT.p + (blk.card.damage || 0) >= blk.pt.t) {
-          deaths.push({ card: blk.card, player: blk.player });
-        }
-      } else if (blockerCards.length > 1) {
-        // Multiple blockers: let user pick which die
-        const opts = blockerCards.map((b, i) => {
-          const ptStr = b.pt ? ` (${b.pt.p}/${b.pt.t})` : '';
-          return `${i}: ${b.card.name}${ptStr}`;
-        }).join('\n');
-        const atkStr = atkPT ? ` (${atkPT.p}/${atkPT.t})` : '';
-        const picks = prompt(
-          `${attackerInfo.name}${atkStr} is blocked by multiple creatures:\n${opts}\n\nEnter numbers of blockers that die (comma-separated), or leave empty for none:`,
-          ''
-        );
-        if (picks !== null && picks.trim() !== '') {
-          const indices = picks.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n));
-          for (const idx of indices) {
-            if (idx >= 0 && idx < blockerCards.length) {
-              deaths.push({ card: blockerCards[idx].card, player: blockerCards[idx].player });
-            }
-          }
-        }
-      }
-
-      // Check if attacker dies (total blocker power vs attacker toughness)
-      if (atkPT && totalDamageToAttacker + (attackerCard.damage || 0) >= atkPT.t) {
-        deaths.push({ card: attackerCard, player: attackerInfo.player });
-      }
-    }
-
-    // --- Unblocked combat: damage to defending player ---
-    const unblocked = state.attackers.filter(a =>
-      !state.blockerAssignments.some(b => b.attackerCardId === a.cardId)
-    );
-    if (unblocked.length > 0) {
-      let totalDamage = 0;
-      const damageDetails = [];
-      for (const a of unblocked) {
-        const bf = a.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-        const card = bf.find(c => c.id === a.cardId);
-        if (card) {
-          const pt = getCombatPT(card);
-          const power = pt ? pt.p : 0;
-          totalDamage += power;
-          damageDetails.push(`${a.name} (${power})`);
-        }
-      }
-      if (totalDamage > 0) {
-        const adjusted = prompt(
-          `Deal combat damage? Unblocked:\n${damageDetails.join('\n')}\n\nTotal damage to ${defLabel}: ${totalDamage}\n\nAdjust if needed (trample, etc.) or OK to confirm:`,
-          String(totalDamage)
-        );
-        if (adjusted !== null) {
-          const dmg = parseInt(adjusted);
-          if (!isNaN(dmg) && dmg > 0) {
-            if (defendingPlayer === 'hero') {
-              state.heroLife -= dmg;
-            } else {
-              state.oppLife -= dmg;
-            }
-            logAction(`Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})`, state.activePlayer);
-            for (const a of unblocked) {
-              const atkCard = findBattlefieldCard(a.cardId);
-              const pt = atkCard ? getCombatPT(atkCard) : null;
-              if (atkCard && (!pt || pt.p > 0)) onCombatDamageToPlayer(atkCard, a.player, pt ? pt.p : 0);
-            }
-            onPlayerHitInCombat(state.activePlayer);
-          }
-        }
-      }
-    }
-
-    onBlockedCombatDamage();
-    onEndOfCombat();
-
-    // --- Move dead creatures to graveyard ---
-    if (deaths.length > 0) {
-      // Confirm deaths with user (they may want to adjust for pump spells, etc.)
-      const deathList = deaths.map(d => `${d.card.name} (${d.player === 'hero' ? 'Hero' : 'Opp'})`).join('\n');
-      const confirmDeaths = confirm(`Creatures that die in combat:\n${deathList}\n\nProceed?`);
-      if (confirmDeaths) {
-        for (const d of deaths) {
-          // Check card is still on battlefield (might have been removed by earlier death trigger)
-          const bf = d.player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
-          if (bf.find(c => c.id === d.card.id)) {
-            logAction(`${d.card.name} dies in combat`, d.player);
-            moveCard(d.card, d.player, 'battlefield', d.player, 'graveyard');
-          }
-        }
-      }
-    }
-
-    // Clear declared attackers when combat ends
-    state.attackers = [];
-    state.blockerAssignments = [];
-  } else if (state.phase === 'm2') {
-    state.attackers = [];
-    state.blockerAssignments = [];
-  }
 
   // Unearth exile triggers go on the stack at beginning of end step
   if (state.phase === 'et') {
@@ -41012,6 +41025,8 @@ function advancePhase(doRender = true) {
 
   if (state.phase === 'et') onEndStep();
 
+  addLogLine(`${state.phase}: `); // before anything that logs, so it lands on this phase's line
+
   // Monarch draws a card at the beginning of their end step
   if (state.phase === 'et' && state.monarch === state.activePlayer) {
     const drawn = drawCard(state.activePlayer);
@@ -41025,23 +41040,11 @@ function advancePhase(doRender = true) {
     // Skip draw on T1 for player on the play (OTP hero T1, or OTD opp T0)
     const skipDraw = (state.playDraw === 'OTP' && state.turn === 1 && state.activePlayer === 'hero') ||
                      (state.playDraw === 'OTD' && state.turn === 0 && state.activePlayer === 'opp');
-    if (!skipDraw) {
-      // Offer dredge choice if applicable
-      if (getDredgeOptions(state.activePlayer).length > 0 && promptDredge(state.activePlayer)) {
-        addLogLine('dr: (dredge)');
-      } else {
-        const drawn = drawCard(state.activePlayer);
-        if (drawn) {
-          addLogLine(`dr: ${drawn.name}`);
-        } else {
-          addLogLine('dr: ');
-        }
-      }
-    } else {
-      addLogLine('dr: ');
+    // Offer dredge choice if applicable
+    if (!skipDraw && !promptDredge(state.activePlayer)) {
+      const drawn = drawCard(state.activePlayer);
+      if (drawn) logAction(drawn.name, state.activePlayer);
     }
-  } else {
-    addLogLine(`${state.phase}: `);
   }
 
   // Untap step — untap all permanents for active player, then upkeep triggers
@@ -41066,7 +41069,7 @@ const expandedStackItems = new Set();
 function getDefaultResolveZone(item) {
   const card = item.cardObj;
   if (!card) return null;
-  if (item.unearth || item.entersTapped) return card.subzone === 'other' ? 'other' : 'creature';
+  if (item.entersTapped) return card.subzone === 'other' ? 'other' : 'creature';
   if (card.morphed) return 'creature';
   const type = getCardType(card.name);
   if (!type) return null;
@@ -41429,7 +41432,7 @@ function resolveAndLog(id, destination) {
       card.rebound = hasCardFlag(card.name, 'rb') && !item.castFrom && !item.flashback && !item.madness;
     } else {
       attachResolvingAura(item);
-      putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped, unearth: item.unearth });
+      putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped });
     }
   }
   applyTriggerResolveEffect(item);
@@ -41985,6 +41988,7 @@ function moveAllFromZone(player, sourceZone, destZone) {
       const idx = from.findIndex(c => c.id === card.id);
       if (idx !== -1) {
         from.splice(idx, 1);
+        if (actualFromZone === 'graveyard') clearUnearth(card);
         lib.push(card.name);
       }
     }
@@ -43070,6 +43074,14 @@ function processResumeAction(action, player, phase, rs, isToken) {
   // Skip pure annotations and informational events
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
   if (a.match(/^.+ resolves$/)) return;
+  // An unearthed card is placed on the battlefield when the ability is activated, so put it back
+  const unearthFizzleMatch = a.match(/^\[?Unearth (.+?) \(.*\) (?:fizzles|countered\])$/);
+  if (unearthFizzleMatch) {
+    const cn = unearthFizzleMatch[1];
+    if (removeBfCard(rs.heroBattlefield, cn)) rs.heroGraveyard.push(cn);
+    else if (removeBfCard(rs.oppBattlefield, cn)) rs.oppGraveyard.push(cn);
+    return;
+  }
   if (a.match(/^.+ fizzles$/)) return;
   if (a.match(/^.+ attacks?$/i)) return;
   if (a.match(/^Block /i)) return;
@@ -43199,6 +43211,12 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const shuffleInMatch = a.match(/^shuffle (.+?) into library$/);
   if (shuffleInMatch) {
     removeFromArray(gy, shuffleInMatch[1]);
+    return;
+  }
+
+  // Bojuka Bog exiles opponent's graveyard (N cards)
+  if (a.match(/^Bojuka Bog exiles opponent's graveyard/)) {
+    otherEx.push(...otherGy.splice(0));
     return;
   }
 
