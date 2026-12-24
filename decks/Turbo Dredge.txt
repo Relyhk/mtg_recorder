@@ -8,11 +8,26 @@
 4 Generous Ent
 4 Winding Way
 2 Gnaw to the Bone
-3 Dread Return
-4 Malevolent Rumble
+4 Dread Return
+3 Malevolent Rumble
 3 Holdout Settlement
 3 Survivors' Encampment
 1 Haunted Mire
 1 Wooded Ridgeline
 5 Forest
 4 Khalni Garden
+
+Sideboard:
+3 Faerie Macabre
+3 Fang Dragon
+3 Mesmeric Fiend
+2 Gnaw to the Bone
+2 Ancient Grudge
+2 Masked Vandal
+
+TOKENS
+CT:
+Plant
+Eldrazi Spawn
+NCT:
+Food
