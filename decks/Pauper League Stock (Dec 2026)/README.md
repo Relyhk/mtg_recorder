@@ -44,3 +44,13 @@ Notes:
 - Simic Sojourners (Esper Sojourners, Make It So, Vizier of Tumbling Sands) is new: 5 5-0s, all Dec 11 to 17. The name is mine.
 - Typicality below ~0.95 means the archetype has no settled list (White Aggro, Turbo Fog, Ephemerate Tron, Tron, Familiars); treat those picks as one representative build.
 - This is the only gauntlet in the app. The previous ones ("Pauper League 5-0s (Dec 2026)" and "Pauper League Average Decks") were removed on 2026-12-21; they remain in git history.
+
+## Rebuilt from a match (not part of the 5-0 sample)
+
+**[Rebuild] Twiddle Storm (Daydrum).txt**, added 2026-12-24. Same archetype as Simic Sojourners, rebuilt from Jeff's two games against Daydrum on MTGO (2026-12-24), so it has no meta share. None of the published lists checked runs Focus the Mind in this deck.
+
+- Minimum copies seen in one game: 4 Fertile Ground, 4 Snow-Covered Forest, 3 Focus the Mind, 3 Rimewood Falls, 3 Utopia Sprawl, 3 Wild Growth, 2 Esper Sojourners, 2 Lórien Revealed, 2 Preordain, 2 Twitch, 2 Vizier of Tumbling Sands, 1 Brainstorm, 1 Make It So, 1 Plunder the Trollshaws, 1 Snow-Covered Island, 1 Stream of Thought, 1 Tangled Islet.
+- Extra copies of those cards are estimates, guided by the published lists.
+- Never seen: Reaping the Graves (2, from the published lists) and the whole sideboard (copied from Sodeq, [Challenge 2026-12-20](https://www.mtgo.com/decklist/pauper-challenge-32-2026-12-2012862660), and rerere, [League 2026-12-22](https://www.mtgo.com/decklist/pauper-league-2026-12-2211345), who share the same 15).
+- Left out on purpose: Land Grant, Deep Analysis, Overgrowth and Candy Trail, which those lists run but Daydrum never showed. Extra dual lands replace Land Grant.
+- Token: Officer (Make It So).
