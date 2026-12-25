@@ -18181,6 +18181,7 @@ const CARD_TYPES = {
   "Machinate": "Instant|U",
   "Machine God's Effigy": "Artifact|",
   "Machine Over Matter": "Instant|U",
+  "Machinesmith Automaton": "Creature|R",
   "Machinist's Arsenal": "Artifact|W",
   "Machinist's Dismissal": "Instant|U",
   "Mad Auntie": "Creature|B",
@@ -36922,13 +36923,20 @@ const DEATHTOUCH_CREATURES = new Set([
   "Walltop Sentries", "Wasteland Scorpion", "Winged Coatl", "Writhing Necromass", "Yuan-Ti Fang-Blade",
 ]);
 
-// Lifelink and deathtouch a permanent has right now: printed, granted or from a keyword counter
+// Creatures in decks/ with printed trample. Give others a "trample" counter by hand.
+const TRAMPLE_CREATURES = new Set([
+  'Annoyed Altisaur', 'Avenging Hunter', 'Bannerhide Krushok', 'Bramble Wurm', 'Jewel Thief', 'Machinesmith Automaton',
+  'Nyxborn Hydra', 'Primordial Pachyderm', 'Spinewoods Paladin',
+]);
+
+// Lifelink, deathtouch and trample a permanent has right now: printed, granted or from a keyword counter
 function getDamageKeywords(card) {
   const name = normalizeCardName(card.name);
   const gained = getGrantedKeywords(card);
   const counters = Object.keys(card.counters || {}).filter(type => card.counters[type] > 0).map(type => type.toLowerCase());
   const has = (keyword, printed) => (!card.morphed && printed.has(name)) || gained.includes(keyword) || counters.includes(keyword);
-  return { lifelink: has('lifelink', LIFELINK_CREATURES), deathtouch: has('deathtouch', DEATHTOUCH_CREATURES) };
+  return { lifelink: has('lifelink', LIFELINK_CREATURES), deathtouch: has('deathtouch', DEATHTOUCH_CREATURES),
+    trample: has('trample', TRAMPLE_CREATURES) };
 }
 
 // The same for the source of a trigger or ability. If it left the battlefield first, moveCard
@@ -37326,6 +37334,10 @@ const SPECIFIC_TRIGGERS = [
     check: (card, player, cardOwner) => player === cardOwner && (faceUpArtifact(card) || isVillain(card)),
     checkPerCopy: notSelf, triggerName: 'HYDRA Assault Robot deals 1 damage',
     onResolve: (owner, item) => damageOpponent(owner, item, 1) },
+  { name: 'Machinesmith Automaton', zone: 'battlefield', event: 'permanent_etb',
+    check: (card, player, cardOwner) => player === cardOwner && faceUpArtifact(card),
+    checkPerCopy: notSelf, triggerName: 'Machinesmith Automaton +1/+1 counter',
+    onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
 
   // ---- creatures leaving / dying ----
   { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_ltb',
@@ -38507,6 +38519,7 @@ function chooseTargets(label, steps, player, cb, onCancel) {
 function chooseSpellTargets(card, player, label, cb, onCancel) {
   const spec = lookupCard(TARGETED_SPELLS, card.name);
   const steps = spec && spec.steps ? spec.steps : [{}];
+  if (steps.length === 0) document.getElementById('targeting-annotation').value = ''; // the banner that clears it won't open
   chooseTargets(spec && spec.hint ? `${label} [${spec.hint}]` : label, steps, player, cb, onCancel);
 }
 
@@ -38652,12 +38665,12 @@ const ARTIFACT_CREATURES_AND_LANDS = new Set([
   'Drossforge Bridge', 'Goldmire Bridge', 'Mistvault Bridge', 'Razortide Bridge', 'Rustvale Bridge', 'Silverbluff Bridge',
   'Slagwoods Bridge', 'Darkmoss Bridge', 'Tanglepool Bridge', 'Thornglint Bridge',
   'Baleful Strix', 'Barkform Harvester', 'Clockwork Percussionist', 'Esper Sojourners', 'Frogmite',
-  'HYDRA Assault Robot', 'Maelstrom Colossus', 'Magitek Infantry', 'Mechanized Ninja Cavalry', 'Molten Gatekeeper', 'Mukotai Ambusher',
+  'HYDRA Assault Robot', 'Machinesmith Automaton', 'Maelstrom Colossus', 'Magitek Infantry', 'Mechanized Ninja Cavalry', 'Molten Gatekeeper', 'Mukotai Ambusher',
   'Myr Enforcer', 'Page, Loose Leaf', 'Refurbished Familiar', 'Scrapwork Mutt', 'Utrom Monitor', 'Robot', 'Clown Robot',
 ]);
 const isArtifactCard = card => getCardType(card.name) === 'Artifact' || NONCREATURE_TOKENS.has(card.name.replace(/ Token$/, ''))
   || ARTIFACT_CREATURES_AND_LANDS.has(card.name);
-const VILLAINS = new Set(['HYDRA Assault Robot', 'HYDRA Troopers', 'Villain', 'Villain Token']);
+const VILLAINS = new Set(['HYDRA Assault Robot', 'HYDRA Troopers', 'Machinesmith Automaton', 'Villain', 'Villain Token']);
 const isVillain = card => !card.morphed && VILLAINS.has(card.name);
 const SNOW_LANDS = new Set(['Glacial Floodplain', 'Ice Tunnel', 'Volatile Fjord']);
 const isSnow = name => name.startsWith('Snow-Covered ') || SNOW_LANDS.has(name);
@@ -38749,7 +38762,7 @@ const actOnTargets = (steps, act, after) => ({
     if (after && legal) after(item);
   },
 });
-const destroyTarget = (rule, after) => actOnTargets([rule], destroyPermanent, after);
+const destroyTarget = (rule, after) => actOnTargets([rule], (card, player) => destroyPermanent(card, player), after);
 
 const shrinkAll = (n, pred, after) => ({ resolve: item => {
   shrinkCreatures(item.cardObj.name, eachCreature((c, p) => pred(c, p, item)), n);
@@ -38911,6 +38924,14 @@ const TARGETED_SPELLS = {
     if (!(amount > 0)) return;
     dealDamage('Rite of Consumption', item.player, [{ target: item.target, amount }]);
     adjustLife(item.player, amount);
+  } },
+
+  // Sacrifice an artifact or creature as a cost (see CAST_SAC_COST), then draw
+  "Eviscerator's Insight": { steps: [], resolve: item => drawCards(item.player, 2, "Eviscerator's Insight") },
+  'Fanatical Offering': { steps: [], resolve: item => {
+    drawCards(item.player, 2, 'Fanatical Offering');
+    createToken('Map', item.player);
+    logAction('creates a Map token', item.player);
   } },
 
   // Untargeted damage
@@ -39159,6 +39180,23 @@ const sacrificeForLand = (...types) => ({
     name => types.includes(name.replace('Snow-Covered ', ''))),
 });
 
+// Reveal the top card: a land goes to hand. Otherwise the creature grows and the card may go to the graveyard.
+function explore(creature, player, item) {
+  const lib = libraryOf(player);
+  const top = lib[0];
+  if (top && getCardType(top) === 'Land') {
+    lib.shift();
+    putKnownCardInHand(makeCard(top), player);
+    logAction(`reveal ${top}, ${top} to hand`, player);
+    return;
+  }
+  if (top) logAction(`explore (reveals ${top})`, player);
+  growCreature(creature, 1, player);
+  if (top && confirm(`${item.sourceCardName}: explore reveals ${top}\n\nOK = put it into the graveyard\nCancel = leave it on top`)) {
+    logMill(item.sourceCardName, player, millCards(player, 1));
+  }
+}
+
 const EXILE_FROM_GRAVEYARD = abilityOnTargets(graveyardToExile);
 
 const ACTIVATED_ABILITIES = {
@@ -39173,6 +39211,8 @@ const ACTIVATED_ABILITIES = {
   'Candy Trail': { label: '{2}, tap, sacrifice: gain 3 life, draw', tap: true, sacrificeSelf: true, quick: true,
     resolve: abilitySimple({ gain: 3, draw: 1 }) },
   'Clue': { label: '{2}, sacrifice: draw', sacrificeSelf: true, quick: true, resolve: abilitySimple({ draw: 1 }) },
+  'Map': { label: '{1}, tap, sacrifice: your creature explores', detail: 'explore', tap: true, sacrificeSelf: true, sorcery: true,
+    steps: [{ rule: 'yourCreature', prompt: 'click the creature that explores' }], resolve: abilityOnTargets(explore) },
   'Blood': { label: '{1}, tap, discard, sacrifice: draw', tap: true, discard: 1, sacrificeSelf: true, quick: true,
     resolve: abilitySimple({ draw: 1 }) },
   'Sewer-veillance Cam': { label: '{3}{U}, sacrifice: draw 2', sacrificeSelf: true, quick: true, resolve: abilitySimple({ draw: 2 }) },
@@ -39533,7 +39573,7 @@ const CARD_MV_LISTS = {
     "Eldrazi Repurposer", "Esper Sojourners", "Faerie Macabre", "Fiery Cannonade", "Fiery Temper",
     "Ghostly Flicker", "Glimpse the Impossible", "Gnaw to the Bone", "Guardians' Pledge", "Guttersnipe",
     "Holy Light", "How to Start a Riot", "HYDRA Troopers", "Infectious Inquiry", "Jewel Thief", "Kruphix's Insight",
-    "Lead the Stampede", "Leonardo, Big Brother", "Molten Gatekeeper", "Pop Quiz", "Prismatic Strands",
+    "Lead the Stampede", "Leonardo, Big Brother", "Machinesmith Automaton", "Molten Gatekeeper", "Pop Quiz", "Prismatic Strands",
     "Pulse of Murasa", "Rancid Earth", "Reaping the Graves", "Rowan's Grim Search", "Seething Song",
     "Steady Progress", "Stinkweed Imp", "Suffocating Fumes", "Timberwatch Elf", "Twitch",
     "Union of the Third Path", "Vizier of Tumbling Sands",
@@ -39955,7 +39995,8 @@ function resolveTrigger(id) {
     const card = getTargetCard(ref);
     return card && step.legal(card, ref.player) ? { card, player: ref.player, zone: ref.zone } : null;
   });
-  if ((item.targets || []).some(Boolean) && !targets.some(Boolean)) { fizzleStackItem(id); return; }
+  // Activated abilities have no such steps and check their own targets
+  if (targets.length > 0 && (item.targets || []).some(Boolean) && !targets.some(Boolean)) { fizzleStackItem(id); return; }
   chooseTriggerPicks(steps, picks => {
     if (!state.stack.includes(item)) return;
     saveSnapshot();
@@ -41642,6 +41683,8 @@ function dealCombatDamage() {
     }
   };
 
+  const tramplers = []; // blocked attackers with damage left for the player: { name, cardId, player, amount }
+
   // --- Blocked combat: attacker vs blocker(s) ---
   const blockedAttackerIds = [...new Set(state.blockerAssignments.map(b => b.attackerCardId))];
   for (const attackerCardId of blockedAttackerIds) {
@@ -41671,13 +41714,21 @@ function dealCombatDamage() {
     }
     if (blockerCards.length > 0) noteLifelink(attackerCard, attackerInfo.player, atkPT);
 
+    // Trample: what is left after lethal damage to every blocker (all of it is needed if a toughness is unknown)
+    const needed = blockerCards.reduce((n, b) => {
+      const left = b.pt ? Math.max(0, b.pt.t - (b.card.damage || 0)) : Infinity;
+      return n + (deathtouch ? Math.min(1, left) : left);
+    }, 0);
+    const trample = !!atkPT && blockerCards.length > 0 && getDamageKeywords(attackerCard).trample;
+    let excess = trample ? Math.max(0, atkPT.p - needed) : 0;
+
     if (blockerCards.length === 1) {
       // Single blocker: auto-calculate
       const blk = blockerCards[0];
       if (deathtouch || (atkPT && blk.pt && atkPT.p + (blk.card.damage || 0) >= blk.pt.t)) {
         lethal.push({ card: blk.card, player: blk.player });
       }
-      if (atkPT) markCombatDamage(blk.card, atkPT.p);
+      if (atkPT) markCombatDamage(blk.card, atkPT.p - excess);
     } else if (blockerCards.length > 1) {
       // Multiple blockers: let user pick which die
       const opts = blockerCards.map((b, i) => {
@@ -41686,7 +41737,9 @@ function dealCombatDamage() {
       }).join('\n');
       const atkStr = atkPT ? ` (${atkPT.p}/${atkPT.t}${deathtouch ? ', deathtouch' : ''})` : '';
       // 1 damage each is enough with deathtouch, so suggest as many as its power reaches
-      const suggested = deathtouch
+      const suggested = trample && atkPT.p >= needed
+        ? blockerCards.map((b, i) => i).filter(i => !isIndestructible(blockerCards[i].card)).join(', ')
+        : deathtouch
         ? blockerCards.map((b, i) => i).filter(i => !isIndestructible(blockerCards[i].card)).slice(0, atkPT.p).join(', ') : '';
       const picks = prompt(
         `${attackerInfo.name}${atkStr} is blocked by multiple creatures:\n${opts}\n\nEnter numbers of blockers that die (comma-separated), or leave empty for none:`,
@@ -41702,8 +41755,12 @@ function dealCombatDamage() {
           }
         }
       }
-      if (atkPT) markMultiBlockDamage(attackerInfo.name, atkPT.p, blockerCards, dying, deathtouch);
+      // You chose to let one live, so it wasn't dealt lethal damage and nothing tramples over
+      if (blockerCards.some(b => !dying.includes(b) && !isIndestructible(b.card))) excess = 0;
+      if (atkPT) markMultiBlockDamage(attackerInfo.name, atkPT.p - excess, blockerCards, dying, deathtouch);
     }
+
+    if (excess > 0) tramplers.push({ ...attackerInfo, amount: excess });
 
     // Check if attacker dies (total blocker power vs attacker toughness)
     if (hitByDeathtouch || (atkPT && totalDamageToAttacker + (attackerCard.damage || 0) >= atkPT.t)) {
@@ -41713,10 +41770,14 @@ function dealCombatDamage() {
   }
 
   // --- Unblocked combat: damage to defending player ---
-  const unblocked = state.attackers.filter(a =>
-    !state.blockerAssignments.some(b => b.attackerCardId === a.cardId)
-  );
-  if (unblocked.length > 0) {
+  // A trampler whose blockers have all left combat deals its damage to the player too
+  const unblocked = state.attackers.filter(a => {
+    const blocks = state.blockerAssignments.filter(b => b.attackerCardId === a.cardId);
+    if (blocks.length === 0) return true;
+    const card = findBattlefieldCard(a.cardId);
+    return !!card && getDamageKeywords(card).trample && !blocks.some(b => findBattlefieldCard(b.blockerCardId));
+  });
+  if (unblocked.length > 0 || tramplers.length > 0) {
     let totalDamage = 0;
     const damageDetails = [];
     for (const a of unblocked) {
@@ -41729,9 +41790,13 @@ function dealCombatDamage() {
         damageDetails.push(`${a.name} (${power})`);
       }
     }
+    for (const t of tramplers) {
+      totalDamage += t.amount;
+      damageDetails.push(`${t.name} (${t.amount} trampling over)`);
+    }
     if (totalDamage > 0) {
       const adjusted = prompt(
-        `Deal combat damage? Unblocked:\n${damageDetails.join('\n')}\n\nTotal damage to ${defLabel}: ${totalDamage}\n\nAdjust if needed (trample, etc.) or OK to confirm:`,
+        `Deal combat damage? ${tramplers.length ? 'Unblocked or trampling' : 'Unblocked'}:\n${damageDetails.join('\n')}\n\nTotal damage to ${defLabel}: ${totalDamage}\n\nAdjust if needed or OK to confirm:`,
         String(totalDamage)
       );
       if (adjusted !== null) {
@@ -41742,11 +41807,16 @@ function dealCombatDamage() {
           } else {
             state.oppLife -= dmg;
           }
-          logAction(`Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})`, state.activePlayer);
+          logAction(`Combat damage: ${dmg} to ${defLabel} (${[...unblocked, ...tramplers].map(a => a.name).join(', ')})`, state.activePlayer);
           for (const a of unblocked) {
             const atkCard = findBattlefieldCard(a.cardId);
             const pt = atkCard ? getCombatPT(atkCard) : null;
             if (atkCard && (!pt || pt.p > 0)) onCombatDamageToPlayer(atkCard, a.player, pt ? pt.p : 0);
+          }
+          // Their 'combat_damage_dealt' comes from onBlockedCombatDamage, for blockers and player together
+          for (const t of tramplers) {
+            const card = findBattlefieldCard(t.cardId);
+            if (card) checkSpecificTriggers('combat_damage_player', card, t.player);
           }
           noteUnblockedLifelink(unblocked, dmg, totalDamage, blockedAttackerIds.length > 0, lifelinkGains);
           onPlayerHitInCombat(state.activePlayer);
@@ -42009,19 +42079,35 @@ function renderStack() {
 
 // Spells with "As an additional cost to cast this spell, sacrifice ..."
 const CAST_SAC_COST = {
-  'Rite of Consumption': { filter: isCreatureCard, what: 'a creature' },
+  "Eviscerator's Insight": { legal: c => isCreatureCard(c) || faceUpArtifact(c), what: 'an artifact or creature' },
+  'Fanatical Offering': { legal: c => isCreatureCard(c) || faceUpArtifact(c), what: 'an artifact or creature' },
+  'Rite of Consumption': { legal: isCreatureCard, what: 'a creature' },
 };
 
-function castToStack(card, player) {
-  const sacCost = lookupCard(CAST_SAC_COST, card.name);
-  let fodder = null;
-  if (sacCost) {
-    const eligible = getBattlefield(player).filter(sacCost.filter);
-    if (eligible.length === 0) { alert(`${card.name}: you have no ${sacCost.what.replace(/^an? /, '')} to sacrifice.`); return; }
-    fodder = pickFromList(`${card.name}: sacrifice ${sacCost.what}`, eligible, false);
-    if (!fodder) return; // cancelled, don't cast
+// Click what to sacrifice, then call cb(card). Calls cb(null) for a spell without that cost, and
+// not at all if there is nothing to sacrifice or you cancel.
+function chooseCastSacrifice(card, player, cb) {
+  const cost = lookupCard(CAST_SAC_COST, card.name);
+  if (!cost) { cb(null); return; }
+  const step = { label: `${card.name}: sacrifice ${cost.what}`, legal: (c, owner) => owner === player && cost.legal(c) };
+  if (legalTriggerPicks(step).length === 0) {
+    alert(`${card.name}: you have no ${cost.what.replace(/^an? /, '')} to sacrifice.`);
+    return;
   }
+  chooseTriggerPicks([step], ([pick]) => { if (pick) cb(pick.card); });
+}
 
+const castSacrificeNote = fodder => fodder ? `sacrificed ${fodder.morphed ? 'Morph' : fodder.name}` : '';
+
+// Call with the spell already on the stack, so triggers from the sacrifice land above it
+function payCastSacrifice(stackItem, fodder, player) {
+  if (!fodder) return;
+  const pt = getEffectivePT(fodder); // as it last existed on the battlefield
+  if (pt) stackItem.sacrificedPower = pt.p;
+  sacrificePermanent(fodder, player);
+}
+
+function castToStack(card, player) {
   // Check for spell_rummage / spell_rummage_multi: discard as additional cost
   const rEffect = getRummageEffect(card.name);
   if (rEffect && (rEffect.type === 'spell_rummage' || rEffect.type === 'spell_rummage_multi')) {
@@ -42065,27 +42151,24 @@ function castToStack(card, player) {
     return;
   }
 
-  chooseSpellTargets(card, player, `Cast: ${card.name}`, (target, targets) => {
-    saveSnapshot();
-    const hand = getZone(player, 'hand');
-    const idx = hand.findIndex(c => c.id === card.id);
-    if (idx === -1) return;
-    hand.splice(idx, 1);
-    const ann = getTargetingAnnotation();
-    const costNote = fodder ? `sacrificed ${fodder.morphed ? 'Morph' : fodder.name}` : '';
-    const parts = [ann, costNote].filter(Boolean).join('; ');
-    const baseName = parts ? `${card.name} (${parts})` : card.name;
-    const notation = target ? `${baseName} @ ${target}` : baseName;
-    const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, ...targetFields(targets, ann) };
-    state.stack.push(stackItem);
-    if (fodder) {
-      const pt = getEffectivePT(fodder); // as it last existed on the battlefield
-      if (pt) stackItem.sacrificedPower = pt.p;
-      sacrificePermanent(fodder, player);
-    }
-    checkSpecificTriggers('spell_cast', stackItem, player);
-    logAction(notation, player);
-    renderGame();
+  chooseCastSacrifice(card, player, fodder => {
+    chooseSpellTargets(card, player, `Cast: ${card.name}`, (target, targets) => {
+      saveSnapshot();
+      const hand = getZone(player, 'hand');
+      const idx = hand.findIndex(c => c.id === card.id);
+      if (idx === -1) return;
+      hand.splice(idx, 1);
+      const ann = getTargetingAnnotation();
+      const parts = [ann, castSacrificeNote(fodder)].filter(Boolean).join('; ');
+      const baseName = parts ? `${card.name} (${parts})` : card.name;
+      const notation = target ? `${baseName} @ ${target}` : baseName;
+      const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, ...targetFields(targets, ann) };
+      state.stack.push(stackItem);
+      payCastSacrifice(stackItem, fodder, player);
+      checkSpecificTriggers('spell_cast', stackItem, player);
+      logAction(notation, player);
+      renderGame();
+    });
   });
 }
 
@@ -42210,41 +42293,49 @@ function flashbackCast(card, player) {
       renderGame();
     });
   } else {
-    // Normal flashback — no extra cost
-    chooseSpellTargets(card, player, `Flashback: ${card.name}`, (target, targets) => {
-      saveSnapshot();
-      const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
-      const idx = gy.findIndex(c => c.id === card.id);
-      if (idx === -1) return;
-      gy.splice(idx, 1);
-      const ann = getTargetingAnnotation();
-      const baseName = ann ? `flashback ${card.name} (${ann})` : `flashback ${card.name}`;
-      const notation = target ? `${baseName} @ ${target}` : baseName;
-      const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, flashback: true, ...targetFields(targets, ann) };
-      state.stack.push(stackItem);
-      checkSpecificTriggers('spell_cast', stackItem, player);
-      logAction(notation, player);
-      renderGame();
+    // Normal flashback, plus the spell's own sacrifice cost if it has one
+    chooseCastSacrifice(card, player, fodder => {
+      chooseSpellTargets(card, player, `Flashback: ${card.name}`, (target, targets) => {
+        saveSnapshot();
+        const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
+        const idx = gy.findIndex(c => c.id === card.id);
+        if (idx === -1) return;
+        gy.splice(idx, 1);
+        const ann = getTargetingAnnotation();
+        const parts = [ann, castSacrificeNote(fodder)].filter(Boolean).join('; ');
+        const baseName = parts ? `flashback ${card.name} (${parts})` : `flashback ${card.name}`;
+        const notation = target ? `${baseName} @ ${target}` : baseName;
+        const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, flashback: true, ...targetFields(targets, ann) };
+        state.stack.push(stackItem);
+        payCastSacrifice(stackItem, fodder, player);
+        checkSpecificTriggers('spell_cast', stackItem, player);
+        logAction(notation, player);
+        renderGame();
+      });
     });
   }
 }
 
 function castFromExile(card, player) {
-  chooseSpellTargets(card, player, `Cast from Exile: ${card.name}`, (target, targets) => {
-    saveSnapshot();
-    const ex = player === 'hero' ? state.heroExile : state.oppExile;
-    const idx = ex.findIndex(c => c.id === card.id);
-    if (idx === -1) return;
-    ex.splice(idx, 1);
-    card.castableFrom = null;
-    const ann = getTargetingAnnotation();
-    const baseName = ann ? `cast ${card.name} from exile (${ann})` : `cast ${card.name} from exile`;
-    const notation = target ? `${baseName} @ ${target}` : baseName;
-    const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, castFrom: 'exile', ...targetFields(targets, ann) };
-    state.stack.push(stackItem);
-    checkSpecificTriggers('spell_cast', stackItem, player);
-    logAction(notation, player);
-    renderGame();
+  chooseCastSacrifice(card, player, fodder => {
+    chooseSpellTargets(card, player, `Cast from Exile: ${card.name}`, (target, targets) => {
+      saveSnapshot();
+      const ex = player === 'hero' ? state.heroExile : state.oppExile;
+      const idx = ex.findIndex(c => c.id === card.id);
+      if (idx === -1) return;
+      ex.splice(idx, 1);
+      card.castableFrom = null;
+      const ann = getTargetingAnnotation();
+      const parts = [ann, castSacrificeNote(fodder)].filter(Boolean).join('; ');
+      const baseName = parts ? `cast ${card.name} from exile (${parts})` : `cast ${card.name} from exile`;
+      const notation = target ? `${baseName} @ ${target}` : baseName;
+      const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, castFrom: 'exile', ...targetFields(targets, ann) };
+      state.stack.push(stackItem);
+      payCastSacrifice(stackItem, fodder, player);
+      checkSpecificTriggers('spell_cast', stackItem, player);
+      logAction(notation, player);
+      renderGame();
+    });
   });
 }
 
@@ -45203,7 +45294,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   // to be an instant, a token, or a card in hand (one with flash).
   const canCast = phase === 'm1' || phase === 'm2' || hand.includes(castName) || isToken(castName)
     || ['Instant', 'Sorcery'].includes(getCardType(castName));
-  if (canCast && !a.match(/^(draw|discard|Sac|Exile|Return|Block|flashback|cast|Dredge|Cycle|Unearth|Morph|Monarch) /i)
+  // A real card's name may start with one of these words, like Cast Down
+  if (canCast && (getCardEntry(castName) || !a.match(/^(draw|discard|Sac|Exile|Return|Block|flashback|cast|Dredge|Cycle|Unearth|Morph|Monarch) /i))
       && !a.match(/ (dies|attacks?|triggered|activated|resolves|fizzles|enchants|picks|returns|creates?|mills|to GY|to hand|to exile)( |$)/i)
       && !a.match(/^\[/) && !a.match(/^\(/) && a.match(/^[A-Z]/)) {
     const cardName = castName;

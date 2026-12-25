@@ -1,10 +1,10 @@
 4 Ceti Eel
 4 Refurbished Familiar
-4 HYDRA Troopers
+4 Machinesmith Automaton
 4 HYDRA Assault Robot
 4 Cast Down
 1 Rite of Consumption
-2 Galvanic Blast
+2 Eviscerator's Insight
 4 Cleansing Wildfire
 4 Fanatical Offering
 3 Lembas
@@ -20,7 +20,5 @@
 Sideboard:
 
 TOKENS
-CT:
-Villain
 NCT:
 Map
