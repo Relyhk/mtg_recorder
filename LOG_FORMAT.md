@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 11 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `9aa43b37da63` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `578b9d694f71` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -438,7 +438,7 @@ ${ninjaName} [put into play], ${returnedName} returns to hand
 ${paymentName} returns to hand
 ${pick.card.name} returns to hand
 ${pick.card.name} to top of library
-${picked.name} [put into play]
+${picked.name} [tapped] [put into play]
 ${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})
 ${player}: ${text}
 ${ref.name} +1 lifelink (${card.counters.lifelink} total)
@@ -644,6 +644,7 @@ Glimpse the Impossible — unplayed cards to graveyard
 God-Pharaoh's Faithful gain 1
 Golgari Thug dies — put target creature from GY on top of library
 Guttersnipe deals 2 damage
+Heaped Harvest sacrificed
 Horror of the Broken Lands +2/+1
 HYDRA Assault Robot deals 1 damage
 Initiative — venture into Undercity

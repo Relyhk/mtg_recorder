@@ -1,0 +1,26 @@
+4 Ceti Eel
+4 Bramble Wurm
+2 Drown in Sorrow
+3 Grapple with Death
+4 Ichor Wellspring
+4 Lembas
+2 Heaped Harvest
+2 Tithing Blade
+3 Campfire
+3 Nihil Spellbomb
+4 Cast Down
+4 Fanatical Offering
+3 Eviscerator's Insight
+4 Khalni Garden
+4 Vault of Whispers
+1 Forest
+6 Swamp
+3 Darkmoss Bridge
+
+Sideboard:
+
+TOKENS
+CT:
+Plant
+NCT:
+Map
