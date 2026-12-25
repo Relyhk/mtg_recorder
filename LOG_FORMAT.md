@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 10 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `27afb6f975e7` (changes when any log phrase in `index.html` changes)
+- **Format version:** 11 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `9aa43b37da63` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -101,7 +101,7 @@ A translated log is one written by another tool from another source, such as a g
 
 ```
 G1 | vs Mono Red Madness | 2026-12-23 | OTP | W
-Format: 10
+Format: 11
 Source: MTGO | SomePlayer | League | 123456789
 --0--
 Mull?: 0
@@ -199,6 +199,7 @@ O.Hand: 6x Unknown
 | Two targets | `<card> @ <target> and <target>` |
 | Cast with a detail | `<card> (<detail>) @ <target>`, for example `(kicked)`, `(X=3)` |
 | Discard as a cost | `<card> (discarded <card>)`; with a detail too, `(<detail>; discarded <card>)` |
+| Sacrifice as a cost | `Sac <card>, <spell> (sacrificed <card>) @ <target>`; with a detail too, `(<detail>; sacrificed <card>)` |
 | Flashback | `flashback <card>`, plus any `(<detail>)` and `@ <target>` |
 | Cast from exile | `cast <card> from exile`, plus any detail and target |
 | Play a land from exile | `play <card> from exile` |
@@ -284,7 +285,7 @@ A dredge that replaces the draw step's draw goes on the `dr` line in place of th
 | Attack | `<card> attacks`; attacking with everything at once is `<card>, <card> attack` (also `attack` for one) |
 | Block | `Block <attacker> with <blocker>` |
 | Several blockers | `<blocker> and <blocker> block <attacker>` |
-| Damage to a player | `Combat damage: <n> to Opp (<attacker>, <attacker>)`, one total for all unblocked attackers |
+| Damage to a player | `Combat damage: <n> to Opp (<attacker>, <attacker>)`, one total for all unblocked attackers and blocked ones that trample over |
 | Lifelink | `<card> lifelink (HL+<n>)`, once per creature; several attackers can be joined as `<card> and <card> lifelink (HL+<n>)` |
 
 Combat damage, lifelink, `dies in combat`, and the triggers they cause (such as becoming the monarch) are all on the `co` line, in that order. Lifelink from a creature that was blocked, or that blocked, is written the same way even when no player was damaged.
@@ -350,6 +351,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 11 | 2026-12-25 | A spell with a sacrifice as a cost (Rite of Consumption, Fanatical Offering, Eviscerator's Insight) is written as `Sac <card>, <spell> (sacrificed <card>) @ <target>`. `Combat damage` now includes trample damage from blocked attackers. A Map's explore writes `reveal <card>, <card> to hand` for a land, otherwise `explore (reveals <card>)` and `<creature> +1 +1/+1 (<total> total)` |
 | 10 | 2026-12-23 | Winding Way separates card names with ` \| ` and its two lists with `; `. Ceti Eel and HYDRA Troopers now write mills like every other card, with the count: ` // Ceti Eel mills 2: <card>, <card>` |
 | 9 | 2026-12-23 | Added rules for translated logs: a required `Format:` line, an optional `Source:` line, and `Unknown` for hidden cards. The recorder's own logs are written as before |
 | 8 | 2026-12-23 | Milled and discarded cards are listed in graveyard order, which puts a creature card directly above Death Spark. A resolving instant or sorcery now goes above the cards its effect mills or discards. No new lines |
@@ -474,15 +476,17 @@ cascade ${hit ? `hits ${hit}` : 'misses'}${exiled.length ? ` (past ${exiled.join
 Ceti Eel gets ${eligibleCount} +1/+1 counter${eligibleCount !== 1 ? 's' : ''} (${eligibleCount} artifacts/creatures in GY)
 co: skipped
 combat damage to and by Deftblade Elite is prevented this turn
-Combat damage: ${dmg} to ${defLabel} (${unblocked.map(a => a.name).join(', ')})
+Combat damage: ${dmg} to ${defLabel} (${[...unblocked, ...tramplers].map(a => a.name).join(', ')})
 copies: ${item.copies} (${item.spell})
 creates a ${t} token
 creates a 0/1 Eldrazi Spawn token
 creates a 1/1 Human Soldier token
 creates a 2/2 Robot token
+creates a 2/2 Robot Villain token
 creates a 2/2 Samurai token
 creates a 2/2 Zombie token
 creates a Blood token
+creates a Map token
 creates a Sacred Cat token
 creates a Treasure token
 creatures get +1/+0 and haste (Goblin Bushwhacker)
@@ -500,6 +504,7 @@ Exile ${card.name} from library (${source})
 Exile ${cost.card.name}
 Exile ${pick.card.name}
 Exile ${target.card.name}
+explore (reveals ${top})
 Flip ${card.name}
 G${state.gameNumber} | vs ${state.oppDeckName} | ${today} | ${state.playDraw} | W/L
 Generous Ent creates a Food token
@@ -542,6 +547,7 @@ reveal ${card.name}
 reveal ${cardName}, ${cardName} to hand
 reveal ${picked.name}, ${picked.name} to hand
 reveal ${top}
+reveal ${top}, ${top} to hand
 reveal top ten (${top.join(', ')})
 reveals hand (${listNames(hand)})
 reveals hand: ${hand.map(c => c.name).join(', ')}
@@ -572,7 +578,6 @@ Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → 
 ${allBlockerNames.join(' and ')} block ${attackerName}
 ${baseName} @ ${target}
 ${base} @ ${target}
-${card.name} (${ann})
 ${card.name} (${parts})
 ${card.name} activated
 ${card.name} activated (${ann})
@@ -590,12 +595,11 @@ ${weight} ${size}px ${FONT}
 (${prefix}+${amount})
 [${note}]
 cast ${card.name} from exile
-cast ${card.name} from exile (${ann})
+cast ${card.name} from exile (${parts})
 discarded ${discardedNames.join(', ')}
 End: Hero concedes T${endTurn}.
 End: Opp concedes T${endTurn}.
 flashback ${card.name}
-flashback ${card.name} (${ann})
 flashback ${card.name} (${parts})
 M${m.number} | vs ${state.oppDeckName} | ${today} | Bo3 | ${score} | ${result}
 normal
@@ -641,10 +645,12 @@ God-Pharaoh's Faithful gain 1
 Golgari Thug dies — put target creature from GY on top of library
 Guttersnipe deals 2 damage
 Horror of the Broken Lands +2/+1
+HYDRA Assault Robot deals 1 damage
 Initiative — venture into Undercity
 Kessig Flamebreather deals 1 damage
 Lunarch Veteran gain 1
 Lunarch Veteran gain 1 (creature left)
+Machinesmith Automaton +1/+1 counter
 Molten Gatekeeper deals 1 damage
 Moon-Circuit Hacker — may draw (then discard unless it entered this turn)
 Mortician Beetle +1/+1 counter
@@ -652,6 +658,7 @@ Murmuring Mystic creates a Bird Illusion
 Ninja of the Deep Hours draw
 Okiba-Gang Shinobi — opponent discards two
 Oroku Saki — draw a card, lose 1 life
+Pactdoll Terror drain 1
 Sadistic Glee +1/+1 counter
 Sandstorm Eidolon may return to hand
 Seeker of the Way prowess +1/+1 & lifelink
