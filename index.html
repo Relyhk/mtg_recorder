@@ -44754,6 +44754,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/ lifelink$/)) return;                             // "Sacred Cat lifelink (HL+1)", "X gains deathtouch and lifelink"
   if (a.match(/library empty/i)) return;                         // "X: library empty, nothing milled"
   if (a.match(/chose not to mill/i)) return;                     // "X: chose not to mill"
+  a = a.replace(/^(.+ creates a tapped .+? token) with menace$/, '$1'); // HYDRA Troopers
   if (a.match(/creates? /i) && !a.match(/[Tt]oken$/)) return;     // "creates" descriptions (non-token, skip)
 
   const bf = player === 'hero' ? rs.heroBattlefield : rs.oppBattlefield;
@@ -44983,12 +44984,12 @@ function processResumeAction(action, player, phase, rs, isToken) {
   }
 
   // "X creates a 0/1 Plant token" → extract token and place on BF
-  const createsTokenMatch = a.match(/creates? (?:a |an )?(?:\d+\/\d+ )?(.+? [Tt]oken)$/i);
+  const createsTokenMatch = a.match(/creates? (?:a |an )?(tapped )?(?:\d+\/\d+ )?(.+? [Tt]oken)$/i);
   if (createsTokenMatch) {
-    let tokenName = createsTokenMatch[1].trim().replace(/\s*[Tt]oken$/, '');
+    let tokenName = createsTokenMatch[2].trim().replace(/\s*[Tt]oken$/, '');
     tokenName = tokenName.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     rs.createdTokens.add(tokenName);
-    bf.push({ name: tokenName, subzone: NONCREATURE_TOKENS.has(tokenName) ? 'other' : 'creature', tapped: false, counters: {} });
+    bf.push({ name: tokenName, subzone: NONCREATURE_TOKENS.has(tokenName) ? 'other' : 'creature', tapped: !!createsTokenMatch[1], counters: {} });
     return;
   }
 
