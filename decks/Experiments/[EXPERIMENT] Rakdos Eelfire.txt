@@ -18,7 +18,11 @@
 3 Swamp
 
 Sideboard:
+4 Ultron Drone
+4 Pactdoll Terror
 
 TOKENS
+CT:
+Robot Villain
 NCT:
 Map

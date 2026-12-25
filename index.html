@@ -31723,6 +31723,7 @@ const CARD_TYPES = {
   "Ultimecia, Time Sorceress": "Creature|",
   "Ultra Magnus, Tactician": "Creature|",
   "Ultramarines Honour Guard": "Creature|W",
+  "Ultron Drone": "Creature|",
   "Ultros, Obnoxious Octopus": "Creature|U",
   "Ulvenwald Bear": "Creature|G",
   "Ulvenwald Captive": "Creature|",
@@ -36745,7 +36746,7 @@ async function prefetchDeckPT() {
 const TRIGGER_PT = {
   'Plant': { p: 0, t: 1 }, 'Eldrazi Spawn': { p: 0, t: 1 }, 'Wizard': { p: 0, t: 1 },
   'Bird Illusion': { p: 1, t: 1 }, 'Warrior': { p: 1, t: 1 }, 'Robot': { p: 1, t: 1 }, 'Hero Token': { p: 1, t: 1 }, 'Hero': { p: 1, t: 1 },
-  'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Samurai': { p: 2, t: 2 }, 'Human Soldier': { p: 1, t: 1 }, 'Zombie': { p: 2, t: 2 },
+  'Insect': { p: 1, t: 1 }, 'Mercenary': { p: 1, t: 1 }, 'Villain': { p: 2, t: 1 }, 'Robot Villain': { p: 2, t: 2 }, 'Samurai': { p: 2, t: 2 }, 'Human Soldier': { p: 1, t: 1 }, 'Zombie': { p: 2, t: 2 },
   'Skeleton': { p: 4, t: 1 },
 };
 for (const entry of Object.values(BACK_FACES)) {
@@ -37338,6 +37339,10 @@ const SPECIFIC_TRIGGERS = [
     check: (card, player, cardOwner) => player === cardOwner && faceUpArtifact(card),
     checkPerCopy: notSelf, triggerName: 'Machinesmith Automaton +1/+1 counter',
     onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
+  { name: 'Pactdoll Terror', zone: 'battlefield', event: 'permanent_etb', // its own arrival counts
+    check: (card, player, cardOwner) => player === cardOwner && faceUpArtifact(card),
+    triggerName: 'Pactdoll Terror drain 1',
+    onResolve: owner => { adjustLife(opponentOf(owner), -1); adjustLife(owner, 1); } },
 
   // ---- creatures leaving / dying ----
   { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_ltb',
@@ -38666,11 +38671,13 @@ const ARTIFACT_CREATURES_AND_LANDS = new Set([
   'Slagwoods Bridge', 'Darkmoss Bridge', 'Tanglepool Bridge', 'Thornglint Bridge',
   'Baleful Strix', 'Barkform Harvester', 'Clockwork Percussionist', 'Esper Sojourners', 'Frogmite',
   'HYDRA Assault Robot', 'Machinesmith Automaton', 'Maelstrom Colossus', 'Magitek Infantry', 'Mechanized Ninja Cavalry', 'Molten Gatekeeper', 'Mukotai Ambusher',
-  'Myr Enforcer', 'Page, Loose Leaf', 'Refurbished Familiar', 'Scrapwork Mutt', 'Utrom Monitor', 'Robot', 'Clown Robot',
+  'Myr Enforcer', 'Pactdoll Terror', 'Page, Loose Leaf', 'Refurbished Familiar', 'Scrapwork Mutt', 'Ultron Drone', 'Utrom Monitor',
+  'Robot', 'Clown Robot', 'Robot Villain', 'Robot Villain Token',
 ]);
 const isArtifactCard = card => getCardType(card.name) === 'Artifact' || NONCREATURE_TOKENS.has(card.name.replace(/ Token$/, ''))
   || ARTIFACT_CREATURES_AND_LANDS.has(card.name);
-const VILLAINS = new Set(['HYDRA Assault Robot', 'HYDRA Troopers', 'Machinesmith Automaton', 'Villain', 'Villain Token']);
+const VILLAINS = new Set(['HYDRA Assault Robot', 'HYDRA Troopers', 'Machinesmith Automaton', 'Ultron Drone',
+  'Villain', 'Villain Token', 'Robot Villain', 'Robot Villain Token']);
 const isVillain = card => !card.morphed && VILLAINS.has(card.name);
 const SNOW_LANDS = new Set(['Glacial Floodplain', 'Ice Tunnel', 'Volatile Fjord']);
 const isSnow = name => name.startsWith('Snow-Covered ') || SNOW_LANDS.has(name);
@@ -39314,6 +39321,12 @@ const ACTIVATED_ABILITIES = {
     for (const card of creaturesOf(item.player)) addTempKeyword(card, 'haste');
     logEvent('creatures get haste (Bitter Reunion)');
   } },
+  'Ultron Drone': { label: 'Power-up {6} ({3} the turn it enters): two +1/+1 counters, 2/2 Robot Villain', detail: 'power-up',
+    onceEver: true, quick: true, resolve: item => {
+      growCreature(findBattlefieldCard(item.sourceCardId), 2, item.player);
+      createToken('Robot Villain', item.player);
+      logAction('creates a 2/2 Robot Villain token', item.player);
+    } },
   'Deftblade Elite': { label: '{1}{W}: prevent its combat damage', quick: true, resolve: abilityOnSelf(card => {
     card.noCombatDamage = true;
     logEvent('combat damage to and by Deftblade Elite is prevented this turn');
@@ -39397,6 +39410,7 @@ function abilityCostChoices(card, player, ability) {
 function abilityUnavailable(card, player, ability) {
   if (ability.tap && card.tapped) return true;
   if (ability.once && card.activatedOn === turnIndex()) return true;
+  if (ability.onceEver && card.poweredUp) return true;
   if (ability.discard && getZone(player, 'hand').length < ability.discard) return true;
   if (ability.sorcery && (player !== state.activePlayer || !['m1', 'm2'].includes(state.phase) || state.stack.length > 0)) return true;
   const choices = abilityCostChoices(card, player, ability);
@@ -39450,6 +39464,7 @@ function payAndActivate(card, player, ability, { target, targets, x, discards, c
     logAction(notation, player);
     if (ability.tap) card.tapped = true;
     if (ability.once) card.activatedOn = turnIndex();
+    if (ability.onceEver) card.poweredUp = true;
     if (cost === 'sacrifice') sacrificePermanent(payment, player);
     if (cost === 'tapOther') payment.tapped = true;
     if (cost === 'returnToHand') {
@@ -39573,7 +39588,7 @@ const CARD_MV_LISTS = {
     "Eldrazi Repurposer", "Esper Sojourners", "Faerie Macabre", "Fiery Cannonade", "Fiery Temper",
     "Ghostly Flicker", "Glimpse the Impossible", "Gnaw to the Bone", "Guardians' Pledge", "Guttersnipe",
     "Holy Light", "How to Start a Riot", "HYDRA Troopers", "Infectious Inquiry", "Jewel Thief", "Kruphix's Insight",
-    "Lead the Stampede", "Leonardo, Big Brother", "Machinesmith Automaton", "Molten Gatekeeper", "Pop Quiz", "Prismatic Strands",
+    "Lead the Stampede", "Leonardo, Big Brother", "Machinesmith Automaton", "Molten Gatekeeper", "Ultron Drone", "Pop Quiz", "Prismatic Strands",
     "Pulse of Murasa", "Rancid Earth", "Reaping the Graves", "Rowan's Grim Search", "Seething Song",
     "Steady Progress", "Stinkweed Imp", "Suffocating Fumes", "Timberwatch Elf", "Twitch",
     "Union of the Third Path", "Vizier of Tumbling Sands",
@@ -39582,7 +39597,7 @@ const CARD_MV_LISTS = {
     "Archaeomancer", "Arms of Hadar", "Balustrade Spy", "Bannerhide Krushok", "Big Score", "Ceti Eel",
     "Coalition Honor Guard", "Deem Inferior", "Deep Analysis", "Dread Return", "Guardian of the Guildpact",
     "Late to Dinner", "Make It So", "Market Festival", "Mukotai Ambusher", "Murmuring Mystic",
-    "Ninja of the Deep Hours", "Primordial Pachyderm", "Ramosian Rally", "Refurbished Familiar",
+    "Ninja of the Deep Hours", "Pactdoll Terror", "Primordial Pachyderm", "Ramosian Rally", "Refurbished Familiar",
     "Return to Dust", "Search Party Captain", "Snuff Out", "Stonehorn Dignitary", "Thorn of the Black Rose",
     "Writhing Chrysalis",
   ],
@@ -40715,7 +40730,7 @@ const TOKEN_COLORS = {
   'Plant': 'G', 'Squirrel': 'G', 'Wurm': 'G', 'Bear': 'G', 'Spider': 'G',
   'Elf Warrior': 'G', 'Wizard': 'B', 'Mercenary': 'R',
   'Blood': '', 'Treasure': '', 'Food': '', 'Clue': '', 'Map': '',
-  'Robot': '', 'Construct': '', 'Golem': '', 'Myr': '', 'Thopter': '',
+  'Robot': '', 'Robot Villain': '', 'Construct': '', 'Golem': '', 'Myr': '', 'Thopter': '',
   'Servo': '', 'Powerstone': '', 'Incubator': '', 'Eldrazi Spawn': '',
 };
 
@@ -41011,6 +41026,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
     delete card.linkedExile;
     delete card.decayed;
     delete card.activatedOn;
+    delete card.poweredUp;
     delete card.noCombatDamage;
     if (unearthExile) {
       if (card.isToken) return;
@@ -44216,6 +44232,7 @@ function loadResumedState() {
       card.isToken = bf.isToken;
       card.controlledSince = bf.since;
       if (bf.unearthed) card.unearthed = true;
+      if (bf.poweredUp) card.poweredUp = true;
       if (bf.counters) card.counters = { ...bf.counters };
       cardFor.set(bf, card);
       return card;
@@ -44482,7 +44499,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     'Human', 'Insect', 'Plant', 'Squirrel', 'Drake',
     'Elf', 'Faerie', 'Illusion', 'Merfolk', 'Rat',
     'Sliver', 'Snake', 'Wolf', 'Wurm', 'Construct',
-    'Golem', 'Powerstone', 'Incubator', 'Robot',
+    'Golem', 'Powerstone', 'Incubator', 'Robot', 'Robot Villain',
     'Cat Zombie', 'Human Soldier', 'Eldrazi Spawn', 'Bird Illusion', 'Villain', 'Samurai',
     'Hero', 'Officer', 'Clown Robot',
   ]);
@@ -44840,6 +44857,12 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/^\w+ pays \{/)) return;                            // "Opp pays {2} for X"
   if (a.match(/ (is gone|is no longer (on the stack|in the graveyard))$|: no effect on /)) return; // target vanished
   if (a.match(/ gets? [+-]\d|is indestructible$|: no creature to sacrifice$/)) return;
+  const powerUpMatch = a.match(/^(.+?) activated \(power-up\)$/); // can't be used again
+  if (powerUpMatch) {
+    const card = rs[player + 'Battlefield'].find(c => c.name === powerUpMatch[1] && !c.poweredUp);
+    if (card) card.poweredUp = true;
+    return;
+  }
   if (a.match(/ activated (\(|@ )/)) return;                      // "X activated (sacrificed Y) @ Z"
   if (a.match(/ deals \d+ damage/)) return;                      // "Lightning Bolt deals 3 damage to X"
   if (a.match(/ lifelink$/)) return;                             // "Sacred Cat lifelink (HL+1)", "X gains deathtouch and lifelink"

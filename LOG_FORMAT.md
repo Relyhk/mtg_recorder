@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 11 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `8c7795a1872a` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `9aa43b37da63` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -482,6 +482,7 @@ creates a ${t} token
 creates a 0/1 Eldrazi Spawn token
 creates a 1/1 Human Soldier token
 creates a 2/2 Robot token
+creates a 2/2 Robot Villain token
 creates a 2/2 Samurai token
 creates a 2/2 Zombie token
 creates a Blood token
@@ -657,6 +658,7 @@ Murmuring Mystic creates a Bird Illusion
 Ninja of the Deep Hours draw
 Okiba-Gang Shinobi — opponent discards two
 Oroku Saki — draw a card, lose 1 life
+Pactdoll Terror drain 1
 Sadistic Glee +1/+1 counter
 Sandstorm Eidolon may return to hand
 Seeker of the Way prowess +1/+1 & lifelink
