@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtg-recorder-20261225-222520';
+const CACHE_NAME = 'mtg-recorder-20261225-230500';
 const ASSETS = [
   './',
   './index.html',
@@ -56,6 +56,9 @@ self.addEventListener('fetch', event => {
     );
     return;
   }
+
+  // Matchup notes for "What would they do?" change often: never keep a copy
+  if (url.pathname.endsWith('/opponent_brains.json')) return;
 
   // Everything else: cache-first (offline use)
   event.respondWith(
