@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 10 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `df0691caba2a` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `27afb6f975e7` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -568,6 +568,7 @@ ventures → ${room}
 Winding Way (${chosenLabel}): library empty, nothing revealed
 Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → hand: ${list(toHand)}; GY: ${list(toGY)}
 
+ @ ${targets.join(' and ')}
 ${allBlockerNames.join(' and ')} block ${attackerName}
 ${baseName} @ ${target}
 ${base} @ ${target}
@@ -584,6 +585,7 @@ ${cast.name} (Madness)
 ${cast.name} (Madness) (${ann})
 ${source} mills ${cards.length}: ${listNames(cards)}
 ${source}: library empty, nothing milled
+${weight} ${size}px ${FONT}
 (${prefix}${amount})
 (${prefix}+${amount})
 [${note}]
@@ -596,6 +598,7 @@ flashback ${card.name}
 flashback ${card.name} (${ann})
 flashback ${card.name} (${parts})
 M${m.number} | vs ${state.oppDeckName} | ${today} | Bo3 | ${score} | ${result}
+normal
 sacrificed ${sacNames.join(', ')}
 tapped ${tappedCreature.name}
 Unearth ${card.name} (haste, exile at EOT)
