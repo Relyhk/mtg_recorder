@@ -14224,7 +14224,7 @@ const CARD_TYPES = {
   "Healing Technique": "Sorcery|G",
   "Heap Doll": "Creature|",
   "Heap Gate": "Land|",
-  "Heaped Harvest": "Artifact|G",
+  "Heaped Harvest": "Artifact|G|E",
   "Heart of a Duelist": "Enchantment|U",
   "Heart of Bogardan": "Enchantment|R",
   "Heart of Kiran": "Artifact|",
@@ -37371,6 +37371,9 @@ const SPECIFIC_TRIGGERS = [
   { name: 'Mortician Beetle', zone: 'battlefield', event: 'permanent_sacrificed',
     check: card => isCreatureCard(card), triggerName: 'Mortician Beetle +1/+1 counter',
     onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
+  { name: 'Heaped Harvest', zone: 'battlefield', event: 'permanent_sacrificed', // only its own sacrifice
+    check: yours, checkPerCopy: (copy, card) => copy.id === card.id, triggerName: 'Heaped Harvest sacrificed',
+    onResolve: owner => searchBasicToBattlefield(owner, 'Heaped Harvest') },
   { name: 'Gixian Infiltrator', zone: 'battlefield', event: 'permanent_sacrificed',
     check: yours, checkPerCopy: notSelf, triggerName: 'Gixian Infiltrator +1/+1 counter',
     onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
@@ -38793,7 +38796,7 @@ function searchBasicToBattlefield(player, source, filter = () => true) {
   const picked = pickFromList(`${source}: ${playerLabel(player)} may search for a basic land`, names.map(name => ({ name })), true);
   if (picked) {
     lib.splice(lib.indexOf(picked.name), 1);
-    logAction(`${picked.name} [put into play]`, player);
+    logAction(`${picked.name} [tapped] [put into play]`, player);
     putOntoBattlefield(makeCard(picked.name), player, 'land', { tapped: true });
   }
   shuffle(lib);
@@ -38968,6 +38971,7 @@ const TARGETED_SPELLS = {
     destroyTarget('smallCreature').resolve(item);
   } },
   'Snuff Out':        destroyTarget('nonblackCreature'),
+  'Grapple with Death': destroyTarget('artifactOrCreature', item => adjustLife(item.player, 1)),
   "Ride's End":       actOnTargets(['creature'], exilePermanent),
   'Dispatch':         actOnTargets(['creature'], (card, owner, item) => {
     if (getBattlefield(item.player).filter(isArtifactCard).length >= 3) exilePermanent(card, owner);
@@ -39214,6 +39218,7 @@ const ACTIVATED_ABILITIES = {
       resolve: item => graveyardIntoLibrary(item.player) },
   ],
   'Food': { label: '{2}, tap, sacrifice: gain 3 life', tap: true, sacrificeSelf: true, quick: true, resolve: abilitySimple({ gain: 3 }) },
+  'Heaped Harvest': { label: '{2}, tap, sacrifice: gain 3 life', tap: true, sacrificeSelf: true, quick: true, resolve: abilitySimple({ gain: 3 }) },
   'Lembas': { label: '{2}, tap, sacrifice: gain 3 life', tap: true, sacrificeSelf: true, quick: true, resolve: abilitySimple({ gain: 3 }) },
   'Candy Trail': { label: '{2}, tap, sacrifice: gain 3 life, draw', tap: true, sacrificeSelf: true, quick: true,
     resolve: abilitySimple({ gain: 3, draw: 1 }) },
@@ -39586,8 +39591,8 @@ const CARD_MV_LISTS = {
     "Ancestral Mask", "Armadillo Cloak", "Barkform Harvester", "Bender's Waterskin", "Bonder's Ornament",
     "Breath Weapon", "Crossover Collaboration", "Crypt Rats", "Drown in Sorrow", "Dust to Dust",
     "Eldrazi Repurposer", "Esper Sojourners", "Faerie Macabre", "Fiery Cannonade", "Fiery Temper",
-    "Ghostly Flicker", "Glimpse the Impossible", "Gnaw to the Bone", "Guardians' Pledge", "Guttersnipe",
-    "Holy Light", "How to Start a Riot", "HYDRA Troopers", "Infectious Inquiry", "Jewel Thief", "Kruphix's Insight",
+    "Ghostly Flicker", "Glimpse the Impossible", "Gnaw to the Bone", "Grapple with Death", "Guardians' Pledge", "Guttersnipe",
+    "Heaped Harvest", "Holy Light", "How to Start a Riot", "HYDRA Troopers", "Infectious Inquiry", "Jewel Thief", "Kruphix's Insight",
     "Lead the Stampede", "Leonardo, Big Brother", "Machinesmith Automaton", "Molten Gatekeeper", "Ultron Drone", "Pop Quiz", "Prismatic Strands",
     "Pulse of Murasa", "Rancid Earth", "Reaping the Graves", "Rowan's Grim Search", "Seething Song",
     "Steady Progress", "Stinkweed Imp", "Suffocating Fumes", "Timberwatch Elf", "Twitch",
@@ -40466,6 +40471,7 @@ Object.assign(ETB_AUTO_EFFECTS, {
     for (const c of getBattlefield(player)) if (isCreatureCard(c)) { addTempPT(c, 1, 0); addTempKeyword(c, 'haste'); }
     logAction('creatures get +1/+0 and haste (Goblin Bushwhacker)', player);
   } },
+  'Heaped Harvest': { onResolve: player => searchBasicToBattlefield(player, 'Heaped Harvest') },
   'Journey to Nowhere': exilePermanentEffect('Journey to Nowhere: exile target creature', anyCreature),
   'Kor Skyfisher': returnToHandEffect('Kor Skyfisher: return a permanent to hand', () => true),
   'Lembas': { onResolve: player => {
@@ -44668,6 +44674,7 @@ function reconstructStateAtTurn(game, targetTurn) {
       if (action.startsWith('reveals hand: ')) revealedHandEnd = i + rs[ev.player + 'Hand'].length - 1;
       if (tapResumeAttacker(actions, i, rs[ev.player + 'Battlefield'])) continue;
       rs.isDrawStepDraw = i === 0 && isDrawStepDraw(evIdx);
+      rs.fromLibrary = actions[i + 1] === 'shuffle library'; // for "X [put into play]"
       rs.isSearched = actions.lastIndexOf('search', i) !== -1 && isSearchedCard(actions, i);
       noteReveal(ev.player, action, actions[i + 1] || '');
       runStep(ev, action, isSeenByBoth(action, actions[i - 1], rs.isSearched), () => {
@@ -45223,9 +45230,10 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const putIntoPlayMatch = a.match(/^(.+?)(?: \[tapped\])? \[put into play\]$/i);
   if (putIntoPlayMatch) {
     const cn = putIntoPlayMatch[1].trim();
-    removeFromArray(hand, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn);
-    // A creature put into play with ninjutsu is tapped and attacking
-    const tapped = a.includes(' [tapped]') || (phase === 'co' && hasCardFlag(cn, 'N'));
+    if (!rs.fromLibrary) removeFromArray(hand, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn);
+    // A creature put into play with ninjutsu is tapped and attacking. Logs from before Dec 25 2026
+    // don't say that a basic land searched for is tapped.
+    const tapped = a.includes(' [tapped]') || (rs.fromLibrary && isBasicLandName(cn)) || (phase === 'co' && hasCardFlag(cn, 'N'));
     bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped, counters: {} });
     return;
   }
