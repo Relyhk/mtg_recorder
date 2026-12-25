@@ -34945,7 +34945,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 <!-- SETUP SCREEN -->
 <div id="setup-screen">
   <h1>MTG PLAYTEST RECORDER</h1>
-  <p class="subtitle">Premodern Format — Session Log Generator</p>
+  <p class="subtitle" id="last-updated"></p>
 
   <div class="setup-row">
     <div class="setup-col hero">
@@ -44872,6 +44872,20 @@ function viewCard(name) {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.getElementById('card-viewer-overlay').classList.add('hidden');
 });
+
+// GitHub Pages stamps this file with the time it was published, and the offline
+// cache keeps that stamp, so this is the date of the version actually running.
+// Shown in US Central time (CST, or CDT in summer) wherever it is opened.
+function showLastUpdated() {
+  const updated = new Date(document.lastModified);
+  if (isNaN(updated)) return;
+  document.getElementById('last-updated').textContent = 'Last updated ' +
+    updated.toLocaleString('en-US', {
+      timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric',
+      hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+    });
+}
+showLastUpdated();
 
 // Register service worker for PWA / offline support
 if ('serviceWorker' in navigator) {
