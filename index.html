@@ -999,6 +999,21 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
 }
 .lib-btn:hover { background: var(--btn-hover); }
 
+/* Share modal */
+#share-modal .modal {
+  width: 94vw; max-width: 860px; max-height: 94vh;
+  display: flex; flex-direction: column;
+}
+#share-modal .radio-group { flex-wrap: wrap; gap: 6px 20px; }
+#share-modal .modal input { width: auto; margin-bottom: 0; }
+#share-preview {
+  flex: 1; min-height: 0; overflow: auto; margin-bottom: 10px;
+  border: 1px solid var(--panel-border); border-radius: 6px;
+}
+#share-image { display: block; width: 100%; }
+#share-status { min-height: 16px; margin-bottom: 6px; font-size: 12px; color: var(--green); }
+#share-modal .modal-btns { flex-wrap: wrap; }
+
 /* Export screen */
 #export-screen {
   display: none;  /* shown by exportLog() */
@@ -35185,6 +35200,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <button class="action-btn end-game" onclick="endGame()">End Game</button>
     <button class="action-btn" onclick="saveGame()">Save</button>
     <button class="action-btn" onclick="exportLog()">Export Log</button>
+    <button class="action-btn" onclick="openShareModal()" title="Picture or text of the board with one player's hidden cards left out">Share Board</button>
     <button class="action-btn" id="btn-hide-hand" onclick="toggleHideHand()" title="Hide inactive player's hand">👁 Hands</button>
   </div>
 
@@ -35265,6 +35281,27 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <div class="modal-btns">
       <button class="action-btn" onclick="shuffleAndCloseLibModal()">Shuffle & Done</button>
       <button class="action-btn" onclick="closeLibModal()">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Share modal -->
+<div id="share-modal" class="modal-overlay hidden">
+  <div class="modal">
+    <h3>Share Board</h3>
+    <div class="radio-group">
+      <label><input type="radio" name="share-hidden" value="opp" checked onchange="renderShareView()">Hide Opponent's cards</label>
+      <label><input type="radio" name="share-hidden" value="hero" onchange="renderShareView()">Hide Hero's cards</label>
+      <label><input type="checkbox" id="share-deck-name" onchange="renderShareView()">Show the hidden player's deck name</label>
+    </div>
+    <div id="share-preview"><img id="share-image" alt="Board preview"></div>
+    <div id="share-status" role="status"></div>
+    <div class="modal-btns">
+      <button class="action-btn pass" id="share-copy-image" onclick="copyShareImage()">Copy Image</button>
+      <button class="action-btn" id="share-send" onclick="sendShareImage()">Send To...</button>
+      <button class="action-btn" onclick="downloadShareImage()">Download Image</button>
+      <button class="action-btn" onclick="copyShareText()">Copy as Text</button>
+      <button class="action-btn" onclick="closeShareModal()">Close</button>
     </div>
   </div>
 </div>
@@ -41467,6 +41504,10 @@ function nextTurn() {
 
 document.addEventListener('keydown', function(e) {
   if (!state.gameStarted) return;
+  if (!document.getElementById('share-modal').classList.contains('hidden')) {
+    if (e.key === 'Escape') closeShareModal();
+    return;
+  }
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (!document.getElementById('lib-modal').classList.contains('hidden')) return;
   const key = e.key.toLowerCase();
@@ -43225,6 +43266,399 @@ function resetGameState() {
     log: [], nextId: 1,
   });
   snapshots = [];
+}
+
+// ============================================================
+//  SHARE BOARD
+// ============================================================
+// buildShareView is the only place that decides what the reader may see. The picture and
+// the text are both made from its result alone, so neither can show a card it left out.
+const PLAYER_NAMES = { hero: 'Hero', opp: 'Opponent' };
+const PHASE_NAMES = { uk: 'Upkeep', dr: 'Draw', m1: 'Main 1', co: 'Combat', m2: 'Main 2', et: 'End step' };
+
+let shareView = null;
+let shareBlob = null;
+
+// The board as `viewer` sees it: the other player's hand is a count plus the cards marked
+// revealed, their face-down creatures have no name, and libraries are only counted.
+function buildShareView(viewer, showHiddenDeck) {
+  const hiddenPlayer = opponentOf(viewer);
+  const permanents = [...state.heroBattlefield, ...state.oppBattlefield];
+  const attachmentsOf = card => permanents.filter(c => c.attachedTo === card.id);
+  const isAttached = card => permanents.some(c => c.id === card.attachedTo);
+
+  const visibleName = (card, player) => {
+    if (!card.morphed) return card.name;
+    return player === viewer ? `Morph (${card.name})` : 'Morph';
+  };
+
+  // One card as shown: { name, colorClass, tags, tapped, revealed, attached, count }
+  const describe = (card, player, zone) => {
+    const tags = [];
+    const onBattlefield = zone === 'battlefield';
+    if (onBattlefield) {
+      if (card.subzone === 'creature') {
+        const pt = getEffectivePT(card);
+        tags.push(pt ? `${pt.p}/${pt.t}` : '?/?');
+      }
+      if (card.tapped) tags.push('tapped');
+      if (isSummoningSick(card, player)) tags.push('sick');
+      if (isCreatureCard(card)) tags.push(...getGrantedKeywords(card));
+      if (card.damage) tags.push(`${card.damage} damage`);
+      if (card.unearthed) tags.push('unearthed');
+    }
+    for (const [type, n] of Object.entries(card.counters || {})) {
+      if (n > 0) tags.push(`${type} x${n}`);
+    }
+    if (zone === 'exile' && card.castableFrom === 'exile') tags.push('castable');
+    return {
+      name: visibleName(card, player),
+      colorClass: card.morphed ? 'morphed' : getCardColorClass(card.name, onBattlefield ? card.subzone : null) || '',
+      tags,
+      tapped: onBattlefield && !!card.tapped,
+      revealed: zone === 'hand' && !!card.revealed,
+      attached: !onBattlefield ? [] : attachmentsOf(card).map(a => {
+        const owner = state.heroBattlefield.includes(a) ? 'hero' : 'opp';
+        const shown = describe(a, owner, zone);
+        if (owner !== player) shown.tags.push(`${PLAYER_NAMES[owner]}'s`);
+        return shown;
+      }),
+      count: 1,
+    };
+  };
+
+  // Identical cards become one entry with a count
+  const group = cards => {
+    const groups = new Map();
+    for (const card of cards) {
+      const key = JSON.stringify(card);
+      if (groups.has(key)) groups.get(key).count++;
+      else groups.set(key, card);
+    }
+    return [...groups.values()];
+  };
+  const byName = (a, b) => a.name.localeCompare(b.name);
+
+  const describePlayer = player => {
+    const isHidden = player === hiddenPlayer;
+    const hand = getZone(player, 'hand');
+    const seen = isHidden ? hand.filter(c => c.revealed) : hand;
+    const battlefield = getBattlefield(player);
+    const inSubzone = subzone => battlefield
+      .filter(c => (c.subzone || 'other') === subzone && !isAttached(c))
+      .map(c => describe(c, player, 'battlefield'));
+    const inZone = zone => getZone(player, zone).map(c => describe(c, player, zone));
+
+    const badges = [];
+    if (state.monarch === player) badges.push('Monarch');
+    if (state.initiative === player) badges.push('Initiative');
+    if (state[player + 'DungeonRoom']) badges.push(`Undercity: ${state[player + 'DungeonRoom']}`);
+
+    return {
+      player,
+      // Library decks are named like "[00.8%] Bogles"
+      deckName: !isHidden || showHiddenDeck ? state[player + 'DeckName'].replace(/^\[[^\]]*\]\s*/, '') : '',
+      life: state[player + 'Life'],
+      librarySize: getZone(player, 'library').length,
+      badges,
+      zones: [
+        { label: `Hand (${hand.length})`, cards: group(seen.map(c => describe(c, player, 'hand'))), unknown: hand.length - seen.length },
+        { label: 'Creatures', cards: group(inSubzone('creature')) },
+        { label: 'Lands', cards: group(inSubzone('land').sort(byName)) },
+        { label: 'Other permanents', cards: group(inSubzone('other')) },
+        // Graveyard order can matter, so it is kept
+        { label: `Graveyard (${getZone(player, 'graveyard').length}, top card last)`, cards: inZone('graveyard') },
+        { label: 'Exile', cards: group(inZone('exile').sort(byName)) },
+      ].filter(zone => zone.cards.length > 0 || zone.label.startsWith('Hand')),
+    };
+  };
+
+  // Abilities typed in by hand carry the real name of a face-down creature
+  const secretNames = getBattlefield(hiddenPlayer).filter(c => c.morphed).map(c => c.name);
+  const stackText = item => {
+    const targets = item.isCard || item.ability ? [] : (item.targets || []).filter(Boolean).map(t => t.name);
+    const text = item.name + (targets.length ? ` @ ${targets.join(' and ')}` : '');
+    return item.isCard ? text : secretNames.reduce((t, name) => t.replaceAll(name, 'Morph'), text);
+  };
+
+  const permanentName = (id, fallback) => {
+    const player = ['hero', 'opp'].find(p => getBattlefield(p).some(c => c.id === id));
+    return player ? visibleName(getBattlefield(player).find(c => c.id === id), player) : fallback;
+  };
+
+  const active = state.activePlayer;
+  const lands = state[active + 'LandsThisTurn'];
+  const notes = [`${lands === 0 ? 'No land' : lands === 1 ? '1 land' : `${lands} lands`} played this turn`];
+  if (state.spellsThisTurn > 0) notes.push(`${state.spellsThisTurn} spell${state.spellsThisTurn === 1 ? '' : 's'} cast this turn`);
+
+  return {
+    hiddenPlayer,
+    turn: active === 'opp' ? state.turn + 1 : state.turn,
+    title: `Turn ${active === 'opp' ? state.turn + 1 : state.turn}, ${PLAYER_NAMES[active]}'s ${PHASE_NAMES[state.phase]}`,
+    notes,
+    // The hidden player sits across the table, at the top
+    players: [describePlayer(hiddenPlayer), describePlayer(viewer)],
+    stack: [...state.stack].reverse().map(item => ({ player: item.player, text: stackText(item) })),
+    combat: state.phase !== 'co' ? [] : state.attackers.map(a => ({
+      player: a.player,
+      attacker: permanentName(a.cardId, a.name),
+      blockers: state.blockerAssignments.filter(b => b.attackerCardId === a.cardId)
+        .map(b => permanentName(b.blockerCardId, b.blockerName)),
+    })),
+  };
+}
+
+const shareCombatText = c => `${c.attacker} attacks, ${c.blockers.length ? `blocked by ${c.blockers.join(' and ')}` : 'unblocked'}`;
+const shareUnknownText = n => `${n} unknown card${n === 1 ? '' : 's'}`;
+
+function formatShareText(view) {
+  const cardText = card => {
+    const notes = [...(card.revealed ? ['revealed'] : []), ...card.tags, ...card.attached.map(a => `with ${cardText(a)}`)];
+    return `${card.count > 1 ? `${card.count}x ` : ''}${card.name}${notes.length ? ` (${notes.join(', ')})` : ''}`;
+  };
+  const lines = [view.title, view.notes.join(', ')];
+  for (const p of view.players) {
+    lines.push('', `${PLAYER_NAMES[p.player].toUpperCase()}${p.deckName ? ` (${p.deckName})` : ''}: ${[`${p.life} life`, `${p.librarySize} in library`, ...p.badges].join(', ')}`);
+    for (const zone of p.zones) {
+      const cards = zone.cards.map(cardText);
+      if (zone.unknown) cards.push(shareUnknownText(zone.unknown));
+      lines.push(`${zone.label}: ${cards.join(', ') || 'empty'}`);
+    }
+  }
+  if (view.stack.length) {
+    lines.push('', 'STACK (top first)', ...view.stack.map((item, i) => `${i + 1}. ${PLAYER_NAMES[item.player]}: ${item.text}`));
+  }
+  if (view.combat.length) lines.push('', 'COMBAT', ...view.combat.map(shareCombatText));
+  return lines.join('\n');
+}
+
+// Colors of a card on the board, read from the stylesheet so the picture matches the app
+function getShareCardColors(colorClass) {
+  const probe = document.createElement('span');
+  probe.className = `card ${colorClass}`;
+  document.getElementById('share-modal').appendChild(probe);
+  const { backgroundColor, borderTopColor, color } = getComputedStyle(probe);
+  const colors = { background: backgroundColor, border: borderTopColor, text: color };
+  probe.remove();
+  return colors;
+}
+
+function drawShareImage(view) {
+  const WIDTH = 800, PAD = 20, SCALE = 2;
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const right = WIDTH - PAD;
+  const css = getComputedStyle(document.documentElement);
+  const color = name => css.getPropertyValue(name).trim();
+  const accents = { hero: color('--hero-accent'), opp: color('--opp-accent') };
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+
+  const text = (str, x, y, size, fill, weight = 'normal') => {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.fillStyle = fill;
+    ctx.fillText(str, x, y);
+    return ctx.measureText(str).width;
+  };
+  const wrap = (str, size, width) => {
+    ctx.font = `normal ${size}px ${FONT}`;
+    const lines = [''];
+    for (const word of str.split(' ')) {
+      const longer = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${word}` : word;
+      if (lines[lines.length - 1] && ctx.measureText(longer).width > width) lines.push(word);
+      else lines[lines.length - 1] = longer;
+    }
+    return lines;
+  };
+
+  // Draws everything and returns the height used
+  const draw = () => {
+    ctx.textBaseline = 'middle';
+    let y = PAD;
+
+    const paragraph = (str, x, size, fill) => {
+      for (const line of wrap(str, size, right - x)) {
+        text(line, x, y + size * 0.7, size, fill);
+        y += size * 1.4;
+      }
+    };
+
+    const CHIP_H = 30, GAP = 6;
+    let x = PAD;
+    const placeChip = width => {
+      if (x > PAD && x + width > right) {
+        x = PAD;
+        y += CHIP_H + GAP;
+      }
+      const at = x;
+      x += width + GAP;
+      return at;
+    };
+    const drawChip = (card, isAttachment) => {
+      const label = `${isAttachment ? '+ ' : ''}${card.count > 1 ? `${card.count}x ` : ''}${card.name}`;
+      const tags = card.tags.join(' · ');
+      ctx.font = `normal 13px ${FONT}`;
+      const tagWidth = tags ? ctx.measureText(tags).width + 8 : 0;
+      ctx.font = `600 16px ${FONT}`;
+      const width = ctx.measureText(label).width + tagWidth + 20;
+      const left = placeChip(width);
+      const colors = getShareCardColors(card.colorClass);
+      ctx.globalAlpha = card.tapped ? 0.6 : 1;
+      ctx.beginPath();
+      ctx.roundRect(left + 0.5, y + 0.5, width - 1, CHIP_H - 1, 4);
+      ctx.fillStyle = colors.background;
+      ctx.fill();
+      ctx.lineWidth = card.revealed ? 2 : 1;
+      ctx.strokeStyle = card.revealed ? '#fff' : colors.border;
+      ctx.setLineDash(isAttachment ? [4, 3] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const labelWidth = text(label, left + 10, y + CHIP_H / 2 + 1, 16, colors.text, '600');
+      if (tags) text(tags, left + 18 + labelWidth, y + CHIP_H / 2 + 1, 13, color('--text'));
+      ctx.globalAlpha = 1;
+      card.attached.forEach(a => drawChip(a, true));
+    };
+    const drawUnknownCard = () => {
+      const width = 24;
+      const left = placeChip(width);
+      ctx.beginPath();
+      ctx.roundRect(left + 0.5, y + 0.5, width - 1, CHIP_H - 1, 4);
+      ctx.fillStyle = '#2a2a4a';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#6a6a9a';
+      ctx.stroke();
+      text('?', left + 8, y + CHIP_H / 2 + 1, 15, '#a0a0c8', '600');
+    };
+
+    const drawPlayer = p => {
+      const accent = accents[p.player];
+      ctx.fillStyle = accent;
+      ctx.fillRect(PAD, y, right - PAD, 2);
+      y += 10;
+      const lifeText = `${p.life} life`;
+      ctx.font = `bold 24px ${FONT}`;
+      text(lifeText, right - ctx.measureText(lifeText).width, y + 14, 24, accent, 'bold');
+      text(PLAYER_NAMES[p.player], PAD, y + 14, 22, accent, 'bold');
+      y += 32;
+      paragraph([p.deckName, `${p.librarySize} cards in library`, ...p.badges].filter(Boolean).join(' · '), PAD, 14, color('--text'));
+      y += 6;
+      for (const zone of p.zones) {
+        const revealed = zone.cards.some(c => c.revealed) ? ', white outline = revealed' : '';
+        text(zone.label + revealed, PAD, y + 8, 13, '#a0a0a8');
+        y += 20;
+        x = PAD;
+        zone.cards.forEach(card => drawChip(card, false));
+        for (let i = 0; i < (zone.unknown || 0); i++) drawUnknownCard();
+        if (x > PAD) y += CHIP_H;
+        y += 10;
+      }
+      y += 6;
+    };
+
+    const drawList = (title, lines) => {
+      if (lines.length === 0) return;
+      ctx.fillStyle = color('--gold');
+      ctx.fillRect(PAD, y, right - PAD, 2);
+      y += 12;
+      text(title, PAD, y + 8, 16, color('--gold'), 'bold');
+      y += 24;
+      lines.forEach(line => paragraph(line, PAD, 16, color('--text')));
+      y += 12;
+    };
+
+    text(view.title, PAD, y + 13, 22, color('--gold'), 'bold');
+    y += 32;
+    paragraph(view.notes.join(' · '), PAD, 14, color('--text'));
+    y += 10;
+    drawPlayer(view.players[0]);
+    drawList('Stack (top first)', view.stack.map((item, i) => `${i + 1}. ${PLAYER_NAMES[item.player]}: ${item.text}`));
+    drawList('Combat', view.combat.map(shareCombatText));
+    drawPlayer(view.players[1]);
+    return y + PAD - 10;
+  };
+
+  // The first pass only measures; setting the canvas size then clears it
+  const height = Math.ceil(draw());
+  canvas.width = WIDTH * SCALE;
+  canvas.height = height * SCALE;
+  ctx.scale(SCALE, SCALE);
+  ctx.fillStyle = color('--bg');
+  ctx.fillRect(0, 0, WIDTH, height);
+  draw();
+  return canvas;
+}
+
+function openShareModal() {
+  closeMenu();
+  document.getElementById('share-modal').classList.remove('hidden');
+  // Only offer what this browser can do
+  const probe = new File([], 'board.png', { type: 'image/png' });
+  document.getElementById('share-send').classList.toggle('hidden', !navigator.canShare?.({ files: [probe] }));
+  document.getElementById('share-copy-image').classList.toggle('hidden', !window.ClipboardItem || !navigator.clipboard?.write);
+  renderShareView();
+}
+
+function closeShareModal() {
+  document.getElementById('share-modal').classList.add('hidden');
+}
+
+async function renderShareView() {
+  const hiddenPlayer = document.querySelector('input[name="share-hidden"]:checked').value;
+  const view = buildShareView(opponentOf(hiddenPlayer), document.getElementById('share-deck-name').checked);
+  // Until the new picture is ready there is nothing to copy or send
+  shareView = view;
+  shareBlob = null;
+  setShareStatus('');
+  const blob = await new Promise(resolve => drawShareImage(view).toBlob(resolve, 'image/png'));
+  if (shareView !== view) return; // the choice changed meanwhile
+  shareBlob = blob;
+  const img = document.getElementById('share-image');
+  URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(blob);
+}
+
+function setShareStatus(message) {
+  document.getElementById('share-status').textContent = message;
+}
+
+function getShareFileName() {
+  return `board_T${shareView.turn}_${opponentOf(shareView.hiddenPlayer)}-view.png`;
+}
+
+async function copyShareImage() {
+  if (!shareBlob) return;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': shareBlob })]);
+    setShareStatus('Image copied.');
+  } catch (e) {
+    setShareStatus('This browser did not allow copying the image. Use Download Image instead.');
+  }
+}
+
+async function sendShareImage() {
+  if (!shareBlob) return;
+  try {
+    await navigator.share({ files: [new File([shareBlob], getShareFileName(), { type: 'image/png' })] });
+  } catch (e) {
+    if (e.name !== 'AbortError') setShareStatus('Sending failed. Use Download Image instead.');
+  }
+}
+
+function downloadShareImage() {
+  if (!shareBlob) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(shareBlob);
+  a.download = getShareFileName();
+  a.click();
+}
+
+async function copyShareText() {
+  try {
+    await navigator.clipboard.writeText(formatShareText(shareView));
+    setShareStatus('Text copied.');
+  } catch (e) {
+    setShareStatus('This browser did not allow copying the text.');
+  }
 }
 
 // ============================================================
