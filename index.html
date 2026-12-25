@@ -43947,12 +43947,13 @@ function loadResumedState() {
       // left the library during play, not the original hand cards.
       const openingHand = [...(rs[p + 'OpeningHand'] || [])];
       const shuffledIn = [...rs[p + 'ShuffledIn']];
+      const putBack = rs[p + 'PutBack'].map(c => c.name);
       const cardsToRemove = [...allZoneCards];
       const remaining = [...seed];
       for (const name of openingHand) {
         const idx = cardsToRemove.indexOf(name);
         if (idx !== -1) cardsToRemove.splice(idx, 1);
-        else if (removeFromArray(shuffledIn, name)) remaining.push(name); // now in the library
+        else if (removeFromArray(shuffledIn, name) || removeFromArray(putBack, name)) remaining.push(name); // now in the library
       }
       for (const name of cardsToRemove) {
         const idx = remaining.indexOf(name);
@@ -43971,6 +43972,15 @@ function loadResumedState() {
     } else {
       // No seed, no deck file — approximate count
       state[p + 'Library'] = Array(Math.max(0, rs[p + 'LibCount'])).fill('Unknown');
+    }
+
+    // Cards put on the top or bottom of the library go back there
+    const library = state[p + 'Library'];
+    for (const { name, position } of rs[p + 'PutBack']) {
+      if (!removeFromArray(library, name) && !removeFromArray(library, 'Unknown')) continue;
+      if (position === 'top') library.unshift(name);
+      else if (position === 'bottom') library.push(name);
+      else library.splice(Math.floor(Math.random() * (library.length + 1)), 0, name);
     }
   }
 
@@ -44123,6 +44133,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     heroExile: [], oppExile: [],
     heroDrawCount: 0, oppDrawCount: 0,
     heroShuffledIn: [], oppShuffledIn: [], // cards put back by "all ... to library, shuffle"
+    heroPutBack: [], oppPutBack: [], // { name, position } of cards put on the top or bottom of the library
     turn: targetTurn,
     heroMulls: game.heroMulls, oppMulls: game.oppMulls,
     playDraw: game.playDraw, gameNumber: game.gameNumber,
@@ -44185,6 +44196,30 @@ function reconstructStateAtTurn(game, targetTurn) {
     if (wasOnTop && /^(discard|Dredge) | mills \d|^Winding Way .*reveals/.test(text)) raiseResolved(before - 2);
   };
 
+  // The first thing the active player does on a "dr" line is the draw for the turn, unless they skip it
+  const isDrawStepDraw = evIdx => {
+    const ev = eventsToProcess[evIdx], prev = eventsToProcess[evIdx - 1];
+    if (ev.phase !== 'dr' || ev.player !== ev.activePlayer) return false;
+    if (prev && prev.phase === 'dr' && prev.turn === ev.turn && prev.activePlayer === ev.activePlayer) return false;
+    return !(rs.playDraw === 'OTP' && ev.turn === 1 && ev.activePlayer === 'hero')
+      && !(rs.playDraw === 'OTD' && ev.turn === 0 && ev.activePlayer === 'opp');
+  };
+
+  // Run one step of the log. A card that was put on top of the library and now shows up in
+  // another zone was drawn or milled, so it is no longer on top.
+  const cardsOutside = p => [...rs[p + 'Hand'], ...rs[p + 'Battlefield'].map(c => getFrontFace(c.name)), ...rs[p + 'Graveyard'], ...rs[p + 'Exile']];
+  const trackPutBack = (player, step) => {
+    const putBack = rs[player + 'PutBack'];
+    if (!putBack.length) { step(); return; }
+    const before = cardsOutside(player);
+    step();
+    for (const name of cardsOutside(player)) {
+      if (removeFromArray(before, name)) continue;
+      const idx = putBack.findLastIndex(c => c.name === name && c.position === 'top');
+      if (idx !== -1) putBack.splice(idx, 1);
+    }
+  };
+
   for (const [evIdx, ev] of eventsToProcess.entries()) {
     if (evIdx === lastOppTurnIdx) untapOpp();
     noteResolved(ev);
@@ -44196,10 +44231,10 @@ function reconstructStateAtTurn(game, targetTurn) {
     // Pre-process: Winding Way lists several cards for each zone
     const winding = parseWindingWay(ev.text);
     if (winding) {
-      keepSpellOnTop(ev.text, () => {
+      trackPutBack(ev.player, () => keepSpellOnTop(ev.text, () => {
         rs[ev.player + 'Hand'].push(...winding.hand);
         graveyardOf(ev.player).push(...winding.graveyard);
-      });
+      }));
       for (const action of splitResumeActions(winding.rest)) {
         processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken);
         restoreFrontFaces(rs);
@@ -44218,12 +44253,12 @@ function reconstructStateAtTurn(game, targetTurn) {
       const milledNames = allParts.slice(0, millCount);
       const remainingParts = allParts.slice(millCount);
       const dest = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
-      keepSpellOnTop(ev.text, () => {
+      trackPutBack(ev.player, () => keepSpellOnTop(ev.text, () => {
         for (const mn of milledNames) {
           const clean = mn.replace(/\s*★$/, '').trim();
           if (clean && !isToken(clean)) dest.push(clean);
         }
-      });
+      }));
       // Process any remaining actions (e.g., "Town Greeter picks Malevolent Rumble")
       for (const rem of remainingParts) {
         if (rem.trim()) processResumeAction(rem.trim(), ev.player, ev.phase, rs, isToken);
@@ -44240,8 +44275,11 @@ function reconstructStateAtTurn(game, targetTurn) {
       if (lastAction === `Sac ${replaced[1]}` || lastAction.startsWith(`${replaced[1]} `)) actions.pop();
     }
     for (const [i, action] of actions.entries()) {
-      tapResumeAttackers(actions, i, rs[ev.player + 'Battlefield']);
-      keepSpellOnTop(action.trim(), () => processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken));
+      if (tapResumeAttacker(actions, i, rs[ev.player + 'Battlefield'])) continue;
+      rs.isDrawStepDraw = i === 0 && isDrawStepDraw(evIdx);
+      trackPutBack(ev.player, () => {
+        keepSpellOnTop(action.trim(), () => processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken));
+      });
       restoreFrontFaces(rs);
     }
   }
@@ -44298,18 +44336,22 @@ function splitCardNames(text) {
   return names.map(n => n.trim());
 }
 
-// "X attacks", or "X, Y attack" for several: tap the attackers
-function tapResumeAttackers(actions, idx, bf) {
-  const m = actions[idx].trim().match(/^(.+?) attack(s?)(?: \([HO]L[+-]\d+\))*$/);
-  if (!m) return;
-  const tap = name => {
-    const card = bf.find(c => !c.tapped && (name === 'Morph' ? c.morphed : c.name === name));
-    if (card) card.tapped = true;
-    return !!card;
-  };
-  tap(m[1]);
-  if (m[2]) return;
-  while (--idx >= 0 && tap(actions[idx].trim()));
+// "X attacks", or "X, Y attack" for several: if action idx is one of the attackers, tap it.
+// Returns true for a bare name in such a list, which would otherwise read as a cast.
+function tapResumeAttacker(actions, idx, bf) {
+  const findAttacker = name => bf.find(c => !c.tapped && (name === 'Morph' ? c.morphed : c.name === name));
+  const lastAttacker = /^(.+?) attacks?(?: \([HO]L[+-]\d+\))*$/;
+  const text = actions[idx].trim();
+  const last = text.match(lastAttacker);
+  const card = findAttacker(last ? last[1] : text);
+  if (!card) return false;
+  if (!last) {
+    let end = idx + 1;
+    while (end < actions.length && findAttacker(actions[end].trim())) end++;
+    if (end === actions.length || !/ attack(?: \(|$)/.test(actions[end]) || !lastAttacker.test(actions[end].trim())) return false;
+  }
+  card.tapped = true;
+  return !last;
 }
 
 // "Winding Way (creature): reveals 4: A | B | C | D → hand: A | B; GY: C | D", then any further actions.
@@ -44779,7 +44821,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const toLibMatch = a.match(/^(.+?) to top of library$/i) || a.match(/^(.+?) to bottom of library$/i);
   if (toLibMatch) {
     const cn = toLibMatch[1].trim();
-    removeFromArray(hand, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn) || removeBfCard(bf, cn);
+    const fromZone = removeFromArray(hand, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn) || removeBfCard(bf, cn);
+    if (fromZone) rs[player + 'DrawCount']--; // the approximate library count goes back up
+    rs[player + 'PutBack'].push({ name: getFrontFace(cn), position: / top of library$/i.test(a) ? 'top' : 'bottom' });
+    return;
+  }
+
+  // shuffle library: cards put back are somewhere in it now
+  if (a === 'shuffle library') {
+    for (const c of rs[player + 'PutBack']) c.position = 'random';
     return;
   }
 
@@ -44794,8 +44844,13 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
-  // Draw phase: card name alone = drew it (may be multi-word)
-  if (phase === 'dr' && a.match(/^[A-Z]/) && !a.match(/^(draw|discard|Sac|Exile|Return|Dredge|Cycle) /i)) {
+  // The card name without its target and details, for a cast
+  const castName = a.replace(/\s*@\s*.+$/, '').replace(/\s*\(.*?\)\s*/g, '').replace(/\s*\[tapped\]\s*/g, '').trim();
+
+  // Draw phase: card name alone = drew it (may be multi-word). After the draw for the turn,
+  // the name of a card in hand is a cast instead.
+  const isCastInDrawStep = !rs.isDrawStepDraw && (hand.includes(castName) || a.includes(' @ '));
+  if (phase === 'dr' && !isCastInDrawStep && a.match(/^[A-Z]/) && !a.match(/^(draw|discard|Sac|Exile|Return|Dredge|Cycle) /i)) {
     hand.push(a);
     if (player === 'hero') rs.heroDrawCount++; else rs.oppDrawCount++;
     return;
@@ -44805,11 +44860,14 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const remark = a.match(/^(.+?)(?::| adds| mills| gets| exiles) /);
   if (remark && getCardType(remark[1])) return;
 
-  // m1/m2 phase: card name = play to battlefield
-  if ((phase === 'm1' || phase === 'm2') && !a.match(/^(draw|discard|Sac|Exile|Return|Block|flashback|cast|Dredge|Cycle|Unearth|Morph|Monarch) /i)
+  // Card name = cast or played. Outside the main phases other text can look like a name, so it has
+  // to be an instant, a token, or a card in hand (one with flash).
+  const canCast = phase === 'm1' || phase === 'm2' || hand.includes(castName) || isToken(castName)
+    || ['Instant', 'Sorcery'].includes(getCardType(castName));
+  if (canCast && !a.match(/^(draw|discard|Sac|Exile|Return|Block|flashback|cast|Dredge|Cycle|Unearth|Morph|Monarch) /i)
       && !a.match(/ (dies|attacks?|triggered|activated|resolves|fizzles|enchants|picks|returns|creates?|mills|to GY|to hand|to exile)( |$)/i)
       && !a.match(/^\[/) && !a.match(/^\(/) && a.match(/^[A-Z]/)) {
-    let cardName = a.replace(/\s*@\s*.+$/, '').replace(/\s*\(.*?\)\s*/g, '').replace(/\s*\[tapped\]\s*/g, '').trim();
+    const cardName = castName;
     if (!cardName) return;
     const isTapped = /\[tapped\]/i.test(a);
 
