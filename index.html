@@ -1014,6 +1014,25 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
 #share-status { min-height: 16px; margin-bottom: 6px; font-size: 12px; color: var(--green); }
 #share-modal .modal-btns { flex-wrap: wrap; }
 
+/* "What would they do?" popup */
+#advisor-modal .modal { width: 94vw; max-width: 640px; max-height: 94vh; overflow-y: auto; }
+#advisor-modal label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--text-dim); }
+#advisor-modal textarea {
+  width: 100%; padding: 8px; margin-bottom: 10px; resize: vertical;
+  background: var(--bg); color: var(--text); border: 1px solid var(--panel-border); border-radius: 4px;
+  font-family: inherit; font-size: 13px;
+}
+#advisor-modal .modal-btns { flex-wrap: wrap; }
+#advisor-modal details { margin: 12px 0; font-size: 12px; }
+#advisor-modal summary { cursor: pointer; color: var(--text-dim); }
+#advisor-preview { height: 220px; margin-top: 6px; }
+#advisor-notes { margin-bottom: 12px; font-size: 12px; line-height: 1.5; }
+#advisor-notes .warning { color: var(--gold); }
+#advisor-status { min-height: 16px; margin: 6px 0; font-size: 12px; color: var(--green); }
+#advisor-bad-call { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
+#advisor-bad-call p { margin-bottom: 10px; font-size: 12px; color: var(--text-dim); }
+.action-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
 /* Export screen */
 #export-screen {
   display: none;  /* shown by exportLog() */
@@ -35236,6 +35255,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <button class="action-btn" onclick="openTurnsModal()" title="Go back to the start of any turn. Every turn is saved in this browser.">Saved Turns</button>
     <button class="action-btn" onclick="exportLog()">Export Log</button>
     <button class="action-btn" onclick="openShareModal()" title="Picture or text of the board with one player's hidden cards left out">Share Board</button>
+    <button class="action-btn hidden" id="btn-advisor" onclick="openAdvisor()" title="Ask Claude what a solid pilot of the opponent's deck would do here. Never changes the game.">What would they do?</button>
     <button class="action-btn" id="btn-hide-hand" onclick="toggleHideHand()" title="Hide inactive player's hand">👁 Hands</button>
   </div>
 
@@ -35338,6 +35358,40 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <button class="action-btn" onclick="copyShareText()">Copy as Text</button>
       <button class="action-btn" onclick="closeShareModal()">Close</button>
     </div>
+  </div>
+</div>
+
+<!-- "What would they do?" popup -->
+<div id="advisor-modal" class="modal-overlay hidden">
+  <div class="modal">
+    <h3 id="advisor-title">What would they do?</h3>
+    <div id="advisor-notes" role="status"></div>
+    <label for="advisor-question">Your question (optional)</label>
+    <textarea id="advisor-question" rows="2" placeholder="e.g. Should they hold up Counterspell or tap out?" oninput="renderAdvisorPreview()"></textarea>
+    <div class="modal-btns">
+      <button class="action-btn pass" id="advisor-copy" onclick="copyForClaude()" disabled>Copy for Claude</button>
+      <button class="action-btn" id="advisor-bad-call-btn" onclick="toggleBadCallForm()">Bad call</button>
+      <button class="action-btn" onclick="closeAdvisor()">Close</button>
+    </div>
+    <div id="advisor-status" role="status"></div>
+    <div id="advisor-bad-call" class="hidden">
+      <p id="advisor-bad-call-position"></p>
+      <label for="advisor-answer">Claude's answer (paste it here)</label>
+      <textarea id="advisor-answer" rows="4"></textarea>
+      <label for="advisor-correction">What they should have done, and why</label>
+      <textarea id="advisor-correction" rows="3"></textarea>
+      <div class="modal-btns">
+        <button class="action-btn pass" onclick="saveBadCall()">Save Bad Call</button>
+      </div>
+    </div>
+    <div id="advisor-saved" class="modal-btns hidden">
+      <button class="action-btn" id="advisor-copy-bad-calls" onclick="copyBadCalls()"></button>
+      <button class="action-btn" onclick="clearBadCalls()">Delete Bad Calls</button>
+    </div>
+    <details>
+      <summary>See exactly what gets copied</summary>
+      <textarea id="advisor-preview" readonly></textarea>
+    </details>
   </div>
 </div>
 
@@ -36156,6 +36210,7 @@ function auditBattlefield() {
 //  RENDERING
 // ============================================================
 function renderGame() {
+  document.getElementById('btn-advisor').classList.toggle('hidden', !isHeroOnDredge());
   const heroLands     = state.heroBattlefield.filter(c => c.subzone === 'land');
   const heroCreatures = state.heroBattlefield.filter(c => c.subzone === 'creature');
   const heroOther     = state.heroBattlefield.filter(c => !c.subzone || c.subzone === 'other');
@@ -41627,6 +41682,10 @@ document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') closeShareModal();
     return;
   }
+  if (!document.getElementById('advisor-modal').classList.contains('hidden')) {
+    if (e.key === 'Escape') closeAdvisor();
+    return;
+  }
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (!document.getElementById('lib-modal').classList.contains('hidden')) return;
   if (document.querySelector('.resume-style-modal.active')) return;
@@ -43473,7 +43532,8 @@ let shareBlob = null;
 
 // The board as `viewer` sees it: the other player's hand is a count plus the cards marked
 // revealed, their face-down creatures have no name, and libraries are only counted.
-function buildShareView(viewer, showHiddenDeck) {
+// With handCountOnly, the revealed cards in the other player's hand are left out too.
+function buildShareView(viewer, showHiddenDeck, handCountOnly = false) {
   const hiddenPlayer = opponentOf(viewer);
   const permanents = [...state.heroBattlefield, ...state.oppBattlefield];
   const attachmentsOf = card => permanents.filter(c => c.attachedTo === card.id);
@@ -43534,7 +43594,7 @@ function buildShareView(viewer, showHiddenDeck) {
   const describePlayer = player => {
     const isHidden = player === hiddenPlayer;
     const hand = getZone(player, 'hand');
-    const seen = isHidden ? hand.filter(c => c.revealed) : hand;
+    const seen = !isHidden ? hand : handCountOnly ? [] : hand.filter(c => c.revealed);
     const battlefield = getBattlefield(player);
     const inSubzone = subzone => battlefield
       .filter(c => (c.subzone || 'other') === subzone && !isAttached(c))
@@ -43590,7 +43650,9 @@ function buildShareView(viewer, showHiddenDeck) {
     notes,
     // The hidden player sits across the table, at the top
     players: [describePlayer(hiddenPlayer), describePlayer(viewer)],
-    stack: [...state.stack].reverse().map(item => ({ player: item.player, text: stackText(item) })),
+    stack: [...state.stack].reverse().map(item => ({
+      player: item.player, text: stackText(item), cardName: item.isCard ? item.cardObj.name : null,
+    })),
     combat: state.phase !== 'co' ? [] : state.attackers.map(a => ({
       player: a.player,
       attacker: permanentName(a.cardId, a.name),
@@ -43851,6 +43913,368 @@ async function copyShareText() {
   } catch (e) {
     setShareStatus('This browser did not allow copying the text.');
   }
+}
+
+// ============================================================
+//  "WHAT WOULD THEY DO?"
+// ============================================================
+// Asks Claude what a solid pilot of the opponent's deck would do. There is no server yet, so
+// the popup copies the whole request as text to paste into a chat. It only reads the game state.
+
+// Matchup notes, written outside this app and changed often: always fetched, never stored.
+// The service worker leaves this address alone for the same reason.
+const BRAINS_URL = 'https://relyhk.github.io/dredge-replays/opponent_brains.json';
+const ADVISOR_TIMEOUT = 10000; // ms
+
+const ADVISOR_INSTRUCTIONS = `You are piloting the Opponent's deck in a game of Pauper Magic: The Gathering against a Dredge deck, played by Hero. It is the Opponent's decision now. Tell me what a solid pilot of that deck would do.
+
+Before you answer, check:
+- the Opponent's available mana: untapped lands and other sources, their colors, and whether the land for the turn has been played
+- that every target is legal
+- whether either side has lethal damage, this turn or on the next attack
+
+How to answer:
+- Start with the play. Then give one or two sentences on why.
+- If it is close, also name the second-best play.
+- Use only what the Opponent can know. Hero's hand and both libraries are hidden, and draws are left out of the log. Don't guess at them as if you had seen them.
+- If the position is unclear or a rules text is missing, say so instead of making it up.
+- I may ask follow-up questions about the same position.`;
+
+// ---- The log, as the opponent may see it ----
+
+// Every kind of line that may be sent. Anything else (hands, SEED lines, Hero's sideboarding,
+// the player's own notes) is left out.
+const ADVISOR_LOG_LINES = [
+  /^G\d+ \| /, /^Match: /, /^SB_O: /, /^(O\.)?Mull\?: /, /^--(0|Opp|T\d+)--$/, /^\[Life H /, /^\[Resumed from log /,
+];
+const LIFE_CHANGES = /(?: \([HO]L[+-]\d+\))*$/;
+
+function buildAdvisorLog() {
+  const lines = [];
+  let active = null, turn = 0, inSetup = true;
+  const end = state.log.findIndex(line => line.startsWith('End: '));
+  // A creature Hero has face down now may be named by earlier lines
+  const secretNames = state.heroBattlefield.filter(c => c.morphed).map(c => c.name);
+  const playDraw = state.log.find(line => /^G\d+ \| /.test(line))?.split(' | ')[3];
+
+  for (const line of end === -1 ? state.log : state.log.slice(0, end)) {
+    const turnStart = line.match(/^--T(\d+)--$/);
+    if (turnStart) { active = 'hero'; turn = Number(turnStart[1]); inSetup = false; }
+    // The first --Opp-- is the opponent's half of the setup block
+    else if (line === '--Opp--') { if (inSetup) inSetup = false; else active = 'opp'; }
+
+    const phase = line.match(/^(uk|dr|m1|co|m2|et):(?: (.*))?$/);
+    if (phase) {
+      const noDraw = (playDraw === 'OTP' && turn === 1 && active === 'hero') || (playDraw === 'OTD' && turn === 0);
+      let content = hideInPhaseLine(phase[2] || '', active, phase[1] === 'dr' && !noDraw);
+      for (const name of secretNames) content = content.replaceAll(name, 'Morph');
+      lines.push(`${phase[1]}: ${content}`);
+    } else if (ADVISOR_LOG_LINES.some(re => re.test(line))) {
+      lines.push(line);
+    }
+  }
+  return lines.join('\n');
+}
+
+function hideInPhaseLine(content, active, startsWithDraw) {
+  // Notes are free text and could name a hidden card. Only the brackets the app writes stay.
+  const withoutNotes = content.replace(/ ?\[(?:[^[\]]|\[[^\]]*\])*\]/g, note =>
+    /^ ?\[(tapped|put into play|.* (countered|fizzles))\]$/.test(note) ? note : '');
+  return withoutNotes.split(/\s*\/\/\s*/).map((segment, i) => {
+    const [, prefix, rest] = segment.match(/^((?:hero|opp): )?(.*)$/i);
+    const player = prefix ? prefix.slice(0, -2).toLowerCase() : active;
+    const actions = splitResumeActions(rest).map(a => a.trim());
+    // The draw for the turn is a bare card name at the start of the line
+    const isDraw = startsWithDraw && i === 0 && player === active && actions.length > 0 && !actions[0].startsWith('Dredge ');
+    return (prefix || '') + actions.map((action, at) =>
+      isDraw && at === 0 ? `draws for the turn${action.match(LIFE_CHANGES)[0]}` : hideInAction(actions, at, player)).join(', ');
+  }).join(' // ').trim();
+}
+
+// One action of the log with hidden cards taken out, for either player: cards drawn or put into
+// hand unseen, and anything that tells the order of a library. Cards that were revealed stay.
+function hideInAction(actions, at, player) {
+  const life = actions[at].match(LIFE_CHANGES)[0];
+  const action = actions[at].slice(0, actions[at].length - life.length);
+  const count = list => splitCardNames(list).length;
+  const cards = n => `${n} card${n === 1 ? '' : 's'}`;
+  let m;
+  const shown =
+    (m = action.match(/^(Monarch |.+: )?draw .+?( \([^()]*\))?$/)) ? `${m[1] || ''}draw a card${m[2] || ''}`
+    : (m = action.match(/^((?:Hero|Opp) draws \d+) \(/)) ? m[1]
+    : (m = action.match(/^((?:scry|surveil) \d+) \((?:(.+) on top)?(?:; )?(?:(.+) to bottom)?\)$/))
+      ? `${m[1]} (${[m[2] && `${cards(count(m[2]))} on top`, m[3] && `${cards(count(m[3]))} to bottom`].filter(Boolean).join('; ')})`
+    : /^rest to bottom \(/.test(action) ? 'rest to bottom'
+    : (m = action.match(/ to (top|bottom) of library$/)) ? `a card to ${m[1]} of library`
+    : isHiddenCardToHand(actions, at) ? (/ to hand$/.test(action) ? 'a card to hand' : 'a card')
+    : player === 'hero' && /^Morph \(/.test(action) ? 'Morph'
+    : action;
+  return shown + life;
+}
+
+// An action that is only a card name, with or without a count ("2x Forest")
+function isBareCard(action) {
+  const name = (action || '').replace(/^\d+x /, '');
+  return !!name && (!!getCardEntry(name) || [...state.heroDeckList, ...state.oppDeckList].some(c => c.name === name));
+}
+
+// "X to hand", or "X, Y to hand", with nothing before it that showed the cards to both players
+// ("search, X to hand" and "reveal X, X to hand" did)
+function isHiddenCardToHand(allActions, at) {
+  const actions = allActions.map(action => action.replace(LIFE_CHANGES, ''));
+  let last = at;
+  while (isBareCard(actions[last])) last++;
+  if (!/ to hand$/.test(actions[last] || '') || /^(Return|all) | (returns|returned) to hand$/.test(actions[last])) return false;
+  let first = last;
+  while (first > 0 && isBareCard(actions[first - 1])) first--;
+  const before = actions[first - 1] || '';
+  return before !== 'search' && !(before.startsWith('reveal ') && [before, `${before} to hand`].includes(`reveal ${actions[first]}`));
+}
+
+// ---- Matchup notes and rules text ----
+
+// "[Rebuild] Twiddle Storm (Daydrum)" has its notes under "Twiddle Storm"
+const getMatchupName = deckName => deckName.replace(/^\s*\[[^\]]*\]\s*/, '').replace(/\s*\([^()]*\)\s*$/, '');
+
+// "Mono-Blue Terror" is "Mono Blue Terror" once the app has tidied the file name
+const toMatchupKey = name => getMatchupName(name).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Returns { general, plan, updated }, with plan null when this deck has no entry. Throws if the file can't be read.
+async function fetchBrain(deckName) {
+  const resp = await fetch(`${BRAINS_URL}?t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(ADVISOR_TIMEOUT) });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const brains = await resp.json();
+  const key = Object.keys(brains.matchups || {}).find(k => toMatchupKey(k) === toMatchupKey(deckName));
+  return { general: brains.general || '', plan: (key && brains.matchups[key].plan) || null, updated: brains.updated || '' };
+}
+
+const RULES_CACHE = {}; // { 'Card name': 'Lightning Bolt {R}, Instant: ...' }
+
+function formatRules(card, name) {
+  const faces = card.card_faces || [card];
+  // Two different tokens can be printed on one card; the faces of a real card belong together
+  const shown = card.layout === 'double_faced_token' ? faces.filter(f => normalizeRulesName(f.name) === normalizeRulesName(name)) : faces;
+  return shown.map(f => {
+    const stats = f.power !== undefined ? ` ${f.power}/${f.toughness}` : '';
+    return `${f.name}${f.mana_cost ? ` ${f.mana_cost}` : ''}, ${f.type_line || card.type_line}${stats}: ${(f.oracle_text || 'no rules text').replace(/\n/g, ' | ')}`;
+  }).join('\n  // ');
+}
+
+const normalizeRulesName = name => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ token$/, '');
+
+// Fills RULES_CACHE for the given names. Names that Scryfall doesn't know, or can't be asked about, stay out of it.
+async function fetchRules(names) {
+  const missing = names.filter(name => !RULES_CACHE[name]);
+  for (let i = 0; i < missing.length; i += 75) { // Scryfall's limit per request
+    const batch = missing.slice(i, i + 75);
+    const resp = await fetch('https://api.scryfall.com/cards/collection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifiers: batch.map(name => ({ name: name.replace(/ Token$/, '') })) }),
+      signal: AbortSignal.timeout(ADVISOR_TIMEOUT),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    for (const card of (await resp.json()).data || []) {
+      const cardNames = [card.name, ...(card.card_faces || []).map(f => f.name)].map(normalizeRulesName);
+      for (const name of batch) if (cardNames.includes(normalizeRulesName(name))) RULES_CACHE[name] = formatRules(card, name);
+    }
+  }
+}
+
+// Every card named in the view, which holds only what the opponent may see
+function getViewCardNames(view) {
+  const names = new Set();
+  const add = card => {
+    names.add(card.name.replace(/^Morph \((.+)\)$/, '$1'));
+    card.attached.forEach(add);
+  };
+  for (const player of view.players) for (const zone of player.zones) zone.cards.forEach(add);
+  for (const item of view.stack) if (item.cardName) names.add(item.cardName);
+  return [...names].filter(name => name !== 'Morph' && !isBasicLandName(name)).sort();
+}
+
+// ---- The popup ----
+
+let advisor = null; // the request on screen: { title, deckName, snapshot, log, cardNames, brain, brainError, rulesError }
+
+// The matchup notes are written for games against Dredge, so the button is only there when Hero plays dredge cards
+function isHeroOnDredge() {
+  const names = [...state.heroDeckList.map(c => c.name), ...state.heroLibrary,
+    ...['hand', 'battlefield', 'graveyard', 'exile'].flatMap(zone => getZone('hero', zone).map(c => c.name))];
+  return names.some(name => getDredgeNumber(name) > 0);
+}
+
+async function openAdvisor() {
+  closeMenu();
+  const view = buildShareView('opp', false, true);
+  const request = {
+    title: `G${state.gameNumber}, ${view.title}`,
+    deckName: getMatchupName(state.oppDeckName),
+    snapshot: formatShareText(view),
+    log: buildAdvisorLog(),
+    cardNames: getViewCardNames(view),
+    brain: null, brainError: false, rulesError: false,
+  };
+  advisor = request;
+  document.getElementById('advisor-title').textContent = `What would they do? ${request.deckName}, ${view.title}`;
+  document.getElementById('advisor-question').value = '';
+  document.getElementById('advisor-bad-call').classList.add('hidden');
+  document.getElementById('advisor-copy').disabled = true;
+  document.getElementById('advisor-notes').textContent = 'Getting the latest matchup notes and rules text…';
+  document.getElementById('advisor-preview').value = '';
+  setAdvisorStatus('');
+  renderBadCallButtons();
+  document.getElementById('advisor-modal').classList.remove('hidden');
+
+  await Promise.all([
+    fetchBrain(request.deckName).then(brain => { request.brain = brain; }, e => { console.warn('Matchup notes:', e); request.brainError = true; }),
+    fetchRules(request.cardNames).catch(e => { console.warn('Rules text:', e); request.rulesError = true; }),
+  ]);
+  if (advisor !== request) return; // closed or opened again meanwhile
+  renderAdvisorNotes();
+  renderAdvisorPreview();
+  document.getElementById('advisor-copy').disabled = false;
+}
+
+function closeAdvisor() {
+  advisor = null;
+  document.getElementById('advisor-modal').classList.add('hidden');
+}
+
+function setAdvisorStatus(message) {
+  document.getElementById('advisor-status').textContent = message;
+}
+
+const getMissingRules = () => advisor.cardNames.filter(name => !RULES_CACHE[name]);
+
+function renderAdvisorNotes() {
+  const { brain, brainError, deckName, rulesError } = advisor;
+  const missing = getMissingRules();
+  const notes = [
+    brainError ? ['warning', 'The matchup notes could not be loaded, so they are left out. Close and reopen to try again.']
+      : !brain.plan ? ['warning', `No notes for ${deckName} yet. Using the general notes only.`]
+      : ['', `Using the notes for ${deckName}${brain.updated ? `, updated ${brain.updated}` : ''}.`],
+  ];
+  if (missing.length) {
+    notes.push(['warning', rulesError ? 'Some rules text could not be loaded. Close and reopen to try again.'
+      : `No rules text found for ${missing.join(', ')}.`]);
+  }
+  document.getElementById('advisor-notes').innerHTML = notes.map(([type, note]) => `<div class="${type}">${escHtml(note)}</div>`).join('');
+}
+
+// Everything Claude is told, as one text
+function formatAdvisorRequest() {
+  const { brain, deckName, snapshot, log, cardNames } = advisor;
+  const missing = getMissingRules();
+  const rules = cardNames.filter(name => RULES_CACHE[name]).map(name => RULES_CACHE[name]);
+  if (missing.length) rules.push(`(No rules text available for: ${missing.join(', ')})`);
+  const question = document.getElementById('advisor-question').value.trim();
+  const sections = [
+    ['', ADVISOR_INSTRUCTIONS],
+    ['GENERAL NOTES', brain ? brain.general : '(not available)'],
+    [`NOTES FOR THIS DECK: ${deckName}`, brain?.plan || (brain ? '(none for this deck, so go by the general notes)' : '(not available)')],
+    ["THE BOARD, AS THE OPPONENT SEES IT (cards without a \"tapped\" note are untapped)", snapshot],
+    ['THE GAME SO FAR (H and Hero are the Dredge player, O and Opp are you; uk, dr, m1, co, m2, et are the phases; the --Opp-- turn after --T2-- is the one the board calls turn 3)', log],
+    ['RULES TEXT (basic lands left out; tokens can share a name, so trust the board for their size)', [...new Set(rules)].join('\n')],
+    ['QUESTION', question || "What is the Opponent's best play right now?"],
+  ];
+  return sections.map(([heading, body]) => (heading ? `=== ${heading} ===\n` : '') + body).join('\n\n');
+}
+
+function renderAdvisorPreview() {
+  const isLoaded = advisor && (advisor.brain || advisor.brainError);
+  if (isLoaded) document.getElementById('advisor-preview').value = formatAdvisorRequest();
+}
+
+async function copyForClaude() {
+  const question = document.getElementById('advisor-question').value.trim();
+  const { title, deckName, snapshot, brain } = advisor;
+  const isCopied = await copyAdvisorText(formatAdvisorRequest(), 'Copied. Paste it into a chat with Claude, and ask any follow-up there.');
+  if (!isCopied) return;
+  // The answer comes back from another window, maybe after the game has moved on, so a bad call is
+  // about the position copied last. Phones may reload the app in between.
+  storeAdvisorData('mtg_advisor_last', { title, deckName, snapshot, question, notesUpdated: brain?.updated || '' });
+}
+
+async function copyAdvisorText(content, message) {
+  try {
+    await navigator.clipboard.writeText(content);
+    setAdvisorStatus(message);
+    return true;
+  } catch (e) {
+    setAdvisorStatus('This browser did not allow copying.');
+    return false;
+  }
+}
+
+// ---- Bad calls: answers that were wrong, kept in this browser to improve the notes ----
+
+function readAdvisorData(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; }
+}
+
+function storeAdvisorData(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function toggleBadCallForm() {
+  const last = readAdvisorData('mtg_advisor_last', null);
+  if (!last) {
+    setAdvisorStatus('Copy a position for Claude first. Then you can save a bad call about it.');
+    return;
+  }
+  document.getElementById('advisor-bad-call-position').textContent = `About the last position you copied: ${last.deckName}, ${last.title}.`;
+  document.getElementById('advisor-bad-call').classList.toggle('hidden');
+}
+
+function saveBadCall() {
+  const answer = document.getElementById('advisor-answer');
+  const correction = document.getElementById('advisor-correction');
+  if (!answer.value.trim() || !correction.value.trim()) {
+    setAdvisorStatus("Fill in both Claude's answer and your correction.");
+    return;
+  }
+  const badCall = { ...readAdvisorData('mtg_advisor_last', {}), savedAt: new Date().toLocaleString(), answer: answer.value.trim(), correction: correction.value.trim() };
+  if (!storeAdvisorData('mtg_bad_calls', [...readAdvisorData('mtg_bad_calls', []), badCall])) {
+    setAdvisorStatus('This browser did not allow saving. Copy your text before closing.');
+    return;
+  }
+  answer.value = correction.value = '';
+  document.getElementById('advisor-bad-call').classList.add('hidden');
+  setAdvisorStatus('Bad call saved.');
+  renderBadCallButtons();
+}
+
+function formatBadCall(call) {
+  return [
+    `BAD CALL | ${call.deckName} | ${call.title} | saved ${call.savedAt}${call.notesUpdated ? ` | notes from ${call.notesUpdated}` : ''}`,
+    `--- Board ---\n${call.snapshot}`,
+    ...(call.question ? [`--- Question ---\n${call.question}`] : []),
+    `--- Claude's answer ---\n${call.answer}`,
+    `--- Correction ---\n${call.correction}`,
+  ].join('\n\n');
+}
+
+function renderBadCallButtons() {
+  const { length } = readAdvisorData('mtg_bad_calls', []);
+  document.getElementById('advisor-saved').classList.toggle('hidden', length === 0);
+  document.getElementById('advisor-copy-bad-calls').textContent = `Copy Bad Calls (${length})`;
+}
+
+function copyBadCalls() {
+  copyAdvisorText(readAdvisorData('mtg_bad_calls', []).map(formatBadCall).join('\n\n==================\n\n'), 'Bad calls copied.');
+}
+
+function clearBadCalls() {
+  if (!confirm('Delete all saved bad calls? Copy them first if you still need them.')) return;
+  storeAdvisorData('mtg_bad_calls', []);
+  setAdvisorStatus('Bad calls deleted.');
+  renderBadCallButtons();
 }
 
 // ============================================================
