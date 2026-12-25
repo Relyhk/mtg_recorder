@@ -1041,33 +1041,48 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
 }
 
 /* RESUME FROM LOG MODAL */
-#resume-modal {
+.resume-style-modal {
   display: none;
   position: fixed; top: 0; left: 0; right: 0; bottom: 0;
   background: rgba(0,0,0,0.8); z-index: 5000;
   justify-content: center; align-items: flex-start; padding: 30px 16px;
   overflow-y: auto;
 }
-#resume-modal.active { display: flex; }
-#resume-modal .modal-box {
+.resume-style-modal.active { display: flex; }
+.resume-style-modal .modal-box {
   background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px;
   padding: 24px; width: 100%; max-width: 700px;
 }
-#resume-modal h2 { color: var(--accent); font-size: 18px; margin-bottom: 6px; }
-#resume-modal .modal-hint { color: var(--text-dim); font-size: 12px; margin-bottom: 14px; line-height: 1.5; }
-#resume-modal textarea {
+.resume-style-modal h2 { color: var(--accent); font-size: 18px; margin-bottom: 6px; }
+.resume-style-modal .modal-hint { color: var(--text-dim); font-size: 12px; margin-bottom: 14px; line-height: 1.5; }
+.resume-style-modal textarea {
   width: 100%; height: 200px; background: var(--bg); border: 1px solid var(--panel-border);
   color: var(--text); font-family: 'Courier New', monospace; font-size: 11px;
   padding: 10px; border-radius: 6px; resize: vertical; margin-bottom: 12px;
 }
-#resume-modal .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
-#resume-modal .modal-actions button {
+.resume-style-modal .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.resume-style-modal .modal-actions button {
   padding: 8px 18px; border: none; border-radius: 4px; font-family: inherit; font-size: 13px; cursor: pointer;
 }
-#resume-modal .btn-parse { background: var(--gold); color: #111; font-weight: bold; }
-#resume-modal .btn-cancel { background: var(--btn); color: var(--text); }
-#resume-modal .btn-load { background: var(--green); color: #111; font-weight: bold; }
-#resume-modal .btn-load:disabled { opacity: 0.4; cursor: not-allowed; }
+.resume-style-modal .btn-parse { background: var(--gold); color: #111; font-weight: bold; }
+.resume-style-modal .btn-cancel { background: var(--btn); color: var(--text); }
+.resume-style-modal .btn-load { background: var(--green); color: #111; font-weight: bold; }
+.resume-style-modal .btn-load:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Saved turns */
+#turns-list { color: var(--text-dim); font-size: 13px; }
+.saved-game { padding: 10px 0; border-top: 1px solid var(--panel-border); }
+.saved-game .pick-label { font-weight: bold; color: var(--text); }
+.saved-game .pick-meta, .saved-turn .pick-meta { font-size: 11px; color: var(--text-dim); }
+.saved-turns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.saved-turn {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; text-align: left; cursor: pointer;
+  background: var(--bg); color: var(--text); border: 1px solid var(--panel-border); border-radius: 6px;
+  font-family: inherit; font-size: 13px;
+}
+.saved-turn.hero { border-left: 3px solid var(--hero-accent); }
+.saved-turn.opp { border-left: 3px solid var(--opp-accent); }
+.saved-turn:hover { background: var(--btn-hover); }
 
 /* Resume: game/turn selector */
 #resume-game-select, #resume-turn-select {
@@ -1317,12 +1332,12 @@ body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed 
   #top-x-modal-list { max-height: 50vh !important; }
 
   /* Resume modal */
-  #resume-modal .modal-box {
+  .resume-style-modal .modal-box {
     width: calc(100vw - 30px);
     max-width: calc(100vw - 30px);
     padding: 15px;
   }
-  #resume-modal textarea { font-size: 12px; }
+  .resume-style-modal textarea { font-size: 12px; }
 }
 
 /* Mobile player toggle — hidden on desktop, shown on mobile */
@@ -34893,7 +34908,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 <body>
 
 <!-- RESUME FROM LOG MODAL -->
-<div id="resume-modal">
+<div id="resume-modal" class="resume-style-modal">
   <div class="modal-box">
     <h2>Resume Game from Log</h2>
     <div class="modal-hint">
@@ -34938,6 +34953,21 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <div class="modal-actions" style="margin-top: 12px;">
         <button class="btn-load" id="resume-load-btn" onclick="loadResumedState()">Load &amp; Continue Playing</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- SAVED TURNS MODAL -->
+<div id="turns-modal" class="resume-style-modal">
+  <div class="modal-box">
+    <h2>Saved Turns</h2>
+    <div class="modal-hint">
+      Every turn is saved in this browser. Pick one to go back to its start, with everything exactly as it was.
+      Your current position is saved too. The last 20 games are kept.
+    </div>
+    <div id="turns-list"></div>
+    <div class="modal-actions" style="margin-top:14px;">
+      <button class="btn-cancel" onclick="closeTurnsModal()">Close</button>
     </div>
   </div>
 </div>
@@ -34999,7 +35029,8 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 
   <button class="start-btn" id="start-btn" onclick="startGame()" disabled>DEAL HANDS</button>
 
-  <div style="margin-top:20px;text-align:center;display:flex;gap:10px;justify-content:center;">
+  <div style="margin-top:20px;text-align:center;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">
+    <button class="file-btn" onclick="openTurnsModal()">Saved Turns</button>
     <button class="file-btn" onclick="loadSavedGame()">Resume Saved Game</button>
     <button class="file-btn" onclick="openResumeModal()">Resume from Log</button>
     <input type="file" id="load-save-file" accept=".txt,.json" class="hidden">
@@ -35199,6 +35230,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <button class="action-btn" onclick="showAddCardModal()">Add Card</button>
     <button class="action-btn end-game" onclick="endGame()">End Game</button>
     <button class="action-btn" onclick="saveGame()">Save</button>
+    <button class="action-btn" onclick="openTurnsModal()" title="Go back to the start of any turn. Every turn is saved in this browser.">Saved Turns</button>
     <button class="action-btn" onclick="exportLog()">Export Log</button>
     <button class="action-btn" onclick="openShareModal()" title="Picture or text of the board with one player's hidden cards left out">Share Board</button>
     <button class="action-btn" id="btn-hide-hand" onclick="toggleHideHand()" title="Hide inactive player's hand">👁 Hands</button>
@@ -35337,6 +35369,7 @@ let state = {
   oppTokens: [],
   playDraw: 'OTP',
   gameNumber: 1,
+  gameId: null, // groups the saved turns of one game
 
   // Match: format 'bo1' or 'bo3'. sideboarded = the current game is played after sideboarding.
   // firstPlayDraw is the setup choice, used again for game 1 of each new match.
@@ -36045,6 +36078,8 @@ function beginGame() {
     addLogLine('uk: ');
   }
 
+  state.gameId = null;
+  saveTurn();
   showScreen('game');
   initMobileToggle();
   renderGame();
@@ -39612,8 +39647,8 @@ function turnIndex() {
   return state.turn * 2 + (state.activePlayer === 'opp' ? 1 : 0);
 }
 
-function endOfNextTurn(player) {
-  let t = turnIndex() + 1;
+function endOfNextTurn(player, from = turnIndex()) {
+  let t = from + 1;
   while (t % 2 !== (player === 'opp' ? 1 : 0)) t++;
   return t;
 }
@@ -41510,6 +41545,7 @@ document.addEventListener('keydown', function(e) {
   }
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (!document.getElementById('lib-modal').classList.contains('hidden')) return;
+  if (document.querySelector('.resume-style-modal.active')) return;
   const key = e.key.toLowerCase();
   if (e.key === 'Escape') { cancelTargeting(); return; }
   if (key === 'r') { e.preventDefault(); repeatLastAction(); return; }
@@ -41822,6 +41858,7 @@ function advancePhase(doRender = true) {
     });
     checkSpecificTriggers('upkeep', state.activePlayer);
     onUpkeep(state.activePlayer);
+    saveTurn();
   }
 
   if (doRender) renderGame();
@@ -43674,6 +43711,137 @@ function saveGame() {
   a.click();
 }
 
+// ============================================================
+//  SAVED TURNS
+// ============================================================
+// The start of every turn is saved in this browser (IndexedDB), so any turn can be reopened exactly.
+// Store "turns" has what the list shows, store "states" the game itself, both under the same id.
+const SAVED_GAMES_KEPT = 20;
+let savedTurnsDb = null; // promise of the open database
+let savedTurnsQueue = Promise.resolve(); // saves run one after the other
+
+function openSavedTurns() {
+  savedTurnsDb ||= new Promise((resolve, reject) => {
+    const request = indexedDB.open('mtg-saved-turns', 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('turns', { keyPath: 'id' });
+      request.result.createObjectStore('states', { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return savedTurnsDb;
+}
+
+const dbRequest = request => new Promise((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+// Save the game as it is now. leftHere marks the position given up by opening another turn.
+function saveTurn(leftHere = false) {
+  state.gameId ||= `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const order = turnIndex();
+  const turn = {
+    id: `${state.gameId}:${order}${leftHere ? ':left' : ''}`, gameId: state.gameId, order, leftHere, savedAt: Date.now(),
+    turn: state.turn, activePlayer: state.activePlayer, phase: state.phase,
+    heroLife: state.heroLife, oppLife: state.oppLife,
+    heroDeckName: state.heroDeckName, oppDeckName: state.oppDeckName, gameNumber: state.gameNumber,
+  };
+  const saved = { id: turn.id, state: JSON.stringify(state), sessionLog: [...sessionLog] };
+  savedTurnsQueue = savedTurnsQueue.then(() => writeSavedTurn(turn, saved))
+    .catch(e => console.warn('Turn not saved:', e));
+  return savedTurnsQueue;
+}
+
+async function writeSavedTurn(turn, saved) {
+  const db = await openSavedTurns();
+  const tx = db.transaction(['turns', 'states'], 'readwrite');
+  const done = new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+  const turns = tx.objectStore('turns'), states = tx.objectStore('states');
+  const all = await dbRequest(turns.getAll());
+  // Later turns of this game were undone; the oldest games make room for new ones
+  const newestFirst = [...all, turn].sort((x, y) => y.savedAt - x.savedAt);
+  const kept = new Set([...new Set(newestFirst.map(t => t.gameId))].slice(0, SAVED_GAMES_KEPT));
+  for (const t of all) {
+    if (kept.has(t.gameId) && !(t.gameId === turn.gameId && t.order > turn.order)) continue;
+    turns.delete(t.id);
+    states.delete(t.id);
+  }
+  turns.put(turn);
+  states.put(saved);
+  return done;
+}
+
+async function openTurnsModal() {
+  const list = document.getElementById('turns-list');
+  list.textContent = 'Loading…';
+  document.getElementById('turns-modal').classList.add('active');
+  try {
+    await savedTurnsQueue;
+    const db = await openSavedTurns();
+    renderSavedTurns(await dbRequest(db.transaction('turns').objectStore('turns').getAll()));
+  } catch (e) {
+    list.textContent = 'This browser doesn\'t allow saved turns, for example in a private window.';
+  }
+}
+
+function closeTurnsModal() {
+  document.getElementById('turns-modal').classList.remove('active');
+}
+
+function renderSavedTurns(turns) {
+  const list = document.getElementById('turns-list');
+  list.innerHTML = turns.length ? '' : 'No saved turns yet. They appear here once a game starts.';
+  const games = new Map();
+  for (const t of turns.sort((x, y) => y.savedAt - x.savedAt)) {
+    if (!games.has(t.gameId)) games.set(t.gameId, []);
+    games.get(t.gameId).push(t);
+  }
+  for (const [gameId, saved] of games) {
+    const { heroDeckName, oppDeckName, gameNumber, savedAt } = saved[0];
+    const when = new Date(savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    const isCurrent = state.gameStarted && gameId === state.gameId;
+    const game = document.createElement('div');
+    game.className = 'saved-game';
+    game.innerHTML = `<div class="pick-label">Game ${gameNumber}: ${escHtml(heroDeckName)} vs ${escHtml(oppDeckName)}</div>
+      <div class="pick-meta">${isCurrent ? 'This game' : `Last saved ${escHtml(when)}`}</div><div class="saved-turns"></div>`;
+    for (const t of saved.sort((x, y) => x.order - y.order || x.leftHere - y.leftHere)) {
+      const button = document.createElement('button');
+      button.className = `saved-turn ${t.activePlayer}`;
+      const who = t.activePlayer === 'hero' ? 'Hero' : 'Opp';
+      button.innerHTML = `<span>Turn ${t.activePlayer === 'opp' ? t.turn + 1 : t.turn}, ${who}</span>
+        <span class="pick-meta">${t.leftHere ? `Left in ${PHASE_NAMES[t.phase]}, ` : ''}life ${t.heroLife}–${t.oppLife}</span>`;
+      button.onclick = () => openSavedTurn(t.id);
+      game.querySelector('.saved-turns').appendChild(button);
+    }
+    list.appendChild(game);
+  }
+}
+
+async function openSavedTurn(id) {
+  let saved;
+  try {
+    const db = await openSavedTurns();
+    saved = await dbRequest(db.transaction('states').objectStore('states').get(id));
+  } catch (e) { /* reported below */ }
+  if (!saved) { alert('This turn could not be opened.'); return; }
+
+  // Keep the position being left, so that opening a turn never loses anything
+  if (state.gameStarted && currentScreen === 'game') await saveTurn(true);
+  resetGameState();
+  beforeLastResult = null;
+  Object.assign(state, JSON.parse(saved.state));
+  state.gameId = null; // playing on from here is saved as a new game, next to the original
+  if (sessionLog.length === 0) sessionLog = saved.sessionLog;
+  saveTurn();
+  closeTurnsModal();
+  showScreen('game');
+  initMobileToggle();
+  renderGame();
+  prefetchDeckPT().then(() => renderGame()).catch(() => {});
+}
+
 function loadSavedGame() {
   const input = document.getElementById('load-save-file');
   input.onchange = (e) => {
@@ -43684,6 +43852,8 @@ function loadSavedGame() {
       try {
         const loaded = JSON.parse(ev.target.result);
         Object.assign(state, loaded);
+        state.gameId = null;
+        saveTurn();
         showScreen('game');
         initMobileToggle();
         renderGame();
@@ -43886,6 +44056,7 @@ function loadResumedState() {
   const rs = resumeReconstructedState;
   if (!rs) return;
 
+  resetGameState(); // nothing from a game played before this may stay
   let nextId = 1;
   const mc = (name) => ({ id: nextId++, name, tapped: false, morphed: false, counters: {}, subzone: 'other', revealed: false, attachedTo: null, castableFrom: null });
 
@@ -43898,28 +44069,43 @@ function loadResumedState() {
   state.playDraw = rs.playDraw || 'OTP';
   state.gameNumber = rs.gameNumber || 1;
 
-  state.heroHand = rs.heroHand.map(mc);
-  state.oppHand = rs.oppHand.map(mc);
+  const cardFor = new Map(); // battlefield entry → its card, to find what an Aura is on
+  for (const p of ['hero', 'opp']) {
+    const seen = [...rs[p + 'Seen']];
+    state[p + 'Hand'] = rs[p + 'Hand'].map(mc);
+    for (const card of [...state[p + 'Hand']].reverse()) card.revealed = removeFromArray(seen, card.name);
 
-  state.heroBattlefield = rs.heroBattlefield.map(bf => {
-    const card = mc(bf.name);
-    card.subzone = bf.subzone || 'other';
-    card.tapped = bf.tapped || false;
-    if (bf.counters) card.counters = { ...bf.counters };
-    return card;
-  });
-  state.oppBattlefield = rs.oppBattlefield.map(bf => {
-    const card = mc(bf.name);
-    card.subzone = bf.subzone || 'other';
-    card.tapped = bf.tapped || false;
-    if (bf.counters) card.counters = { ...bf.counters };
-    return card;
-  });
+    state[p + 'Battlefield'] = rs[p + 'Battlefield'].map(bf => {
+      const card = mc(bf.name);
+      card.subzone = bf.subzone || 'other';
+      card.tapped = bf.tapped || false;
+      card.morphed = bf.morphed || false;
+      card.isToken = bf.isToken;
+      card.controlledSince = bf.since;
+      if (bf.unearthed) card.unearthed = true;
+      if (bf.counters) card.counters = { ...bf.counters };
+      cardFor.set(bf, card);
+      return card;
+    });
 
-  state.heroGraveyard = rs.heroGraveyard.map(mc);
-  state.oppGraveyard = rs.oppGraveyard.map(mc);
-  state.heroExile = rs.heroExile.map(mc);
-  state.oppExile = rs.oppExile.map(mc);
+    for (const [zone, key] of [['graveyard', 'Graveyard'], ['exile', 'Exile']]) {
+      state[p + key] = rs[p + key].map(mc);
+      for (const card of state[p + key]) autoCastableFlag(card, zone);
+    }
+    for (const { name, until } of rs.playable.filter(c => c.player === p && c.until >= rs.turn * 2)) {
+      const card = state[p + 'Exile'].findLast(c => c.name === name && c.playableUntil === undefined);
+      if (card) { card.castableFrom = 'exile'; card.playableUntil = until; }
+    }
+  }
+  // Rebound is still to come if the spell was cast since its player's last upkeep
+  for (const { player, name, turnIndex } of rs.rebounds) {
+    if (turnIndex < rs.turn * 2 - (player === 'hero' ? 2 : 1)) continue;
+    const card = state[player + 'Exile'].findLast(c => c.name === name && !c.rebound);
+    if (card) card.rebound = true;
+  }
+  for (const [bf, card] of cardFor) if (bf.host) card.attachedTo = cardFor.get(bf.host).id;
+
+  for (const key of ['monarch', 'initiative', 'heroDungeonRoom', 'oppDungeonRoom']) state[key] = rs[key];
 
   // Load seed orders from log if available
   state.heroSeedOrder = rs.heroSeedOrder || [];
@@ -44018,6 +44204,11 @@ function loadResumedState() {
   addLogLine(`--T${rs.turn}--`);
   addLogLine('uk: ');
 
+  checkSpecificTriggers('upkeep', 'hero');
+  onUpkeep('hero');
+
+  state.gameId = null;
+  saveTurn();
   closeResumeModal();
   showScreen('game');
   initMobileToggle();
@@ -44134,6 +44325,11 @@ function reconstructStateAtTurn(game, targetTurn) {
     heroDrawCount: 0, oppDrawCount: 0,
     heroShuffledIn: [], oppShuffledIn: [], // cards put back by "all ... to library, shuffle"
     heroPutBack: [], oppPutBack: [], // { name, position } of cards put on the top or bottom of the library
+    heroSeen: [], oppSeen: [],        // names of cards in hand that both players have seen
+    playable: [],                     // { player, name, until } of cards exiled with "you may play it"
+    rebounds: [],                     // { player, name, turnIndex } of spells exiled with rebound
+    createdTokens: new Set(),
+    monarch: null, initiative: null, heroDungeonRoom: null, oppDungeonRoom: null,
     turn: targetTurn,
     heroMulls: game.heroMulls, oppMulls: game.oppMulls,
     playDraw: game.playDraw, gameNumber: game.gameNumber,
@@ -44163,7 +44359,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     TOKEN_NAMES.add(t.name);
     TOKEN_NAMES.add(t.name.replace(/\s*Token$/i, ''));
   }
-  function isToken(name) { return TOKEN_NAMES.has(name) || name.endsWith(' Token'); }
+  function isToken(name) { return TOKEN_NAMES.has(name) || name.endsWith(' Token') || rs.createdTokens.has(name); }
 
   const eventsToProcess = game.events.filter(e => e.turn < targetTurn);
 
@@ -44220,6 +44416,54 @@ function reconstructStateAtTurn(game, targetTurn) {
     }
   };
 
+  // Which cards in hand both players have seen: rs.heroSeen and rs.oppSeen are lists of names.
+  const countOf = (list, name) => list.filter(n => n === name).length;
+  const noteReveal = (player, action, next) => {
+    const hand = rs[player + 'Hand'], seen = rs[player + 'Seen'];
+    if (action.startsWith('reveals hand: ')) { rs[player + 'Seen'] = [...hand]; return; }
+    const m = action.match(/^reveal (.+)$/);
+    // "reveal X, X to hand" and Delver's "reveal X, Delver of Secrets transforms" show a library card
+    if (!m || next === `${m[1]} to hand` || / transforms into /.test(next)) return;
+    if (countOf(seen, m[1]) < countOf(hand, m[1])) seen.push(m[1]);
+  };
+  // Does this action put a card into hand that the other player saw?
+  const isSeenByBoth = (action, previous, isSearched) => isSearched
+    || (action.endsWith(' to hand') && previous === `reveal ${action.slice(0, -' to hand'.length)}`)
+    || / returns to hand| returned to hand$|^Return .+ to hand|^Dredge |^all .+ to hand$|^.+? picks /.test(action);
+  const trackSeen = (seenByBoth, step) => {
+    const before = { hero: [...rs.heroHand], opp: [...rs.oppHand] };
+    step();
+    for (const p of ['hero', 'opp']) {
+      const gone = before[p];
+      const added = rs[p + 'Hand'].filter(name => !removeFromArray(gone, name));
+      // With another copy in hand the log can't say which one left: assume the one that was seen
+      for (const name of gone) removeFromArray(rs[p + 'Seen'], name);
+      if (seenByBoth) rs[p + 'Seen'].push(...added);
+    }
+  };
+
+  // Auras go to the graveyard, under the permanent they were on, when it leaves. Equipment stays.
+  const dropAttachments = () => {
+    const onBattlefield = new Set([...rs.heroBattlefield, ...rs.oppBattlefield]);
+    for (const p of ['hero', 'opp']) {
+      for (const c of rs[p + 'Battlefield'].filter(c => c.host && !onBattlefield.has(c.host))) {
+        const hostName = getFrontFace(c.host.name);
+        c.host = null;
+        if (getCardType(c.name) !== 'Enchantment') continue;
+        rs[p + 'Battlefield'].splice(rs[p + 'Battlefield'].indexOf(c), 1);
+        const gy = graveyardOf(p);
+        gy.splice(gy[gy.length - 1] === hostName ? gy.length - 1 : gy.length, 0, c.name);
+      }
+    }
+  };
+
+  const runStep = (ev, text, seenByBoth, step) => {
+    rs.turnIndex = ev.turn * 2 + (ev.activePlayer === 'opp' ? 1 : 0);
+    trackSeen(seenByBoth, () => trackPutBack(ev.player, () => keepSpellOnTop(text, step)));
+    dropAttachments();
+    for (const c of [...rs.heroBattlefield, ...rs.oppBattlefield]) c.since ??= rs.turnIndex;
+  };
+
   for (const [evIdx, ev] of eventsToProcess.entries()) {
     if (evIdx === lastOppTurnIdx) untapOpp();
     noteResolved(ev);
@@ -44229,17 +44473,14 @@ function reconstructStateAtTurn(game, targetTurn) {
     for (const m of olMatches) rs.oppLife += parseInt(m[1]);
 
     // Pre-process: Winding Way lists several cards for each zone
+    let actions;
     const winding = parseWindingWay(ev.text);
     if (winding) {
-      trackPutBack(ev.player, () => keepSpellOnTop(ev.text, () => {
+      runStep(ev, ev.text, true, () => {
         rs[ev.player + 'Hand'].push(...winding.hand);
         graveyardOf(ev.player).push(...winding.graveyard);
-      }));
-      for (const action of splitResumeActions(winding.rest)) {
-        processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken);
-        restoreFrontFaces(rs);
-      }
-      continue;
+      });
+      actions = splitResumeActions(winding.rest);
     }
 
     // Pre-process: mill descriptions contain commas between milled card names
@@ -44253,36 +44494,40 @@ function reconstructStateAtTurn(game, targetTurn) {
       const milledNames = allParts.slice(0, millCount);
       const remainingParts = allParts.slice(millCount);
       const dest = ev.player === 'hero' ? rs.heroGraveyard : rs.oppGraveyard;
-      trackPutBack(ev.player, () => keepSpellOnTop(ev.text, () => {
+      runStep(ev, ev.text, false, () => {
         for (const mn of milledNames) {
           const clean = mn.replace(/\s*★$/, '').trim();
           if (clean && !isToken(clean)) dest.push(clean);
         }
-      }));
-      // Process any remaining actions (e.g., "Town Greeter picks Malevolent Rumble")
-      for (const rem of remainingParts) {
-        if (rem.trim()) processResumeAction(rem.trim(), ev.player, ev.phase, rs, isToken);
-        restoreFrontFaces(rs);
-      }
-      continue;
+      });
+      // Any remaining actions follow (e.g., "Town Greeter picks Malevolent Rumble")
+      actions = remainingParts;
     }
 
-    const actions = splitResumeActions(ev.text);
+    actions = (actions || splitResumeActions(ev.text)).map(action => action.trim()).filter(Boolean);
+    spreadSearchEnding(actions);
     // "Sac X // X exiled (unearth — would leave battlefield)": X never got where the first action says
     const replaced = eventsToProcess[evIdx + 1]?.text.match(/^(.+) exiled \(unearth — would leave battlefield\)$/);
-    if (replaced) {
-      const lastAction = actions[actions.length - 1].trim();
+    if (replaced && actions.length) {
+      const lastAction = actions[actions.length - 1];
       if (lastAction === `Sac ${replaced[1]}` || lastAction.startsWith(`${replaced[1]} `)) actions.pop();
     }
+    let revealedHandEnd = -1;
     for (const [i, action] of actions.entries()) {
+      if (i <= revealedHandEnd) continue; // a card in the list after "reveals hand:"
+      if (action.startsWith('reveals hand: ')) revealedHandEnd = i + rs[ev.player + 'Hand'].length - 1;
       if (tapResumeAttacker(actions, i, rs[ev.player + 'Battlefield'])) continue;
       rs.isDrawStepDraw = i === 0 && isDrawStepDraw(evIdx);
-      trackPutBack(ev.player, () => {
-        keepSpellOnTop(action.trim(), () => processResumeAction(action.trim(), ev.player, ev.phase, rs, isToken));
+      rs.isSearched = actions.lastIndexOf('search', i) !== -1 && isSearchedCard(actions, i);
+      noteReveal(ev.player, action, actions[i + 1] || '');
+      runStep(ev, action, isSeenByBoth(action, actions[i - 1], rs.isSearched), () => {
+        processResumeAction(action, ev.player, ev.phase, rs, isToken);
+        restoreFrontFaces(rs);
       });
-      restoreFrontFaces(rs);
     }
   }
+
+  for (const c of [...rs.heroBattlefield, ...rs.oppBattlefield]) c.isToken = isToken(c.name);
 
   if (lastOppTurnIdx === -1) untapOpp();
   // Hero untaps at the start of the new turn
@@ -44397,10 +44642,41 @@ function splitResumeActions(text) {
   return parts;
 }
 
+// "search, X, Y to hand": the ending applies to every card after "search"
+function spreadSearchEnding(actions) {
+  for (let i = 0; i < actions.length; i++) {
+    if (actions[i] !== 'search') continue;
+    let end = i + 1;
+    while (end < actions.length && getCardEntry(actions[end])) end++;
+    const m = end < actions.length && actions[end].match(/^(.+) (to hand|to GY)$/);
+    if (!m || !getCardEntry(m[1])) continue;
+    for (let j = i + 1; j < end; j++) actions[j] += ` ${m[2]}`;
+  }
+}
+
+// Is this action one of the cards found by the "search" before it?
+function isSearchedCard(actions, idx) {
+  const start = actions.lastIndexOf('search', idx);
+  if (idx === start + 1) return true;
+  const ending = actions[start + 1].match(/ to (?:hand|GY)$/);
+  return !!ending && idx > start && actions.slice(start + 1, idx + 1).every(a => a.endsWith(ending[0]));
+}
+
 function processResumeAction(action, player, phase, rs, isToken) {
   // Life changes are appended to the action that caused them and are added up separately
-  const a = action.trim().replace(/(?<=.) \([HO]L[+-]\d+\)/g, '');
+  let a = action.trim().replace(/(?<=.) \([HO]L[+-]\d+\)/g, '');
   if (!a) return;
+
+  // A face-down creature is "Morph" in these two
+  if (/^Morph (dies|returns to hand)$/.test(a)) {
+    const faceDown = [...rs[player + 'Battlefield'], ...rs[(player === 'hero' ? 'opp' : 'hero') + 'Battlefield']].find(c => c.morphed);
+    if (faceDown) a = a.replace('Morph', faceDown.name);
+  }
+
+  if (a === 'becomes the monarch' || a === 'takes Monarch') { rs.monarch = player; return; }
+  if (a === 'takes the initiative' || a === 'takes Initiative') { rs.initiative = player; return; }
+  const roomMatch = a.match(/^ventures → (.+)$/);
+  if (roomMatch) { rs[player + 'DungeonRoom'] = roomMatch[1]; return; }
 
   // Skip pure annotations and informational events
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
@@ -44421,7 +44697,12 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/enters tapped$/i)) return;                       // "Khalni Garden enters tapped"
   if (a.match(/mana ability/i)) return;                          // "Forest mana ability"
   if (a.match(/^reveal /i) || a.match(/^reveals hand/i)) return; // "reveal X" / "reveals hand: ..."
-  if (a.match(/^Flip /i)) return;                                // "Flip X" (morph flip)
+  const flipMatch = a.match(/^Flip (.+)$/);                      // "Flip X" (morph flip)
+  if (flipMatch) {
+    const card = rs[player + 'Battlefield'].find(c => c.morphed && c.name === flipMatch[1]);
+    if (card) card.morphed = false;
+    return;
+  }
   if (a.match(/^takes /i)) return;                               // "takes Monarch" (designation)
   if (a.match(/^\w+ pays \{/)) return;                            // "Opp pays {2} for X"
   if (a.match(/ (is gone|is no longer (on the stack|in the graveyard))$|: no effect on /)) return; // target vanished
@@ -44432,7 +44713,6 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a.match(/library empty/i)) return;                         // "X: library empty, nothing milled"
   if (a.match(/chose not to mill/i)) return;                     // "X: chose not to mill"
   if (a.match(/creates? /i) && !a.match(/[Tt]oken$/)) return;     // "creates" descriptions (non-token, skip)
-  if (a.match(/enchants /i)) return;                             // "Aura enchants X"
 
   const bf = player === 'hero' ? rs.heroBattlefield : rs.oppBattlefield;
   const hand = player === 'hero' ? rs.heroHand : rs.oppHand;
@@ -44442,6 +44722,17 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const otherGy = player === 'hero' ? rs.oppGraveyard : rs.heroGraveyard;
   const otherEx = player === 'hero' ? rs.oppExile : rs.heroExile;
   const otherHand = player === 'hero' ? rs.oppHand : rs.heroHand;
+
+  // AURA enchants PERMANENT, also for Equipment
+  const enchantsMatch = a.match(/^(.+?) enchants (.+)$/);
+  if (enchantsMatch) {
+    const [, name, hostName] = enchantsMatch;
+    const all = [...bf, ...otherBf];
+    const attachment = all.find(c => c.name === name && !c.host) || all.find(c => c.name === name);
+    const host = all.find(c => c !== attachment && (hostName === 'Morph' ? c.morphed : c.name === hostName));
+    if (attachment && host) attachment.host = host;
+    return;
+  }
 
   // CARDNAME exiled (unearth end step), or (unearth — would leave battlefield)
   const unearthExileMatch = a.match(/^(.+?) exiled \(unearth/);
@@ -44551,9 +44842,13 @@ function processResumeAction(action, player, phase, rs, isToken) {
   }
 
   // Exile CARDNAME from library (source)
-  const exileFromLibMatch = a.match(/^Exile (.+?) from library(?: \(.*\))?$/);
+  const exileFromLibMatch = a.match(/^Exile (.+?) from library(?: \((.*)\))?$/);
   if (exileFromLibMatch) {
     ex.push(exileFromLibMatch[1]);
+    // These let you play the card until the end of your next turn
+    if (['Wrenn\'s Resolve', 'Reckless Impulse', 'Crossover Collaboration', 'Clockwork Percussionist'].includes(exileFromLibMatch[2])) {
+      rs.playable.push({ player, name: exileFromLibMatch[1], until: endOfNextTurn(player, rs.turnIndex) });
+    }
     return;
   }
 
@@ -44650,6 +44945,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (createsTokenMatch) {
     let tokenName = createsTokenMatch[1].trim().replace(/\s*[Tt]oken$/, '');
     tokenName = tokenName.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    rs.createdTokens.add(tokenName);
     bf.push({ name: tokenName, subzone: NONCREATURE_TOKENS.has(tokenName) ? 'other' : 'creature', tapped: false, counters: {} });
     return;
   }
@@ -44697,7 +44993,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (returnsHandMatch) {
     const cn = returnsHandMatch[1].trim();
     if (removeBfCard(bf, cn) || removeBfCard(otherBf, cn) || removeFromArray(gy, cn) || removeFromArray(ex, cn)) { /* removed */ }
-    hand.push(cn);
+    if (!isToken(cn)) hand.push(cn);
     return;
   }
 
@@ -44732,7 +45028,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
   const toGyMatch = a.match(/^(.+?) to GY$/i);
   if (toGyMatch) {
     const cn = toGyMatch[1].trim();
-    removeBfCard(bf, cn) || removeFromArray(hand, cn);
+    if (!rs.isSearched) removeBfCard(bf, cn) || removeFromArray(hand, cn);
     gy.push(cn);
     return;
   }
@@ -44882,13 +45178,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
     const isSpell = type === 'Instant' || type === 'Sorcery';
     const permanentFromHand = !!type && !isSpell && hand.includes(cardName);
     if (isSpell || ((a.includes(' @ ') || a.match(/\(Madness\)/i)) && !permanentFromHand)) {
-      removeFromArray(hand, cardName);
-      gy.push(cardName);
+      const fromHand = removeFromArray(hand, cardName);
+      const rebounds = fromHand && hasCardFlag(cardName, 'rb');
+      (rebounds ? ex : gy).push(cardName);
+      if (rebounds) rs.rebounds.push({ player, name: cardName, turnIndex: rs.turnIndex });
       return;
     }
 
-    // Permanent → hand to battlefield
-    removeFromArray(hand, cardName);
+    // Permanent → hand to battlefield, unless it was searched for in the library
+    if (!rs.isSearched) removeFromArray(hand, cardName);
     bf.push({ name: cardName, subzone: resumeInferSubzone(cardName), tapped: isTapped, counters: {} });
     return;
   }
