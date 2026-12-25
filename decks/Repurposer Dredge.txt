@@ -1,0 +1,36 @@
+4 Lotleth Giant
+4 Stinkweed Imp
+4 Satyr Wayfinder
+4 Scrapwork Mutt
+4 Molten Gatekeeper
+4 Town Greeter
+4 Generous Ent
+2 Eldrazi Repurposer
+2 Gnaw to the Bone
+4 Dread Return
+4 Malevolent Rumble
+3 Winding Way
+3 Holdout Settlement
+3 Survivors' Encampment
+1 Haunted Mire
+1 Wooded Ridgeline
+5 Forest
+4 Khalni Garden
+
+Sideboard:
+2 Avenging Hunter
+1 Eldrazi Repurposer
+3 Fang Dragon
+3 Faerie Macabre
+2 Ancient Grudge
+2 Masked Vandal
+2 Gnaw to the Bone
+
+TOKENS
+CT:
+Plant
+Eldrazi Spawn
+Skeleton
+NCT:
+Food
+Treasure
