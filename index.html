@@ -14987,6 +14987,7 @@ const CARD_TYPES = {
   "Hussar Patrol": "Creature|UW",
   "Hustle": "Instant|GRU",
   "Hyalopterous Lemure": "Creature|B",
+  "HYDRA Assault Robot": "Creature|R",
   "HYDRA Troopers": "Creature|B|E",
   "Hydra Broodmaster": "Creature|G",
   "Hydra Omnivore": "Creature|G",
@@ -37135,6 +37136,7 @@ function fireEnterTriggers(card, player) {
     pushTrigger(`${card.name} evoke — sacrifice`, player, { effect: 'evoke', sourceCardId: card.id, sourceCardName: card.name });
   }
   addETBTrigger(card, player);
+  checkSpecificTriggers('permanent_etb', card, player);
   if (!isCreatureCard(card)) return;
   checkSpecificTriggers('creature_etb', card, player);
   for (let i = 0; i < state.firstDayOfClass[player]; i++) {
@@ -37196,6 +37198,7 @@ function addETBTrigger(card, player) {
 //   card_drawn            (drawingPlayer)
 //   card_cycled           (card, player)
 //   card_discarded        (card, player)       fires before the card moves; cycling counts
+//   permanent_etb         (card, player)       creatures too, before creature_etb
 //   creature_etb          (card, player)
 //   creature_ltb          (card, player)       fires before the card leaves
 //   creature_dies         (card, player)       fires before the card leaves
@@ -37317,6 +37320,12 @@ const SPECIFIC_TRIGGERS = [
   { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_etb',
     check: yours, checkPerCopy: notSelf, triggerName: 'Lunarch Veteran gain 1',
     onResolve: owner => adjustLife(owner, 1) },
+
+  // ---- other permanents entering ----
+  { name: 'HYDRA Assault Robot', zone: 'battlefield', event: 'permanent_etb',
+    check: (card, player, cardOwner) => player === cardOwner && (faceUpArtifact(card) || isVillain(card)),
+    checkPerCopy: notSelf, triggerName: 'HYDRA Assault Robot deals 1 damage',
+    onResolve: (owner, item) => damageOpponent(owner, item, 1) },
 
   // ---- creatures leaving / dying ----
   { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_ltb',
@@ -38643,11 +38652,13 @@ const ARTIFACT_CREATURES_AND_LANDS = new Set([
   'Drossforge Bridge', 'Goldmire Bridge', 'Mistvault Bridge', 'Razortide Bridge', 'Rustvale Bridge', 'Silverbluff Bridge',
   'Slagwoods Bridge', 'Darkmoss Bridge', 'Tanglepool Bridge', 'Thornglint Bridge',
   'Baleful Strix', 'Barkform Harvester', 'Clockwork Percussionist', 'Esper Sojourners', 'Frogmite',
-  'Maelstrom Colossus', 'Magitek Infantry', 'Mechanized Ninja Cavalry', 'Molten Gatekeeper', 'Mukotai Ambusher',
+  'HYDRA Assault Robot', 'Maelstrom Colossus', 'Magitek Infantry', 'Mechanized Ninja Cavalry', 'Molten Gatekeeper', 'Mukotai Ambusher',
   'Myr Enforcer', 'Page, Loose Leaf', 'Refurbished Familiar', 'Scrapwork Mutt', 'Utrom Monitor', 'Robot', 'Clown Robot',
 ]);
 const isArtifactCard = card => getCardType(card.name) === 'Artifact' || NONCREATURE_TOKENS.has(card.name.replace(/ Token$/, ''))
   || ARTIFACT_CREATURES_AND_LANDS.has(card.name);
+const VILLAINS = new Set(['HYDRA Assault Robot', 'HYDRA Troopers', 'Villain', 'Villain Token']);
+const isVillain = card => !card.morphed && VILLAINS.has(card.name);
 const SNOW_LANDS = new Set(['Glacial Floodplain', 'Ice Tunnel', 'Volatile Fjord']);
 const isSnow = name => name.startsWith('Snow-Covered ') || SNOW_LANDS.has(name);
 
@@ -38892,6 +38903,15 @@ const TARGETED_SPELLS = {
   'Horrific Assault':     creatureDealsDamage('yourCreature', 'theirCreature', item => {
     if (getBattlefield(item.player).some(c => ELDRAZI.has(c.name))) adjustLife(item.player, 3);
   }),
+
+  // Damage equal to the sacrificed creature's power (see CAST_SAC_COST), and that much life
+  'Rite of Consumption': { steps: [{ rule: 'player', prompt: 'click the player taking the damage' }], resolve: item => {
+    if (!item.target) return;
+    const amount = item.sacrificedPower ?? promptAmount("Rite of Consumption: sacrificed creature's power?", 1);
+    if (!(amount > 0)) return;
+    dealDamage('Rite of Consumption', item.player, [{ target: item.target, amount }]);
+    adjustLife(item.player, amount);
+  } },
 
   // Untargeted damage
   'Grab the Prize': { resolve: item => {
@@ -39492,13 +39512,14 @@ const CARD_MV_LISTS = {
     "Eviscerator's Insight", "Experimental Augury", "Explore", "Extract a Confession", "Fallaji Archaeologist",
     "Fanatical Offering", "Fertile Ground", "First Day of Class", "Flaring Pain", "Gatecreeper Vine",
     "Gixian Infiltrator", "Goblin Anarchomancer", "Grab the Prize", "Heritage Reclamation", "Highway Robbery",
-    "Ichor Wellspring", "It'll Quench Ya!", "Journey to Nowhere", "Kor Skyfisher", "Land Grant", "Lembas",
+    "HYDRA Assault Robot", "Ichor Wellspring", "It'll Quench Ya!", "Journey to Nowhere", "Kor Skyfisher", "Land Grant", "Lembas",
     "Lose Focus", "Lumithread Field", "Makeshift Munitions", "Malevolent Rumble", "Manamorphose",
     "Masked Vandal", "Mechanized Ninja Cavalry", "Melded Moxite", "Mesmeric Fiend", "Moment's Peace",
     "Monstrous Emergence", "Mycosynth Wellspring", "Negate", "Origin of Metalbending", "Outlaw Medic",
     "Overgrown Battlement", "Page, Loose Leaf", "Pentad Prism", "Plunder the Trollshaws", "Priest of Titania",
     "Prologue to Phyresis", "Prophetic Prism", "Pursue the Past", "Ragged Short Spear",
     "Rally at the Hornburg", "Ram Through", "Reckless Impulse", "Reckoner's Bargain", "Remove Soul", "Respite",
+    "Rite of Consumption",
     "Satyr Wayfinder", "Scrapwork Mutt", "Searing Blaze", "Siege Smash", "Silhana Ledgewalker",
     "Skyward Spider", "Smash to Smithereens", "Snap", "Sneaky Snacker", "Spellstutter Sprite",
     "Standard Bearer", "Sunscape Familiar", "Suplex", "Tangle", "Temur Battle Rage", "Thornscape Familiar",
@@ -39511,7 +39532,7 @@ const CARD_MV_LISTS = {
     "Breath Weapon", "Crossover Collaboration", "Crypt Rats", "Drown in Sorrow", "Dust to Dust",
     "Eldrazi Repurposer", "Esper Sojourners", "Faerie Macabre", "Fiery Cannonade", "Fiery Temper",
     "Ghostly Flicker", "Glimpse the Impossible", "Gnaw to the Bone", "Guardians' Pledge", "Guttersnipe",
-    "Holy Light", "How to Start a Riot", "Infectious Inquiry", "Jewel Thief", "Kruphix's Insight",
+    "Holy Light", "How to Start a Riot", "HYDRA Troopers", "Infectious Inquiry", "Jewel Thief", "Kruphix's Insight",
     "Lead the Stampede", "Leonardo, Big Brother", "Molten Gatekeeper", "Pop Quiz", "Prismatic Strands",
     "Pulse of Murasa", "Rancid Earth", "Reaping the Graves", "Rowan's Grim Search", "Seething Song",
     "Steady Progress", "Stinkweed Imp", "Suffocating Fumes", "Timberwatch Elf", "Twitch",
@@ -40211,7 +40232,7 @@ const TRIGGER_EFFECTS = {
 const HUMANS = new Set([
   'Akroan Skyguard', 'Archaeomancer', 'Boarding Party', 'Burning-Tree Emissary', 'Coalition Honor Guard',
   'Deftblade Elite', 'Delver of Secrets', 'Drannith Healer', 'Drannith Stinger', 'Fallaji Archaeologist',
-  'Gixian Infiltrator', "God-Pharaoh's Faithful", 'Murmuring Mystic', 'Ninja of the Deep Hours', 'Novice Inspector',
+  'Gixian Infiltrator', "God-Pharaoh's Faithful", 'HYDRA Troopers', 'Murmuring Mystic', 'Ninja of the Deep Hours', 'Novice Inspector',
   'Outlaw Medic', 'Search Party Captain', 'Skyward Spider', 'Spinewoods Paladin', 'Standard Bearer',
   'Thorn of the Black Rose', 'Thraben Inspector', 'Town Greeter', 'Vizier of Tumbling Sands',
   'Human', 'Human Token', 'Human Soldier', 'Human Soldier Token',
@@ -41986,7 +42007,21 @@ function renderStack() {
   });
 }
 
+// Spells with "As an additional cost to cast this spell, sacrifice ..."
+const CAST_SAC_COST = {
+  'Rite of Consumption': { filter: isCreatureCard, what: 'a creature' },
+};
+
 function castToStack(card, player) {
+  const sacCost = lookupCard(CAST_SAC_COST, card.name);
+  let fodder = null;
+  if (sacCost) {
+    const eligible = getBattlefield(player).filter(sacCost.filter);
+    if (eligible.length === 0) { alert(`${card.name}: you have no ${sacCost.what.replace(/^an? /, '')} to sacrifice.`); return; }
+    fodder = pickFromList(`${card.name}: sacrifice ${sacCost.what}`, eligible, false);
+    if (!fodder) return; // cancelled, don't cast
+  }
+
   // Check for spell_rummage / spell_rummage_multi: discard as additional cost
   const rEffect = getRummageEffect(card.name);
   if (rEffect && (rEffect.type === 'spell_rummage' || rEffect.type === 'spell_rummage_multi')) {
@@ -42037,10 +42072,17 @@ function castToStack(card, player) {
     if (idx === -1) return;
     hand.splice(idx, 1);
     const ann = getTargetingAnnotation();
-    const baseName = ann ? `${card.name} (${ann})` : card.name;
+    const costNote = fodder ? `sacrificed ${fodder.morphed ? 'Morph' : fodder.name}` : '';
+    const parts = [ann, costNote].filter(Boolean).join('; ');
+    const baseName = parts ? `${card.name} (${parts})` : card.name;
     const notation = target ? `${baseName} @ ${target}` : baseName;
     const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, ...targetFields(targets, ann) };
     state.stack.push(stackItem);
+    if (fodder) {
+      const pt = getEffectivePT(fodder); // as it last existed on the battlefield
+      if (pt) stackItem.sacrificedPower = pt.p;
+      sacrificePermanent(fodder, player);
+    }
     checkSpecificTriggers('spell_cast', stackItem, player);
     logAction(notation, player);
     renderGame();

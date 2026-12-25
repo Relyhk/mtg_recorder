@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 10 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `27afb6f975e7` (changes when any log phrase in `index.html` changes)
+- **Format version:** 11 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `9af5f73f6c34` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -101,7 +101,7 @@ A translated log is one written by another tool from another source, such as a g
 
 ```
 G1 | vs Mono Red Madness | 2026-12-23 | OTP | W
-Format: 10
+Format: 11
 Source: MTGO | SomePlayer | League | 123456789
 --0--
 Mull?: 0
@@ -199,6 +199,7 @@ O.Hand: 6x Unknown
 | Two targets | `<card> @ <target> and <target>` |
 | Cast with a detail | `<card> (<detail>) @ <target>`, for example `(kicked)`, `(X=3)` |
 | Discard as a cost | `<card> (discarded <card>)`; with a detail too, `(<detail>; discarded <card>)` |
+| Sacrifice as a cost | `Sac <card>, <spell> (sacrificed <card>) @ <target>`; with a detail too, `(<detail>; sacrificed <card>)` |
 | Flashback | `flashback <card>`, plus any `(<detail>)` and `@ <target>` |
 | Cast from exile | `cast <card> from exile`, plus any detail and target |
 | Play a land from exile | `play <card> from exile` |
@@ -350,6 +351,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 11 | 2026-12-25 | A spell cast by sacrificing a creature (Rite of Consumption) is written as `Sac <card>, <spell> (sacrificed <card>) @ <target>`. Other lines are written as before |
 | 10 | 2026-12-23 | Winding Way separates card names with ` \| ` and its two lists with `; `. Ceti Eel and HYDRA Troopers now write mills like every other card, with the count: ` // Ceti Eel mills 2: <card>, <card>` |
 | 9 | 2026-12-23 | Added rules for translated logs: a required `Format:` line, an optional `Source:` line, and `Unknown` for hidden cards. The recorder's own logs are written as before |
 | 8 | 2026-12-23 | Milled and discarded cards are listed in graveyard order, which puts a creature card directly above Death Spark. A resolving instant or sorcery now goes above the cards its effect mills or discards. No new lines |
@@ -572,7 +574,6 @@ Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → 
 ${allBlockerNames.join(' and ')} block ${attackerName}
 ${baseName} @ ${target}
 ${base} @ ${target}
-${card.name} (${ann})
 ${card.name} (${parts})
 ${card.name} activated
 ${card.name} activated (${ann})
@@ -599,6 +600,7 @@ flashback ${card.name} (${ann})
 flashback ${card.name} (${parts})
 M${m.number} | vs ${state.oppDeckName} | ${today} | Bo3 | ${score} | ${result}
 normal
+sacrificed ${fodder.morphed ? 'Morph' : fodder.name}
 sacrificed ${sacNames.join(', ')}
 tapped ${tappedCreature.name}
 Unearth ${card.name} (haste, exile at EOT)
@@ -641,6 +643,7 @@ God-Pharaoh's Faithful gain 1
 Golgari Thug dies — put target creature from GY on top of library
 Guttersnipe deals 2 damage
 Horror of the Broken Lands +2/+1
+HYDRA Assault Robot deals 1 damage
 Initiative — venture into Undercity
 Kessig Flamebreather deals 1 damage
 Lunarch Veteran gain 1
