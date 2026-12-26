@@ -45769,6 +45769,13 @@ function processResumeAction(action, player, phase, rs, isToken) {
 
   // Skip pure annotations and informational events
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
+  // Its return is logged by the trigger alone, which can belong to the player who isn't acting
+  if (a === 'Sneaky Snacker returns resolves') {
+    const cn = 'Sneaky Snacker';
+    const owner = [player, player === 'hero' ? 'opp' : 'hero'].find(p => removeFromArray(rs[p + 'Graveyard'], cn));
+    if (owner) rs[owner + 'Battlefield'].push({ name: cn, subzone: 'creature', tapped: true, counters: {} });
+    return;
+  }
   if (a.match(/^.+ resolves$/)) return;
   // An unearthed card is placed on the battlefield when the ability is activated, so put it back
   const unearthFizzleMatch = a.match(/^\[?Unearth (.+?) \(.*\) (?:fizzles|countered\])$/);
