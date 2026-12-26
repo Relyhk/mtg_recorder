@@ -1040,6 +1040,7 @@ body.targeting-attacker .targeting-banner .target-other { display: none; }
 #advisor-status { min-height: 16px; margin: 6px 0; font-size: 12px; color: var(--green); }
 #advisor-bad-call { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
 #advisor-bad-call p { margin-bottom: 10px; font-size: 12px; color: var(--text-dim); }
+.action-btn.ask-again { box-shadow: 0 0 0 2px var(--gold); color: var(--gold); }
 .action-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* Export screen */
@@ -35264,7 +35265,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <button class="action-btn" onclick="openTurnsModal()" title="Go back to the start of any turn. Every turn is saved in this browser.">Saved Turns</button>
     <button class="action-btn" onclick="exportLog()">Export Log</button>
     <button class="action-btn" onclick="openShareModal()" title="Picture or text of the board with one player's hidden cards left out">Share Board</button>
-    <button class="action-btn hidden" id="btn-advisor" onclick="openAdvisor()" title="Ask Claude what a solid pilot of the opponent's deck would do here. Never changes the game.">What would they do?</button>
+    <button class="action-btn hidden" id="btn-advisor" onclick="openAdvisor()" title="Ask Claude what a solid pilot of the opponent's deck would do here. Only adds a note to the log.">What would they do?</button>
     <button class="action-btn" id="btn-hide-hand" onclick="toggleHideHand()" title="Hide inactive player's hand">👁 Hands</button>
   </div>
 
@@ -36220,7 +36221,7 @@ function auditBattlefield() {
 //  RENDERING
 // ============================================================
 function renderGame() {
-  document.getElementById('btn-advisor').classList.toggle('hidden', !isHeroOnDredge());
+  renderAdvisorButton();
   const heroLands     = state.heroBattlefield.filter(c => c.subzone === 'land');
   const heroCreatures = state.heroBattlefield.filter(c => c.subzone === 'creature');
   const heroOther     = state.heroBattlefield.filter(c => !c.subzone || c.subzone === 'other');
@@ -43619,8 +43620,7 @@ let shareBlob = null;
 // The board as `viewer` sees it: the other player's hand is a count plus the cards marked
 // revealed, their face-down creatures have no name, and libraries are only counted. When the viewer is
 // about to scry or the like, the cards they will look at are shown to them.
-// With handCountOnly, the revealed cards in the other player's hand are left out too.
-function buildShareView(viewer, showHiddenDeck, handCountOnly = false) {
+function buildShareView(viewer, showHiddenDeck) {
   const hiddenPlayer = opponentOf(viewer);
   const permanents = [...state.heroBattlefield, ...state.oppBattlefield];
   const attachmentsOf = card => permanents.filter(c => c.attachedTo === card.id);
@@ -43683,7 +43683,7 @@ function buildShareView(viewer, showHiddenDeck, handCountOnly = false) {
   const describePlayer = player => {
     const isHidden = player === hiddenPlayer;
     const hand = getZone(player, 'hand');
-    const seen = !isHidden ? hand : handCountOnly ? [] : hand.filter(c => c.revealed);
+    const seen = isHidden ? hand.filter(c => c.revealed) : hand;
     const battlefield = getBattlefield(player);
     const inSubzone = subzone => battlefield
       .filter(c => (c.subzone || 'other') === subzone && !isAttached(c))
@@ -44033,7 +44033,10 @@ Before you answer, check:
 How to answer:
 - Start with the play. Then give one or two sentences on why.
 - If it is close, also name the second-best play.
-- Use only what the Opponent can know. Hero's hand and both libraries are hidden, except for cards the board lists as the top of the Opponent's library, and draws are left out of the log. Don't guess at them as if you had seen them.
+- Use only what the Opponent can know. Hero's hand and both libraries are hidden, and draws are left out of the log. Don't guess at them as if you had seen them.
+- Two exceptions are known to the Opponent, so do use them, even if the notes say to ignore Hero's hand and library order: cards marked "revealed" in Hero's hand, and cards the board lists as the top of the Opponent's library.
+- Use the counts of Dredge's cards to estimate what Hero can have, and give rough odds when they matter.
+- Answer for this moment. If a lot depends on what Hero does next, don't plan Hero's whole turn: name the Hero plays (an unearth, a Dread Return, an attack) at which I should send you a new board before the Opponent responds.
 - If the position is unclear or a rules text is missing, say so instead of making it up.
 - I may ask follow-up questions about the same position.`;
 
@@ -44143,6 +44146,53 @@ function isHiddenCardToHand(allActions, at) {
   return !isShown || at !== first;
 }
 
+// ---- What else the opponent knows about the game ----
+
+// Is this game sideboarded? The log only has a "Match:" line for best-of-three and sideboarded games.
+function describeMatch() {
+  const match = state.log.map(line => line.match(/^Match: (Bo[13]) \| M\d+ G(\d+) \| (\d+-\d+) \| (pre|post)-board$/)).find(Boolean);
+  const [, format, game, score, board] = match || [null, 'Bo1', '1', '0-0', 'pre'];
+  const swaps = state.log.find(line => line.startsWith('SB_O: '));
+  return [
+    format === 'Bo3' ? `Game ${game} of a best-of-three match, ${score} so far (Hero's wins first).` : 'A best-of-one game.',
+    board === 'pre' ? 'Not sideboarded: both players have their main decks.'
+      : `Sideboarded. The Opponent's changes: ${swaps ? swaps.slice('SB_O: '.length).replaceAll('|', ', ') : 'none'}. Hero's changes are not known.`,
+    'The G number in the log only counts games played in this session.',
+  ].join(' ');
+}
+
+// Hero's deck as registered, with how many copies of each card the view shows. null when it isn't known.
+function describeHeroDeck(view) {
+  // A resumed log doesn't say what Hero registered
+  if (state.heroMainList.length === 0 || state.log.some(line => line.startsWith('[Resumed from log '))) return null;
+  const seen = {};
+  const add = (name, n) => { seen[getFrontFace(name)] = (seen[getFrontFace(name)] || 0) + n; };
+  const addCard = card => { add(card.name, card.count); card.attached.forEach(addCard); };
+  view.players.find(p => p.player === 'hero').zones.forEach(zone => zone.cards.forEach(addCard));
+  view.stack.filter(item => item.player === 'hero' && item.cardName).forEach(item => add(item.cardName, 1));
+  const list = cards => cards.map(c => `${c.count} ${c.name}${seen[c.name] ? ` (${seen[c.name]} seen)` : ''}`).join(', ');
+  const isSideboarded = state.log.some(line => /^Match: .*\| post-board$/.test(line));
+  return `Main deck: ${list(state.heroMainList)}`
+    + (isSideboarded && state.heroSideList.length ? `\nSideboard, some of which may now be in the deck: ${list(state.heroSideList)}` : '');
+}
+
+// Hero has something on top of the stack, or is attacking, and the opponent hasn't asked about it yet.
+// Only once advice has been asked for in this game, so that it doesn't nag anyone who plays without it.
+function isHeroPlayUnasked() {
+  const lastLine = state.log[state.log.length - 1] || '';
+  if (lastLine.endsWith('[advice for Opp]') || !state.log.some(line => line.includes('[advice for Opp]'))) return false;
+  if (state.stack.length) return state.stack[state.stack.length - 1].player === 'hero';
+  return state.phase === 'co' && state.activePlayer === 'hero' && state.attackers.length > 0 && !state.combatDamageDealt;
+}
+
+function renderAdvisorButton() {
+  const button = document.getElementById('btn-advisor');
+  const isUnasked = isHeroPlayUnasked();
+  button.classList.toggle('hidden', !isHeroOnDredge());
+  button.classList.toggle('ask-again', isUnasked);
+  button.textContent = isUnasked ? 'Hero acted. What would they do?' : 'What would they do?';
+}
+
 // ---- Matchup notes and rules text ----
 
 // "[Rebuild] Twiddle Storm (Daydrum)" has its notes under "Twiddle Storm"
@@ -44207,7 +44257,7 @@ function getViewCardNames(view) {
 
 // ---- The popup ----
 
-let advisor = null; // the request on screen: { title, deckName, snapshot, log, cardNames, brain, brainError, rulesError, sent }
+let advisor = null; // the request on screen: { title, deckName, snapshot, log, match, heroDeck, cardNames, brain, brainError, rulesError, sent }
 
 // The matchup notes are written for games against Dredge, so the button is only there when Hero plays dredge cards
 function isHeroOnDredge() {
@@ -44218,12 +44268,14 @@ function isHeroOnDredge() {
 
 async function openAdvisor() {
   closeMenu();
-  const view = buildShareView('opp', false, true);
+  const view = buildShareView('opp', false);
   const request = {
     title: `G${state.gameNumber}, ${view.title}`,
     deckName: getMatchupName(state.oppDeckName),
     snapshot: formatShareText(view),
     log: buildAdvisorLog(),
+    match: describeMatch(),
+    heroDeck: describeHeroDeck(view),
     cardNames: getViewCardNames(view),
     brain: null, brainError: false, rulesError: false,
     sent: getSentThisGame(),
@@ -44303,7 +44355,7 @@ function renderAdvisorNotes() {
 
 // Everything Claude is told, as one text. A chat that was asked before in this game gets only what is new.
 function formatAdvisorRequest() {
-  const { snapshot, log } = advisor;
+  const { snapshot, log, match, heroDeck } = advisor;
   const isFollowUp = !!getSentToChat();
   const missing = getMissingRules();
   const rules = getNewCardNames().filter(name => RULES_CACHE[name]).map(name => RULES_CACHE[name]);
@@ -44312,7 +44364,9 @@ function formatAdvisorRequest() {
   const sections = [
     ['', isFollowUp ? ADVISOR_FOLLOW_UP : ADVISOR_INSTRUCTIONS],
     ...(!isFollowUp || hasNewNotes() ? getNotesSections() : []),
-    ["THE BOARD, AS THE OPPONENT SEES IT (cards without a \"tapped\" note are untapped)", snapshot],
+    ['THIS GAME', match],
+    ["THE BOARD, AS THE OPPONENT SEES IT (cards without a \"tapped\" note are untapped; cards marked \"revealed\" in Hero's hand are known)", snapshot],
+    ...(heroDeck ? [["DREDGE'S CARDS (\"seen\" copies are on the board above; the others are in Hero's hand or library)", heroDeck]] : []),
     ['THE GAME SO FAR (H and Hero are the Dredge player, O and Opp are you; uk, dr, m1, co, m2, et are the phases; the --Opp-- turn after --T2-- is the one the board calls turn 3)', log],
     ...(rules.length ? [[isFollowUp ? 'RULES TEXT OF CARDS THAT ARE NEW SINCE YOUR LAST ANSWER'
       : 'RULES TEXT (basic lands left out; tokens can share a name, so trust the board for their size)', [...new Set(rules)].join('\n')]] : []),
