@@ -36164,14 +36164,11 @@ function beginGame() {
 
   // If OTD, opponent gets a turn first
   if (state.playDraw === 'OTD') {
-    addLogLine('--Opp--');
-    addLogLine('uk: ');
     state.activePlayer = 'opp';
-    state.turn = 0; // Opp T0
-  } else {
-    addLogLine('--T1--');
-    addLogLine('uk: ');
+    state.turn = 0; // Hero's turn 1 is still to come
   }
+  logTurnStart();
+  addLogLine('uk: ');
 
   state.gameId = null;
   saveTurn();
@@ -36336,8 +36333,7 @@ function renderGame({ settle = true } = {}) {
 
   // Turn info
   const playerLabel = state.activePlayer === 'hero' ? 'Hero' : 'Opp';
-  const displayTurn = state.activePlayer === 'opp' ? state.turn + 1 : state.turn;
-  document.getElementById('turn-info').textContent = `T${displayTurn} — ${playerLabel}`;
+  document.getElementById('turn-info').textContent = `T${getTurnNumber()} — ${playerLabel}`;
 
   // Land drop counter
   const landsCount = state.activePlayer === 'hero' ? state.heroLandsThisTurn : state.oppLandsThisTurn;
@@ -36493,7 +36489,7 @@ function renderLog() {
     // Hide SEED lines from live panel (they still appear in export)
     if (line.startsWith('SEED_H: ') || line.startsWith('SEED_O: ')) return '';
     let textHtml;
-    if (line.startsWith('[Life '))
+    if (/^\[(Life|Cards) /.test(line))
       textHtml = `<span class="log-life">${escHtml(line)}</span>`;
     else if (line.startsWith('--T') || line.startsWith('--Opp--') || line.startsWith('--0--'))
       textHtml = `<span class="log-turn">${escHtml(line)}</span>`;
@@ -37571,7 +37567,7 @@ const SPECIFIC_TRIGGERS = [
     } },
   { name: 'Ninja of the Deep Hours', zone: 'battlefield', event: 'combat_damage_player',
     check: yours, checkPerCopy: isSelf, triggerName: 'Ninja of the Deep Hours draw',
-    onResolve: owner => { const c = drawCard(owner); if (c) logAction(`Ninja of the Deep Hours: draw ${c.name}`, owner); } },
+    onResolve: owner => { const c = drawCard(owner); if (c) logAction(`Ninja of the Deep Hours: draw ${c.name}${cardCounts(owner)}`, owner); } },
   { name: 'Moon-Circuit Hacker', zone: 'battlefield', event: 'combat_damage_player',
     check: yours, checkPerCopy: isSelf, triggerName: 'Moon-Circuit Hacker — may draw (then discard unless it entered this turn)' },
   { name: 'Okiba-Gang Shinobi', zone: 'battlefield', event: 'combat_damage_player',
@@ -37579,7 +37575,7 @@ const SPECIFIC_TRIGGERS = [
     onResolve: owner => discardCards(opponentOf(owner), 2) },
   { name: 'Oroku Saki, Shredder Rising', zone: 'battlefield', event: 'combat_damage_player',
     check: yours, checkPerCopy: isSelf, triggerName: 'Oroku Saki — draw a card, lose 1 life',
-    onResolve: owner => { const c = drawCard(owner); adjustLife(owner, -1); if (c) logAction(`Oroku Saki: draw ${c.name}`, owner); } },
+    onResolve: owner => { const c = drawCard(owner); adjustLife(owner, -1); if (c) logAction(`Oroku Saki: draw ${c.name}${cardCounts(owner)}`, owner); } },
 ];
 
 function getTriggerZoneCards(zoneName, owner) {
@@ -37876,7 +37872,7 @@ function executeRummageETB(item) {
     }
   }
   if (drawn.length > 0) {
-    logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+    logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})${cardCounts(player)}`);
   }
   return true;
 }
@@ -37899,7 +37895,7 @@ function executeETBLoot(item) {
     }
   }
   if (drawn.length > 0) {
-    logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+    logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})${cardCounts(player)}`);
   }
 
   // Then discard
@@ -37927,7 +37923,7 @@ function executeSpellLoot(item) {
       if (card) drawn.push(card);
     }
     if (drawn.length > 0) {
-      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})${cardCounts(player)}`);
     }
 
     // Then discard (with madness check)
@@ -37957,7 +37953,7 @@ function executeSpellLoot(item) {
       }
     }
     if (drawn.length > 0) {
-      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})${cardCounts(player)}`);
     }
     return true;
   }
@@ -37975,7 +37971,7 @@ function executeSpellLoot(item) {
       }
     }
     if (drawn.length > 0) {
-      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})`);
+      logEvent(`${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})${cardCounts(player)}`);
     }
     return true;
   }
@@ -38126,7 +38122,7 @@ function drawWithDredgeOption(player) {
             const castFlag = c.castableFrom ? ' ★' : '';
             return c.name + castFlag;
           }).join(', ');
-          logAction(`Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})`, player);
+          logAction(`Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})${cardCounts(player)}`, player);
           return { card: null, dredged: true, dredgeResult: result };
         }
       }
@@ -38156,7 +38152,7 @@ function promptDredge(player) {
     const castFlag = c.castableFrom ? ' ★' : '';
     return c.name + castFlag;
   }).join(', ');
-  logAction(`Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})`, player);
+  logAction(`Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})${cardCounts(player)}`, player);
   return true;
 }
 
@@ -39944,6 +39940,7 @@ function activateListedAbility(card, player, ability) {
 
 function payAndActivate(card, player, ability, { target, targets, x, discards, cost, payment }) {
   saveSnapshot();
+  if (ability.sorcery) leaveCombatToPlay(player);
   snapshotsPaused = true; // activating and resolving at once is one undo step
   try {
     const paymentName = payment && (payment.morphed ? 'Morph' : payment.name);
@@ -40231,9 +40228,23 @@ function isSorceryTiming(player) {
   return player === state.activePlayer && ['m1', 'm2'].includes(state.phase) && state.stack.length === 0;
 }
 
+// Cards in decks/ with flash, which can be cast during combat
+const FLASH_CARDS = new Set(["Benevolent Blessing", "Sewer-veillance Cam", "Solid Footing", "Spellstutter Sprite"]);
+
+// Playing something at sorcery speed during your own combat means that combat is over: go to main
+// phase 2 first, so it is logged there. Call after saveSnapshot. name: the card being cast, which stays
+// in combat if it can be cast then. Leave it out for anything else that needs a main phase.
+function leaveCombatToPlay(player, name = null) {
+  if (state.phase !== 'co' || player !== state.activePlayer) return;
+  if (state.stack.length > 0 || state.attackers.length > 0) return; // combat is still going on
+  if (name && (getCardType(name) === 'Instant' || FLASH_CARDS.has(normalizeCardName(name)))) return;
+  advancePhase(false);
+}
+
 // Plotting is a special action, so it doesn't use the stack
 function plotCard(card, player) {
   saveSnapshot();
+  leaveCombatToPlay(player);
   logAction(`Plot ${card.name}`, player);
   moveCard(card, player, 'hand', player, 'exile');
   markPlotted(card, turnIndex());
@@ -40280,6 +40291,8 @@ const ALT_CASTS = {
   'Snuff Out': { mode: 'paid 4 life', label: 'Cast by paying 4 life', words: /paid 4 life/i,
     canPay: player => controlsLandOfType(player, 'Swamp'),
     afterCast: player => adjustLife(player, -4) },
+  'Gut Shot': { mode: 'paid 2 life', label: 'Cast by paying 2 life', words: /paid 2 life/i,
+    afterCast: player => adjustLife(player, -2) },
   'Land Grant': { mode: 'revealed hand', label: 'Cast by revealing your hand', words: /revealed hand/i,
     canPay: player => !getZone(player, 'hand').some(c => getCardType(c.name) === 'Land'),
     afterCast: player => {
@@ -40370,6 +40383,28 @@ function growCreature(card, n, player) {
 // next turn" can be stored as a number.
 function turnIndex() {
   return state.turn * 2 + (state.activePlayer === 'opp' ? 1 : 0);
+}
+
+// The number of a turn, counted for each player apart: the opponent's first turn is their turn 1.
+// state.turn doesn't go up until Hero's next turn, so on the draw the opponent is one ahead of it.
+function getTurnNumber({ turn, activePlayer, playDraw } = state) {
+  return activePlayer === 'opp' && playDraw !== 'OTP' ? turn + 1 : turn;
+}
+
+// The line that starts a turn in the log
+function logTurnStart() {
+  addLogLine(`--T${getTurnNumber()}-${state.activePlayer === 'hero' ? 'H' : 'O'}--`);
+}
+
+// Whose turn a log line starts, and its number as state.turn has it. null for any other line. Logs from
+// before format version 18 have --T3-- for Hero's turn and --Opp-- for the opponent's, which has no
+// number (turn is null) and also starts the opponent's half of the setup block.
+function readTurnStart(line, playDraw) {
+  if (line === '--Opp--') return { player: 'opp', turn: null };
+  const m = line.match(/^--T(\d+)(?:-([HO]))?--$/);
+  if (!m) return null;
+  const isOpp = m[2] === 'O';
+  return { player: isOpp ? 'opp' : 'hero', turn: Number(m[1]) - (isOpp && playDraw !== 'OTP' ? 1 : 0) };
 }
 
 function endOfNextTurn(player, from = turnIndex()) {
@@ -40503,7 +40538,7 @@ function tutorToHand(player, source, what, filter) {
 function drawCards(player, n, source) {
   for (let i = 0; i < n; i++) {
     const { card, dredged } = drawWithDredgeOption(player);
-    if (card) logAction(`draw ${card.name} (${source})`, player);
+    if (card) logAction(`draw ${card.name} (${source})${cardCounts(player)}`, player);
     else if (!dredged) logAction(`no card to draw (${source})`, player);
   }
 }
@@ -41365,6 +41400,7 @@ function hasUnearth(name) {
 function unearthActivate(card, player) {
   if (!getZone(player, 'graveyard').includes(card)) return;
   saveSnapshot();
+  leaveCombatToPlay(player);
   const notation = `Unearth ${card.name} (haste, exile at EOT)`;
   pushTrigger(notation, player, { effect: 'unearth', graveyardCardId: card.id });
   logAction(notation, player);
@@ -41874,6 +41910,7 @@ function playCard(card, player, subzone) {
 
 function playPermanent(card, player, subzone, targets = []) {
   saveSnapshot();
+  leaveCombatToPlay(player, card.name);
   card.subzone = subzone;
   if (subzone === 'land') {
     if (player === 'hero') state.heroLandsThisTurn++;
@@ -41897,6 +41934,7 @@ function playPermanent(card, player, subzone, targets = []) {
 
 function playLandFromExile(card, player) {
   saveSnapshot();
+  leaveCombatToPlay(player);
   card.subzone = 'land';
   if (player === 'hero') state.heroLandsThisTurn++;
   else state.oppLandsThisTurn++;
@@ -41914,6 +41952,7 @@ function craftTithingBlade(card, player) {
   const cost = pickFromList('Craft: exile a creature', fodder, true);
   if (!cost) return;
   saveSnapshot();
+  leaveCombatToPlay(player);
   if (cost.zone === 'graveyard') graveyardToExile(cost.card, player);
   else {
     logAction(`Exile ${cost.card.name}`, player);
@@ -42114,6 +42153,7 @@ const CYCLING = {
   'Lórien Revealed': { cost: '{1}', search: 'Island' },
   'Monstrous Carabid': { cost: '{B/R}' },
   'Perilous Landscape': { cost: '{U}{R}{W}' },
+  'Street Wraith': { cost: 'pay 2 life', life: 2 },
   'Suffocating Fumes': { cost: '{2}' },
   'Troll of Khazad-dûm': { cost: '{1}', search: 'Swamp' },
   'Twisted Landscape': { cost: '{B}{R}{G}' },
@@ -42126,10 +42166,11 @@ const cyclingLabel = ({ cost, search }) => `${!search ? 'Cycling' : search === '
 function cycleCard(card, player) {
   saveSnapshot();
   logAction(`Cycle ${card.name}`, player);
+  const cycling = lookupCard(CYCLING, card.name);
+  if (cycling && cycling.life) adjustLife(player, -cycling.life);
   checkSpecificTriggers('card_discarded', card, player);
   moveCard(card, player, 'hand', player, 'graveyard');
   checkSpecificTriggers('card_cycled', card, player);
-  const cycling = lookupCard(CYCLING, card.name);
   if (cycling && cycling.search) {
     tutorToHand(player, card.name, cycling.search === 'basic land' ? 'a basic land' : `a card with the type ${cycling.search}`,
       cycling.search === 'basic land' ? isBasicLandName : isLandOfType(cycling.search));
@@ -42139,6 +42180,7 @@ function cycleCard(card, player) {
 
 function castMorph(card, player) {
   saveSnapshot();
+  leaveCombatToPlay(player);
   card.morphed = true;
   card.subzone = 'creature';
   state.spellsThisTurn++;
@@ -42772,19 +42814,19 @@ function advancePhase(doRender = true) {
 
     // Life checkpoint at end of turn
     addLogLine(`[Life H ${state.heroLife} / O ${state.oppLife}]`);
+    addLogLine(`[Cards H ${countAllCards('hero')} | O ${countAllCards('opp')}]`);
 
     if (state.activePlayer === 'hero') {
       // Hero's turn ended, start Opp's turn
       state.activePlayer = 'opp';
       state.oppLandsThisTurn = 0;
-      addLogLine('--Opp--');
     } else {
       // Opp's turn ended, start next Hero turn
       state.turn++;
       state.activePlayer = 'hero';
       state.heroLandsThisTurn = 0;
-      addLogLine(`--T${state.turn}--`);
     }
+    logTurnStart();
     onNewTurn();
   }
 
@@ -42825,7 +42867,7 @@ function advancePhase(doRender = true) {
   if (state.phase === 'et' && state.monarch === state.activePlayer) {
     const drawn = drawCard(state.activePlayer);
     if (drawn) {
-      logAction(`Monarch draw ${drawn.name}`, state.activePlayer);
+      logAction(`Monarch draw ${drawn.name}${cardCounts(state.activePlayer)}`, state.activePlayer);
     }
   }
 
@@ -42837,7 +42879,7 @@ function advancePhase(doRender = true) {
     // Offer dredge choice if applicable
     if (!skipDraw && !promptDredge(state.activePlayer)) {
       const drawn = drawCard(state.activePlayer);
-      if (drawn) logAction(drawn.name, state.activePlayer);
+      if (drawn) logAction(`${drawn.name}${cardCounts(state.activePlayer)}`, state.activePlayer);
     }
   }
 
@@ -43024,6 +43066,7 @@ function castToStack(card, player) {
     }
     chooseSpellTargets(card, player, `Cast: ${card.name}`, (target, targets) => {
       saveSnapshot();
+      leaveCombatToPlay(player, card.name);
       const ann = getTargetingAnnotation();
       const hand = getZone(player, 'hand');
       const idx = hand.findIndex(c => c.id === card.id);
@@ -43059,6 +43102,7 @@ function castToStack(card, player) {
   chooseCastSacrifice(card, player, fodder => {
     chooseSpellTargets(card, player, `Cast: ${card.name}`, (target, targets) => {
       saveSnapshot();
+      leaveCombatToPlay(player, card.name);
       const hand = getZone(player, 'hand');
       const idx = hand.findIndex(c => c.id === card.id);
       if (idx === -1) return;
@@ -43096,6 +43140,9 @@ const FLASHBACK_SAC_COST = {
 // Flashback costs that include discarding cards
 const FLASHBACK_DISCARD_COST = { 'Twinned Vision': 1 };
 
+// Flashback costs that include paying life
+const FLASHBACK_LIFE_COST = { 'Deep Analysis': 3 };
+
 // Multi-pick prompt: pick N creatures from eligible list. Returns array of chosen cards or null.
 function promptPickCreatures(eligible, count, label) {
   if (eligible.length < count) return null;
@@ -43124,6 +43171,7 @@ function flashbackCast(card, player) {
     // Proceed to targeting, then sacrifice + cast
     chooseSpellTargets(card, player, `Flashback: ${card.name}`, (target, targets) => {
       saveSnapshot();
+      leaveCombatToPlay(player, card.name);
       const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
       const idx = gy.findIndex(c => c.id === card.id);
       if (idx === -1) return;
@@ -43178,6 +43226,7 @@ function flashbackCast(card, player) {
     // Now proceed to targeting, then tap + cast
     chooseSpellTargets(card, player, `Flashback: ${card.name}`, (target, targets) => {
       saveSnapshot();
+      leaveCombatToPlay(player, card.name);
       const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
       const idx = gy.findIndex(c => c.id === card.id);
       if (idx === -1) return;
@@ -43200,6 +43249,7 @@ function flashbackCast(card, player) {
     chooseCastSacrifice(card, player, fodder => {
       chooseSpellTargets(card, player, `Flashback: ${card.name}`, (target, targets) => {
         saveSnapshot();
+        leaveCombatToPlay(player, card.name);
         const gy = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
         const idx = gy.findIndex(c => c.id === card.id);
         if (idx === -1) return;
@@ -43215,6 +43265,7 @@ function flashbackCast(card, player) {
         for (const c of discards) discardToGY(c, player);
         checkSpecificTriggers('spell_cast', stackItem, player);
         logAction(notation, player);
+        if (FLASHBACK_LIFE_COST[card.name]) adjustLife(player, -FLASHBACK_LIFE_COST[card.name]);
         renderGame();
       });
     });
@@ -43225,6 +43276,7 @@ function castFromExile(card, player) {
   chooseCastSacrifice(card, player, fodder => {
     chooseSpellTargets(card, player, `Cast from Exile: ${card.name}`, (target, targets) => {
       saveSnapshot();
+      leaveCombatToPlay(player, card.name);
       const ex = player === 'hero' ? state.heroExile : state.oppExile;
       const idx = ex.findIndex(c => c.id === card.id);
       if (idx === -1) return;
@@ -43571,7 +43623,7 @@ function manualDraw(player) {
     return;
   }
   const card = drawCard(player);
-  if (card) logAction(`draw ${card.name}`, player);
+  if (card) logAction(`draw ${card.name}${cardCounts(player)}`, player);
   renderGame();
 }
 
@@ -44020,6 +44072,19 @@ function logAction(text, player = null) {
   }
 }
 
+// Written after every draw and dredge: what the player has in hand and library now
+function cardCounts(player) {
+  const text = ` [hand ${getZone(player, 'hand').length} / lib ${libraryOf(player).length}]`;
+  return text;
+}
+
+// Every card a player has, for the end of a turn. Tokens don't count, so a lost card shows in the total.
+function countAllCards(player) {
+  const count = zone => getZone(player, zone).filter(c => !c.isToken).length;
+  const text = `hand ${count('hand')} / lib ${libraryOf(player).length} / gy ${count('graveyard')} / exile ${count('exile')} / board ${count('battlefield')}`;
+  return text;
+}
+
 // Appends a game event (no player attribution) with " // " separator
 function logEvent(text) {
   state.lastLogPlayer = state.activePlayer; // an unprefixed segment reads as the active player's
@@ -44071,6 +44136,16 @@ function changeLife(player, amount) {
 
 // Life change inside a larger action (a resolving spell or trigger), which has its own snapshot and render
 function adjustLife(player, amount) {
+  // Right after an undo, the life change still belongs to the action before the rewind mark
+  const end = state.log.length - 1;
+  const { text, steps } = splitRewind(state.log[end] || '');
+  if (steps > 0) {
+    state.log[end] = text;
+    adjustLife(player, amount);
+    logEvent(`[rewind ${steps}]`);
+    return;
+  }
+
   if (player === 'hero') state.heroLife += amount;
   else state.oppLife += amount;
 
@@ -44152,8 +44227,30 @@ function undoAction() {
   exitTargetingMode(); // the picker refers to the state being undone
   madnessQueue = [];
   triggerTargetQueue = [];
+  const undone = state.log;
   Object.assign(state, snapshots.pop());
+  markRewind(undone);
   renderGame({ settle: false });
+}
+
+// A log line without the "[rewind 2]" at its end, and the number of steps that says
+function splitRewind(line) {
+  const m = line.match(/^(.*?)(?: \/\/ )?\[rewind (\d+)\]$/);
+  return m ? { text: m[1], steps: Number(m[2]) } : { text: line, steps: 0 };
+}
+
+// After an undo: note in the log that plays were taken back. Undos in a row are counted in one mark.
+// undone: the log before the undo. Steps that were never in the log, such as tapping a land, don't count.
+function markRewind(undone) {
+  const last = state.log.length - 1;
+  if (last < 0) return;
+  const before = splitRewind(undone[undone.length - 1] || ''), now = splitRewind(state.log[last]);
+  if (!/^[a-z][a-z0-9]: /.test(now.text)) return;
+  const isSameLog = undone.length === state.log.length && before.text === now.text;
+  const steps = isSameLog ? Math.max(before.steps, now.steps) : before.steps + now.steps + 1;
+  if (steps === 0) return;
+  state.log[last] = now.text;
+  logEvent(`[rewind ${steps}]`);
 }
 
 function repeatLastAction() {
@@ -44188,7 +44285,7 @@ function endGame() {
 
 // Written however the game was lost. No loser: both players lost at once.
 function makeEndLine(loser) {
-  const turn = state.activePlayer === 'opp' ? state.turn + 1 : state.turn;
+  const turn = getTurnNumber();
   const endLine = loser ? `End: ${playerLabel(loser)} concedes T${turn}.` : `End: Draw T${turn}.`;
   return endLine;
 }
@@ -44529,8 +44626,8 @@ function buildShareView(viewer, showHiddenDeck, { showHand = false, showFaceDown
 
   return {
     hiddenPlayer,
-    turn: active === 'opp' ? state.turn + 1 : state.turn,
-    title: `Turn ${active === 'opp' ? state.turn + 1 : state.turn}, ${PLAYER_NAMES[active]}'s ${PHASE_NAMES[state.phase]}`,
+    turn: getTurnNumber(),
+    title: `Turn ${getTurnNumber()}, ${PLAYER_NAMES[active]}'s ${PHASE_NAMES[state.phase]}`,
     notes,
     // The hidden player sits across the table, at the top
     players: [describePlayer(hiddenPlayer), describePlayer(viewer)],
@@ -44927,7 +45024,7 @@ const getAdvisorFollowUp = (level, isShort) => [
 
 // Marks in the log that the opponent's next decision was made with advice
 function logAdviceAsked() {
-  const line = state.log[state.log.length - 1] || '';
+  const line = splitRewind(state.log[state.log.length - 1] || '').text;
   // Nothing to mark after the game, and copying the same position twice is still one request
   if (!/^[a-z][a-z0-9]: /.test(line) || line.endsWith('[advice for Opp]')) return;
   saveSnapshot();
@@ -44940,9 +45037,10 @@ function logAdviceAsked() {
 // Every kind of line that may be sent. Anything else (hands, SEED lines, Hero's sideboarding,
 // the player's own notes) is left out.
 const ADVISOR_LOG_LINES = [
-  /^G\d+ \| /, /^Match: /, /^SB_O: /, /^(O\.)?Mull\?: /, /^--(0|Opp|T\d+)--$/, /^\[Life H /, /^\[Resumed from log /,
+  /^G\d+ \| /, /^Match: /, /^SB_O: /, /^(O\.)?Mull\?: /, /^--(0|Opp|T\d+(-[HO])?)--$/, /^\[Life H /, /^\[Cards H /, /^\[Resumed from log /,
 ];
-const LIFE_CHANGES = /(?: \([HO]L[+-]\d+\))*$/;
+// What can follow an action: life changes and, after a draw, the number of cards in hand and library
+const ACTION_ENDING = /(?: \([HO]L[+-]\d+\)| \[hand \d+ \/ lib \d+\])*$/;
 
 function buildAdvisorLog() {
   const lines = [];
@@ -44953,10 +45051,10 @@ function buildAdvisorLog() {
   const playDraw = state.log.find(line => /^G\d+ \| /.test(line))?.split(' | ')[3];
 
   for (const line of end === -1 ? state.log : state.log.slice(0, end)) {
-    const turnStart = line.match(/^--T(\d+)--$/);
-    if (turnStart) { active = 'hero'; turn = Number(turnStart[1]); inSetup = false; }
+    const turnStart = readTurnStart(line, playDraw);
     // The first --Opp-- is the opponent's half of the setup block
-    else if (line === '--Opp--') { if (inSetup) inSetup = false; else active = 'opp'; }
+    if (turnStart && !(inSetup && line === '--Opp--')) { active = turnStart.player; turn = turnStart.turn ?? turn; }
+    if (turnStart) inSetup = false;
 
     const phase = line.match(/^(uk|dr|m1|co|m2|et):(?: (.*))?$/);
     if (phase) {
@@ -44971,7 +45069,7 @@ function buildAdvisorLog() {
   return lines.join('\n');
 }
 
-const LOG_TURN_START = /^--(Opp|T\d+)--$/;
+const LOG_TURN_START = /^--(Opp|T\d+(-[HO])?)--$/;
 
 // The turn being played and the `earlier` turns before it
 function getLastTurns(log, earlier) {
@@ -45008,7 +45106,7 @@ function getNewPlays(before, log) {
 function hideInPhaseLine(content, active, startsWithDraw) {
   // Notes are free text and could name a hidden card. Only the brackets the app writes stay.
   const withoutNotes = content.replace(/ ?\[(?:[^[\]]|\[[^\]]*\])*\]/g, note =>
-    /^ ?\[(tapped|put into play|.* (countered|fizzles))\]$/.test(note) ? note : '');
+    /^ ?\[(tapped|put into play|.* (countered|fizzles)|hand \d+ \/ lib \d+|rewind \d+|rewind to T\d+-[HO])\]$/.test(note) ? note : '');
   return withoutNotes.split(/\s*\/\/\s*/).map((segment, i) => {
     const [, prefix, rest] = segment.match(/^((?:hero|opp): )?(.*)$/i);
     const player = prefix ? prefix.slice(0, -2).toLowerCase() : active;
@@ -45016,15 +45114,15 @@ function hideInPhaseLine(content, active, startsWithDraw) {
     // The draw for the turn is a bare card name at the start of the line
     const isDraw = startsWithDraw && i === 0 && player === active && actions.length > 0 && !actions[0].startsWith('Dredge ');
     return (prefix || '') + actions.map((action, at) =>
-      isDraw && at === 0 ? `draws for the turn${action.match(LIFE_CHANGES)[0]}` : hideInAction(actions, at, player)).join(', ');
+      isDraw && at === 0 ? `draws for the turn${action.match(ACTION_ENDING)[0]}` : hideInAction(actions, at, player)).join(', ');
   }).filter((segment, i) => segment || i === 0).join(' // ').trim();
 }
 
 // One action of the log with hidden cards taken out, for either player: cards drawn or put into
 // hand unseen, and anything that tells the order of a library. Cards that were revealed stay.
 function hideInAction(actions, at, player) {
-  const life = actions[at].match(LIFE_CHANGES)[0];
-  const action = actions[at].slice(0, actions[at].length - life.length);
+  const ending = actions[at].match(ACTION_ENDING)[0];
+  const action = actions[at].slice(0, actions[at].length - ending.length);
   const count = list => splitCardNames(list).length;
   const cards = n => `${n} card${n === 1 ? '' : 's'}`;
   let m;
@@ -45038,7 +45136,7 @@ function hideInAction(actions, at, player) {
     : isHiddenCardToHand(actions, at) ? (/ to hand$/.test(action) ? 'a card to hand' : 'a card')
     : player === 'hero' && /^Morph \(/.test(action) ? 'Morph'
     : action;
-  return shown + life;
+  return shown + ending;
 }
 
 // An action that is only a card name, with or without a count ("2x Forest")
@@ -45050,7 +45148,7 @@ function isBareCard(action) {
 // "X to hand", or "X, Y to hand", with nothing before it that showed the cards to both players
 // ("search, X to hand" and "reveal X, X to hand" did)
 function isHiddenCardToHand(allActions, at) {
-  const actions = allActions.map(action => action.replace(LIFE_CHANGES, ''));
+  const actions = allActions.map(action => action.replace(ACTION_ENDING, ''));
   let last = at;
   while (isBareCard(actions[last])) last++;
   if (!/ to hand$/.test(actions[last] || '') || /^(Return|all) | (returns|returned) to hand$/.test(actions[last])) return false;
@@ -45183,7 +45281,7 @@ function describeStatus(view, level, floatingMana) {
 // Hero has something on top of the stack, or is attacking, and the opponent hasn't asked about it yet.
 // Only once advice has been asked for in this game, so that it doesn't nag anyone who plays without it.
 function isHeroPlayUnasked() {
-  const lastLine = state.log[state.log.length - 1] || '';
+  const lastLine = splitRewind(state.log[state.log.length - 1] || '').text;
   if (lastLine.endsWith('[advice for Opp]') || !state.log.some(line => line.includes('[advice for Opp]'))) return false;
   if (state.stack.length) return state.stack[state.stack.length - 1].player === 'hero';
   return state.phase === 'co' && state.activePlayer === 'hero' && state.attackers.length > 0 && !state.combatDamageDealt;
@@ -45291,7 +45389,7 @@ async function openAdvisor() {
     snapshot: formatShareText(view, !!level.seesLife),
     view, fullLog: log,
     log: level.seesLife ? getLastTurns(log, 2) : hideLifeTotals(getLastTurns(log, 1)),
-    oppTurn: log.split('\n').filter(line => line === '--Opp--').length,
+    oppTurn: log.split('\n').filter(line => /^--(Opp|T\d+-O)--$/.test(line)).length,
     match: describeMatch(level),
     ownLibrary: level.knowsOwnDeck && !level.knowsLibraryOrder ? describeOwnLibrary() : null,
     libraryOrder: level.knowsLibraryOrder ? describeLibraryOrder() : null,
@@ -45425,7 +45523,7 @@ function formatAdvisorRequest() {
       ...(ownLibrary ? [['CARDS LEFT IN YOUR LIBRARY (in alphabetical order, the real order is not known)', ownLibrary]] : []),
       ...(libraryOrder ? [['THE LIBRARIES (secret; each order is written top card first, as numbers from its alphabetical list of cards)', libraryOrder]] : []),
       ...(heroDeck ? [[`HERO'S DECK ("seen" copies are on the board above; the others are in Hero's ${level.knowsHeroHand ? 'library' : 'hand or library'})`, heroDeck]] : []),
-      [`THE LAST FEW TURNS (H and Hero are me, O and Opp are you; uk, dr, m1, co, m2, et are the phases; the --Opp-- turn after --T2-- is the one the board calls turn 3)`, log],
+      [`THE LAST FEW TURNS (H and Hero are me, O and Opp are you; uk, dr, m1, co, m2, et are the phases; --T2-O-- is your turn 2; [hand 5 / lib 40] is what that player had after the draw; [rewind 2] means I took back that many steps, so what follows replaces them)`, log],
     ]),
     ...(rules.length ? [[isFollowUp ? 'RULES TEXT OF CARDS THAT ARE NEW SINCE YOUR LAST ANSWER'
       : 'RULES TEXT (basic lands left out; tokens can share a name, so trust the board for their size)', [...new Set(rules)].join('\n')]] : []),
@@ -45548,8 +45646,7 @@ function saveGame() {
   const blob = new Blob([saveData], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  const saveTurn = state.activePlayer === 'opp' ? state.turn + 1 : state.turn;
-  a.download = `save_${state.oppDeckName}_G${state.gameNumber}_T${saveTurn}_${state.phase}.json`;
+  a.download = `save_${state.oppDeckName}_G${state.gameNumber}_T${getTurnNumber()}_${state.phase}.json`;
   a.click();
 }
 
@@ -45586,7 +45683,7 @@ function saveTurn(leftHere = false) {
   const order = turnIndex();
   const turn = {
     id: `${state.gameId}:${order}${leftHere ? ':left' : ''}`, gameId: state.gameId, order, leftHere, savedAt: Date.now(),
-    turn: state.turn, activePlayer: state.activePlayer, phase: state.phase,
+    turn: state.turn, activePlayer: state.activePlayer, playDraw: state.playDraw, phase: state.phase,
     heroLife: state.heroLife, oppLife: state.oppLife,
     heroDeckName: state.heroDeckName, oppDeckName: state.oppDeckName, gameNumber: state.gameNumber,
   };
@@ -45652,16 +45749,17 @@ function renderSavedTurns(turns) {
       const button = document.createElement('button');
       button.className = `saved-turn ${t.activePlayer}`;
       const who = t.activePlayer === 'hero' ? 'Hero' : 'Opp';
-      button.innerHTML = `<span>Turn ${t.activePlayer === 'opp' ? t.turn + 1 : t.turn}, ${who}</span>
+      button.innerHTML = `<span>Turn ${getTurnNumber(t)}, ${who}</span>
         <span class="pick-meta">${t.leftHere ? `Left in ${PHASE_NAMES[t.phase]}, ` : ''}life ${t.heroLife}–${t.oppLife}</span>`;
-      button.onclick = () => openSavedTurn(t.id);
+      // Anything but the end of a game that was put aside is played again from here
+      button.onclick = () => openSavedTurn(t.id, isCurrent || t !== saved[saved.length - 1]);
       game.querySelector('.saved-turns').appendChild(button);
     }
     list.appendChild(game);
   }
 }
 
-async function openSavedTurn(id) {
+async function openSavedTurn(id, isReplay) {
   let saved;
   try {
     const db = await openSavedTurns();
@@ -45675,6 +45773,7 @@ async function openSavedTurn(id) {
   beforeLastResult = null;
   Object.assign(state, JSON.parse(saved.state));
   state.gameId = null; // playing on from here is saved as a new game, next to the original
+  if (isReplay && !isGameOver()) logEvent(`[rewind to T${getTurnNumber()}-${state.activePlayer === 'hero' ? 'H' : 'O'}]`);
   if (sessionLog.length === 0) sessionLog = saved.sessionLog;
   saveTurn();
   closeTurnsModal();
@@ -46048,7 +46147,7 @@ function loadResumedState() {
   if (state.oppSeedOrder.length > 0) {
     addLogLine(`SEED_O: ${state.oppSeedOrder.join('|')}`);
   }
-  addLogLine(`--T${rs.turn}--`);
+  logTurnStart();
   addLogLine('uk: ');
 
   checkSpecificTriggers('upkeep', 'hero');
@@ -46099,16 +46198,14 @@ function parseLogGame(text) {
 
     if (line === '--0--') { section = 'hero-setup'; continue; }
     if (line === '--Opp--' && section === 'hero-setup') { section = 'opp-setup'; continue; }
-    // Right after the setup block, --Opp-- is the opponent's first turn in an OTD game (turn 0)
-    if (line === '--Opp--' && ['opp-setup', 'hero-turn', 'opp-turn'].includes(section)) {
-      section = 'opp-turn'; currentPlayer = 'opp'; continue;
-    }
-
-    const tm = line.match(/^--T(\d+)--$/);
-    if (tm) {
-      currentTurn = parseInt(tm[1]);
+    // Right after the setup block comes the opponent's first turn in an OTD game (turn 0)
+    const turnStart = readTurnStart(line, game.playDraw);
+    if (turnStart && (turnStart.turn !== null || ['opp-setup', 'hero-turn', 'opp-turn'].includes(section))) {
+      currentTurn = turnStart.turn ?? currentTurn;
       game.maxTurn = Math.max(game.maxTurn, currentTurn);
-      section = 'hero-turn'; currentPlayer = 'hero'; continue;
+      currentPlayer = turnStart.player;
+      section = `${currentPlayer}-turn`;
+      continue;
     }
 
     if (section === 'hero-setup') {
@@ -46131,7 +46228,8 @@ function parseLogGame(text) {
     const pm = line.match(/^(uk|dr|m1|co|m2|et):\s*(.*)/);
     if (pm && (section === 'hero-turn' || section === 'opp-turn')) {
       const phase = pm[1];
-      const content = pm[2].trim();
+      // Card counts and rewind marks change nothing in the game
+      const content = pm[2].replace(/ \[hand \d+ \/ lib \d+\]/g, '').replace(/\[rewind[^\]]*\](?:, )?/g, '').trim();
       if (content) {
         const segments = content.split(/\s*\/\/\s*/);
         for (const seg of segments) {
