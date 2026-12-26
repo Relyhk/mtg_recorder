@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 15 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `ea5554efd1b9` (changes when any log phrase in `index.html` changes)
+- **Format version:** 17 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `e5d0ee6bc000` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -201,6 +201,8 @@ O.Hand: 6x Unknown
 | Discard as a cost | `<card> (discarded <card>)`; with a detail too, `(<detail>; discarded <card>)` |
 | Sacrifice as a cost | `Sac <card>, <spell> (sacrificed <card>) @ <target>`; with a detail too, `(<detail>; sacrificed <card>)` |
 | Flashback | `flashback <card>`, plus any `(<detail>)` and `@ <target>` |
+| Alternative cost | The detail says how it was paid: `Sac Mountain, Sac Mountain, Fireblast (sacrificed two Mountains) @ <target>`, `Snuff Out (paid 4 life) @ <target> (HL-4)`, `Land Grant (revealed hand), reveals hand: <card>, <card>`, `Desperate Ritual (spliced), reveal Desperate Ritual` |
+| Cast the Omen half of a card | `Sagu Wildling (Roost Seek)`, `Stormshriek Feral (Flush Out)`. It is a sorcery: after its effect comes `shuffle <card> into library` |
 | Plot a card from hand | `Plot <card>`; casting it on a later turn is `cast <card> from exile` |
 | Cast from exile | `cast <card> from exile`, plus any detail and target |
 | Play a land from exile | `play <card> from exile` |
@@ -209,7 +211,7 @@ O.Hand: 6x Unknown
 | Morph, turn face up | `Morph (<card>)`, `Flip <card>` |
 | Ninjutsu | `<card> [put into play], <returned card> returns to hand` |
 | Put onto the battlefield without casting | `<card> [put into play]`, or `<card> [tapped] [put into play]` |
-| Cycle | `Cycle <card>` |
+| Cycle | `Cycle <card>, draw <card> (cycling)`, or for a landcycling card `Cycle <card>, search, <card> to hand, shuffle library`. A card whose cycling the recorder doesn't know, and older logs, have only `Cycle <card>` |
 
 There is no word for "casts" or "plays". The bare card name is the action.
 
@@ -262,6 +264,7 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Search for several cards | `search, <card>, <card> to hand`; the ending applies to every card after `search` |
 | Shuffle | `shuffle library` |
 | Scry, surveil | `scry <n> (<card> on top; <card> to bottom)`, `surveil <n> (<card> on top)` |
+| Look at the top cards and put some back in any order | `look at top <n> (<card>, <card> on top)`; any that go to the graveyard follow as a mill |
 | Reveal | `reveal <card>`, `reveals hand: <card>, <card>` |
 
 "Graveyard" is `GY` after `to`, and `graveyard` after `from`.
@@ -305,7 +308,9 @@ Combat damage, lifelink, `dies in combat`, and the triggers they cause (such as 
 | Keywords gained | ` // <creature> gains deathtouch and lifelink` |
 | Aura or Equipment | `<card> enchants <permanent>` |
 | Transform | `<front> transforms into <back>` |
-| Mana ability | `<card> mana ability` |
+| Mana ability | `<card> mana ability`, or `<card> mana ability (adds <mana>)` followed by any cost such as `Sac <card>` |
+| Mana from a spell or trigger | `<card> adds <mana>`, for example `Seething Song adds {R}{R}{R}{R}{R}` |
+| Depletion lands | They enter with 2 depletion counters, which is not logged. Each use writes `<card> -1 depletion (<n> remaining)`, and `Sac <card>` after the last one |
 | Monarch, initiative | `becomes the monarch`, `takes the initiative`; set by hand, `takes Monarch`, `takes Initiative` |
 | Dungeon | `ventures → <room>` |
 | Die roll | ` // Roll 1-<max>: <result>` |
@@ -360,6 +365,8 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 17 | 2026-12-26 | Added alternative costs as cast details (Fireblast, Snuff Out, Land Grant, Splice), Omen halves (`Sagu Wildling (Roost Seek)`), what cycling draws or finds, `(adds <mana>)` on mana abilities, mana from rituals, and depletion counters |
+| 16 | 2026-12-26 | Added `look at top <n> (<card>, <card> on top)`, written by Ponder and a bargained Rowan's Grim Search. Card draw spells now write their own `draw <card> (<source>)` |
 | 15 | 2026-12-26 | Sneaky Snacker's return trigger now fizzles if the card leaves the graveyard before it resolves |
 | 14 | 2026-12-26 | Games end by themselves at 0 life or on a draw from an empty library. Added `End: Draw T<n>.` for when both players lose at once. Cards over the maximum hand size are discarded at the end of the `et` line |
 | 13 | 2026-12-26 | Added `Plot <card>`, for exiling a card from hand with plot |
@@ -389,6 +396,7 @@ Trigger names appear in the log followed by ` resolves`.
  [tapped]
 ${card.morphed ? 'Morph' : card.name} gets +${p}/+${t}
 ${card.name} +${n} +1/+1 (${card.counters['+1/+1']} total)
+${card.name} +1 ${type} (${card.counters[type]} total)
 ${card.name} +1 ${type} (${total} total)
 ${card.name} +1 stun (${card.counters.stun} total)
 ${card.name} -${n} ${type} (${left || 'none'} remaining)
@@ -409,6 +417,7 @@ ${card.name} returns to hand
 ${card.name} to ${position} of library
 ${card.name} to bottom of library
 ${card.name} to GY from exile
+${card.name} to top of library
 ${card.name} transforms into ${other}
 ${card.name}${card.tapped ? ' [tapped]' : ''} [put into play]
 ${card.tapped ? 'tap' : 'untap'} ${card.name}
@@ -442,6 +451,7 @@ ${item.sourceCardName}: ${item.target.name} is gone
 ${item.sourceCardName}: ${ref.name} is gone
 ${item.sourceCardName}: no exiled card to return
 ${names.join(', ')} attack
+${name} -1 depletion (${left || 'none'} remaining)
 ${name} is indestructible
 ${name} to exile
 ${name} to GY
@@ -454,6 +464,8 @@ ${pick.card.name} returns to hand
 ${pick.card.name} to top of library
 ${picked.name} [tapped] [put into play]
 ${player === 'hero' ? 'Hero' : 'Opp'} draws ${drawn.length} (${drawn.map(c => c.name).join(', ')})
+${playerLabel(payer)} pays {R}{R} to copy Chain Lightning
+${playerLabel(who.player)}'s creatures get +2/+0
 ${player}: ${text}
 ${ref.name} +1 lifelink (${card.counters.lifelink} total)
 ${ref.name} gains deathtouch and lifelink
@@ -463,6 +475,7 @@ ${sourceName}: ${affected.map(d => d.name).join(' and ')} ${affected.length > 1 
 ${sourceName}: ${ref.name} is gone
 ${sourceName}: ${ref.name} is no longer on the stack
 ${sourceName}: ${target.name} is gone
+${source} adds ${mana || 'no mana'}
 ${state.phase}: 
 ${umbra.name} dies
 ${verb} ${n}${parts.length ? ` (${parts.join('; ')})` : ''}
@@ -496,6 +509,7 @@ copies: ${item.copies} (${item.spell})
 creates a ${t} token
 creates a 0/1 Eldrazi Spawn token
 creates a 1/1 Human Soldier token
+creates a 1/1 Officer token
 creates a 2/2 Robot token
 creates a 2/2 Robot Villain token
 creates a 2/2 Samurai token
@@ -504,6 +518,8 @@ creates a Blood token
 creates a Map token
 creates a Sacred Cat token
 creates a Treasure token
+creates an Elemental token
+creature gains menace (${creature.name})
 creatures get +1/+0 and haste (Goblin Bushwhacker)
 creatures get haste (Bitter Reunion)
 Cut Down: no effect on ${item.target.name}
@@ -532,9 +548,11 @@ HYDRA Troopers creates a tapped 2/1 Villain token with menace
 Khalni Garden creates a 0/1 Plant token
 Late to Dinner creates a Food token
 Lembas no longer in graveyard
+look at top ${n} (${sorted.join(', ')} on top)
 Lotleth Giant deals ${creatureCount} damage (${creatureCount} creatures in GY)
 Lotleth Giant: no creatures in graveyard
 Magitek Infantry [put into play]
+Make It So: ${permanent.name} is gone
 Malevolent Rumble creates a 0/1 Eldrazi Spawn token
 Match: ${m.format === 'bo3' ? 'Bo3' : 'Bo1'} | M${m.number} G${m.game} | ${m.heroWins}-${m.oppWins} | ${m.sideboarded ? 'post-board' : 'pre-board'}
 Monarch draw ${drawn.name}
@@ -561,15 +579,18 @@ Return ${card.name} to hand
 Return ${card.name} to hand from exile
 reveal ${card.name}
 reveal ${cardName}, ${cardName} to hand
+reveal ${lesson.name}, ${lesson.name} to hand
+reveal ${name}, ${name} to hand
 reveal ${picked.name}, ${picked.name} to hand
 reveal ${top}
 reveal ${top}, ${top} to hand
+reveal Desperate Ritual
 reveal top ten (${top.join(', ')})
 reveals hand (${listNames(hand)})
 reveals hand: ${hand.map(c => c.name).join(', ')}
+reveals hand: ${listNames(hand)}
 Roll 1-${max}: ${result}
 Sac ${card.name}
-Sac ${sacCard.name}
 SB_H: ${heroSwaps}
 SB_O: ${oppSwaps}
 search, ${cardName}
@@ -579,6 +600,7 @@ search, no card taken
 SEED_H: ${state.heroSeedOrder.join('|')}
 SEED_O: ${state.oppSeedOrder.join('|')}
 shuffle ${card.name} into library
+shuffle ${item.cardObj.name} into library
 shuffle Lembas into library
 shuffle library
 Siege Smash: ${card.name} gets +3/+2
@@ -586,7 +608,9 @@ takes ${desigName}
 takes the initiative
 Toxin Analysis creates a Clue token
 uk: 
+Unfathomable Truths creates a 0/1 Eldrazi Spawn token
 ventures → ${room}
+Wall of Roots +1 -0/-1 (${card.counters['-0/-1']} total)
 Winding Way (${chosenLabel}): library empty, nothing revealed
 Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → hand: ${list(toHand)}; GY: ${list(toGY)}
 
@@ -598,7 +622,7 @@ ${card.name} (${parts})
 ${card.name} activated
 ${card.name} activated (${ann})
 ${card.name} activated${notes ? ` (${notes})` : ''}
-${card.name} mana ability
+${card.name} mana ability (adds ${mana})
 ${card.name} triggered
 ${card.name} triggered (${ann})
 ${card.name} upkeep
@@ -644,6 +668,7 @@ Aurora Eidolon may return to hand
 Bastion of Remembrance drain 1
 Black Mage's Rod deals 1 damage
 Blood Artist drain 1
+Chain Lightning copy
 Circle of the Land Druid dies — return a land from GY to hand
 Combat damage — become the monarch
 Combat damage — take the initiative
