@@ -39167,6 +39167,11 @@ const TARGETED_SPELLS = {
 
   // Sacrifice an artifact or creature as a cost (see CAST_SAC_COST), then draw
   "Eviscerator's Insight": { steps: [], resolve: item => drawCards(item.player, 2, "Eviscerator's Insight") },
+  "Reckoner's Bargain": { steps: [], resolve: item => {
+    const amount = item.sacrificedName ? getManaValue(item.sacrificedName) : 0;
+    if (amount > 0) adjustLife(item.player, amount);
+    drawCards(item.player, 2, "Reckoner's Bargain");
+  } },
   'Fanatical Offering': { steps: [], resolve: item => {
     drawCards(item.player, 2, 'Fanatical Offering');
     createToken('Map', item.player);
@@ -42469,6 +42474,7 @@ function renderStack() {
 // Spells with "As an additional cost to cast this spell, sacrifice ..."
 const CAST_SAC_COST = {
   "Eviscerator's Insight": { legal: c => isCreatureCard(c) || faceUpArtifact(c), what: 'an artifact or creature' },
+  "Reckoner's Bargain": { legal: c => isCreatureCard(c) || faceUpArtifact(c), what: 'an artifact or creature' },
   'Fanatical Offering': { legal: c => isCreatureCard(c) || faceUpArtifact(c), what: 'an artifact or creature' },
   'Rite of Consumption': { legal: isCreatureCard, what: 'a creature' },
 };
@@ -42493,6 +42499,7 @@ function payCastSacrifice(stackItem, fodder, player) {
   if (!fodder) return;
   const pt = getEffectivePT(fodder); // as it last existed on the battlefield
   if (pt) stackItem.sacrificedPower = pt.p;
+  stackItem.sacrificedName = fodder.isToken || fodder.morphed ? '' : getFrontFace(fodder.name); // '' has mana value 0
   sacrificePermanent(fodder, player);
 }
 
