@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 12 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `75a1a398d19e` (changes when any log phrase in `index.html` changes)
+- **Format version:** 13 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `efb843628f8f` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -201,6 +201,7 @@ O.Hand: 6x Unknown
 | Discard as a cost | `<card> (discarded <card>)`; with a detail too, `(<detail>; discarded <card>)` |
 | Sacrifice as a cost | `Sac <card>, <spell> (sacrificed <card>) @ <target>`; with a detail too, `(<detail>; sacrificed <card>)` |
 | Flashback | `flashback <card>`, plus any `(<detail>)` and `@ <target>` |
+| Plot a card from hand | `Plot <card>`; casting it on a later turn is `cast <card> from exile` |
 | Cast from exile | `cast <card> from exile`, plus any detail and target |
 | Play a land from exile | `play <card> from exile` |
 | Madness | `<card> (Madness)`, plus any target |
@@ -338,6 +339,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 - Logs written before format version 10 differ in two ways:
   - Ceti Eel and HYDRA Troopers write `, <card> mills <card>, <card>` with no count and no ` // ` before it. They mill two cards, or fewer if the library ran out.
   - Winding Way separates everything with commas: `reveals 4: A, B, C, D → hand: A, B, GY: C, D`.
+- Logs written before format version 13 have no `Plot <card>`. A card that was plotted has `Exile <card>` instead, the same as any other card exiled from hand.
 - An opponent conceding on their own turn after `--T3--` is written `T4` in the end line, not `T3`.
 - Lines can be edited by hand, so any line may contain free text.
 
@@ -358,6 +360,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 13 | 2026-12-26 | Added `Plot <card>`, for exiling a card from hand with plot |
 | 12 | 2026-12-26 | Added ` // [advice for Opp]`, written when the player asks Claude what the opponent should do |
 | 11 | 2026-12-25 | A spell with a sacrifice as a cost (Rite of Consumption, Fanatical Offering, Eviscerator's Insight) is written as `Sac <card>, <spell> (sacrificed <card>) @ <target>`. `Combat damage` now includes trample damage from blocked attackers. A Map's explore writes `reveal <card>, <card> to hand` for a land, otherwise `explore (reveals <card>)` and `<creature> +1 +1/+1 (<total> total)` |
 | 10 | 2026-12-23 | Winding Way separates card names with ` \| ` and its two lists with `; `. Ceti Eel and HYDRA Troopers now write mills like every other card, with the count: ` // Ceti Eel mills 2: <card>, <card>` |
@@ -546,6 +549,7 @@ O.Mull?: ${state.oppMulls}
 Oroku Saki: draw ${c.name}
 pays ward {${cost}}
 play ${card.name} from exile
+Plot ${card.name}
 Problems: ${problems}
 Rancor no longer in graveyard
 Rancor returns to hand

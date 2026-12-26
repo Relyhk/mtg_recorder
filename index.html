@@ -3971,7 +3971,7 @@ const CARD_TYPES = {
   "Behind the Mask": "Instant|U",
   "Behind the Scenes": "Enchantment|B",
   "Behold the Beyond": "Sorcery|B",
-  "Behold the Multiverse": "Instant|U|ex",
+  "Behold the Multiverse": "Instant|U",
   "Behold the Sinister Six!": "Sorcery|B",
   "Behold the Unspeakable": "Enchantment|",
   "Beifong's Bounty Hunters": "Creature|BG",
@@ -9994,7 +9994,7 @@ const CARD_TYPES = {
   "Emerald Medallion": "Artifact|",
   "Emerald Oryx": "Creature|G",
   "Emerge from the Cocoon": "Sorcery|W",
-  "Emerge Unscathed": "Instant|W|ex,rb",
+  "Emerge Unscathed": "Instant|W|rb",
   "Emergence Zone": "Land|",
   "Emergency Eject": "Instant|W",
   "Emergency Powers": "Instant|UW",
@@ -10225,7 +10225,7 @@ const CARD_TYPES = {
   "Ephara's Warden": "Creature|W",
   "Ephara, God of the Polis": "Creature|UW",
   "Ephemeral Shields": "Instant|W",
-  "Ephemerate": "Instant|W|ex,rb",
+  "Ephemerate": "Instant|W|rb",
   "Ephemeron": "Creature|U",
   "Epic Confrontation": "Sorcery|G",
   "Epic Downfall": "Sorcery|B",
@@ -14598,7 +14598,7 @@ const CARD_TYPES = {
   "Hightide Hermit": "Creature|U",
   "Highway Reaver": "Creature|BR",
   "Highway Robber": "Creature|B",
-  "Highway Robbery": "Sorcery|R|ex",
+  "Highway Robbery": "Sorcery|R",
   "Higure, the Still Wind": "Creature|U",
   "Hijack": "Sorcery|R",
   "Hikari, Twilight Guardian": "Creature|W",
@@ -27969,7 +27969,7 @@ const CARD_TYPES = {
   "Spinerock Tyrant": "Creature|R",
   "Spineseeker Centipede": "Creature|G",
   "Spinewoods Armadillo": "Creature|G",
-  "Spinewoods Paladin": "Creature|G|ex,E",
+  "Spinewoods Paladin": "Creature|G|E",
   "Spinner of Souls": "Creature|G",
   "Spinneret and Spiderling": "Creature|R",
   "Spinneret Sliver": "Creature|G",
@@ -36402,7 +36402,7 @@ function renderZone(elementId, cards, player, zoneName, castableCards, hiddenHan
     const enchantedBadge = hosted ? `<span class="enchanted-badge" title="${hosted.map(a=>a.name).join(', ')}">✦</span>` : '';
     // Show castable tag if card is marked castable and we're rendering it in its actual zone
     const castableTag = card.castableFrom && zoneName === card.castableFrom
-      ? `<span class="castable-zone-tag">✦cast</span>` : '';
+      ? `<span class="castable-zone-tag">✦${card.plottedOn !== undefined ? 'plotted' : 'cast'}</span>` : '';
     const ratingBadge = card.rating
       ? `<span class="rating-badge rating-${card.rating}">${card.rating === 'good' ? '👍' : card.rating === 'bad' ? '👎' : '⚠'}</span>` : '';
     const unearthBadge = card.unearthed ? `<span class="counter-badge" style="background:#a33;color:#fff" title="Unearthed — exile at EOT">⚡</span>` : '';
@@ -37102,7 +37102,6 @@ function getCombatPT(card) {
 //  CARD FLAGS  (third field of a CARD_TYPES entry)
 // ============================================================
 //  gy  castable/usable from graveyard (flashback, unearth, escape, ...)
-//  ex  castable from exile (foretell, plot, suspend, rebound)
 //  T   always enters tapped          T?  conditionally enters tapped
 //  E   "When this enters" trigger
 //  L   "When this leaves the battlefield" trigger
@@ -37120,11 +37119,11 @@ function hasCardFlag(name, flag) {
   return getCardFlags(name).includes(flag);
 }
 
-// Returns 'graveyard', 'exile', or null
+// Returns 'graveyard' or null. No card is castable just because it is in exile: something has to
+// make it so (plotting it, rebound, "you may play it").
 function getCardCastableZone(name) {
   const flags = getCardFlags(name);
   if (flags.includes('gy')) return 'graveyard';
-  if (flags.includes('ex')) return 'exile';
   return null;
 }
 
@@ -39507,7 +39506,7 @@ function abilityUnavailable(card, player, ability) {
   if (ability.once && card.activatedOn === turnIndex()) return true;
   if (ability.onceEver && card.poweredUp) return true;
   if (ability.discard && getZone(player, 'hand').length < ability.discard) return true;
-  if (ability.sorcery && (player !== state.activePlayer || !['m1', 'm2'].includes(state.phase) || state.stack.length > 0)) return true;
+  if (ability.sorcery && !isSorceryTiming(player)) return true;
   const choices = abilityCostChoices(card, player, ability);
   return !!choices && legalTriggerPicks(choices).length === 0;
 }
@@ -39763,6 +39762,62 @@ const ETB_CONDITIONS = {
   'Troublemaker Ouphe': card => card.castMode === 'bargained',
   'Vitu-Ghazi Inspector': card => card.castMode === 'evidence',
 };
+
+// Cards with plot. Paying the cost exiles the card from hand; it can be cast from exile, without
+// paying its mana cost, on a later turn at sorcery speed.
+const PLOT_COSTS = {
+  "Aloe Alchemist": '{1}{G}',
+  "Beastbond Outcaster": '{1}{G}',
+  "Blacksnag Buzzard": '{1}{B}',
+  "Brimstone Roundup": '{2}{R}',
+  "Cunning Coyote": '{1}{R}',
+  "Demonic Ruckus": '{R}',
+  "Djinn of Fool's Fall": '{3}{U}',
+  "Dust Animus": '{1}{W}',
+  "Freestrider Commando": '{3}{G}',
+  "Highway Robbery": '{1}{R}',
+  "Irascible Wolverine": '{2}{R}',
+  "Loan Shark": '{3}{U}',
+  "Lock and Load": '{3}{U}',
+  "Longhorn Sharpshooter": '{3}{R}',
+  "Outcaster Trailblazer": '{2}{G}',
+  "Outlaw Stitcher": '{4}{U}',
+  "Pillage the Bog": '{1}{B}{G}',
+  "Pitiless Carnage": '{1}{B}{B}',
+  "Plan the Heist": '{3}{U}',
+  "Pyretic Charge": '{3}{R}',
+  "Railway Brawler": '{3}{G}',
+  "Rictus Robber": '{2}{B}',
+  "Rise of the Varmints": '{2}{G}',
+  "Sheriff of Safe Passage": '{1}{W}',
+  "Slickshot Lockpicker": '{2}{U}',
+  "Slickshot Show-Off": '{1}{R}',
+  "Spinewoods Paladin": '{3}{G}',
+  "Stagecoach Security": '{3}{W}',
+  "Step Between Worlds": '{4}{U}{U}',
+  "Stingerback Terror": '{2}{R}',
+  "Tumbleweed Rising": '{2}{G}',
+  "Unscrupulous Contractor": '{2}{B}',
+  "Visage Bandit": '{2}{U}',
+};
+
+function isSorceryTiming(player) {
+  return player === state.activePlayer && ['m1', 'm2'].includes(state.phase) && state.stack.length === 0;
+}
+
+// Plotting is a special action, so it doesn't use the stack
+function plotCard(card, player) {
+  saveSnapshot();
+  logAction(`Plot ${card.name}`, player);
+  moveCard(card, player, 'hand', player, 'exile');
+  markPlotted(card, turnIndex());
+  renderGame();
+}
+
+function markPlotted(card, turn) {
+  card.castableFrom = 'exile';
+  card.plottedOn = turn;
+}
 
 // Alternative ways to cast from hand that a trigger cares about. Each one is
 // a menu entry; writing the word in the cast annotation works too.
@@ -40130,6 +40185,7 @@ function onSpellCast(stackItem, player) {
   const spellsBefore = state.spellsThisTurn++;
   delete card.glimpsed;
   delete card.playableUntil;
+  delete card.plottedOn;
   const alt = lookupCard(ALT_CASTS, card.name);
   if (alt && alt.words.test(stackItem.annotation || '')) card.castMode = alt.mode;
   else card.castMode = null;
@@ -40897,6 +40953,8 @@ function getActionsForCard(card, player, zone) {
     }
     const alt = lookupCard(ALT_CASTS, card.name);
     if (alt) actions.splice(1, 0, { label: `${alt.label}: ${displayName}`, fn: () => castWithMode(card, player, alt), warn: !inMainPhase && notInstant });
+    const plotCost = lookupCard(PLOT_COSTS, card.name);
+    if (plotCost) actions.splice(1, 0, { label: `Plot ${plotCost}: ${displayName}`, fn: () => plotCard(card, player), warn: !isSorceryTiming(player) });
     actions.push({ label: card.revealed ? 'Unreveal' : 'Reveal', fn: () => toggleReveal(card, player) });
     actions.push({ label: 'Discard',               fn: () => discardCard(card, player) });
     actions.push({ label: 'Cycle',                 fn: () => cycleCard(card, player) });
@@ -40990,10 +41048,12 @@ function getActionsForCard(card, player, zone) {
     if (card.castableFrom === 'exile') {
       actions.push({ label: '✦ Unmark Castable', fn: () => toggleCastable(card, player, null) });
     } else {
-      actions.push({ label: '✦ Mark Castable (Plot/etc)', fn: () => toggleCastable(card, player, 'exile') });
+      actions.push({ label: '✦ Mark Castable', fn: () => toggleCastable(card, player, 'exile') });
     }
     if (card.castableFrom === 'exile' && cardType !== 'Land') {
-      actions.push({ label: '🔮 Cast to Stack', fn: () => castFromExile(card, player) });
+      const plotted = card.plottedOn !== undefined;
+      actions.push({ label: plotted ? '🔮 Cast to Stack (Plotted)' : '🔮 Cast to Stack', fn: () => castFromExile(card, player),
+        warn: plotted && (card.plottedOn === turnIndex() || !isSorceryTiming(player)) });
     }
     actions.push({ label: 'Return to Hand', fn: () => exileToHand(card, player) });
     actions.push({ label: 'Return to BF: Creature', fn: () => exileToBattlefield(card, player, 'creature') });
@@ -41107,6 +41167,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   if (toZone !== 'battlefield') card.castMode = null;
   delete card.glimpsed;
   delete card.playableUntil;
+  delete card.plottedOn;
   card.rebound = false;
   // Both players saw a card that reaches hand from the battlefield, graveyard or exile
   card.revealed = toZone === 'hand';
@@ -41171,6 +41232,7 @@ function detachAllFrom(host) {
 function toggleCastable(card, player, fromZone) {
   saveSnapshot();
   card.castableFrom = fromZone;
+  delete card.plottedOn;
   renderGame();
 }
 
@@ -42504,6 +42566,7 @@ function resolveAndLog(id, destination) {
     } else if (destination === 'exile') {
       (item.player === 'hero' ? state.heroExile : state.oppExile).push(card);
       card.rebound = hasCardFlag(card.name, 'rb') && !item.castFrom && !item.flashback && !item.madness;
+      if (card.rebound) card.castableFrom = 'exile';
     } else {
       attachResolvingAura(item);
       putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped });
@@ -43649,7 +43712,7 @@ function buildShareView(viewer, showHiddenDeck) {
     for (const [type, n] of Object.entries(card.counters || {})) {
       if (n > 0) tags.push(`${type} x${n}`);
     }
-    if (zone === 'exile' && card.castableFrom === 'exile') tags.push('castable');
+    if (zone === 'exile' && card.castableFrom === 'exile') tags.push(card.plottedOn !== undefined ? 'plotted' : 'castable');
     return {
       name: visibleName(card, player),
       colorClass: card.morphed ? 'morphed' : getCardColorClass(card.name, onBattlefield ? card.subzone : null) || '',
@@ -44909,11 +44972,15 @@ function loadResumedState() {
       if (card) { card.castableFrom = 'exile'; card.playableUntil = until; }
     }
   }
+  for (const { player, name, turnIndex } of rs.plotted) {
+    const card = state[player + 'Exile'].findLast(c => c.name === name && !c.castableFrom);
+    if (card) markPlotted(card, turnIndex);
+  }
   // Rebound is still to come if the spell was cast since its player's last upkeep
   for (const { player, name, turnIndex } of rs.rebounds) {
     if (turnIndex < rs.turn * 2 - (player === 'hero' ? 2 : 1)) continue;
     const card = state[player + 'Exile'].findLast(c => c.name === name && !c.rebound);
-    if (card) card.rebound = true;
+    if (card) { card.rebound = true; card.castableFrom = 'exile'; }
   }
   for (const [bf, card] of cardFor) if (bf.host) card.attachedTo = cardFor.get(bf.host).id;
 
@@ -45139,6 +45206,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     heroPutBack: [], oppPutBack: [], // { name, position } of cards put on the top or bottom of the library
     heroSeen: [], oppSeen: [],        // names of cards in hand that both players have seen
     playable: [],                     // { player, name, until } of cards exiled with "you may play it"
+    plotted: [],                      // { player, name, turnIndex } of plotted cards still in exile
     rebounds: [],                     // { player, name, turnIndex } of spells exiled with rebound
     createdTokens: new Set(),
     monarch: null, initiative: null, heroDungeonRoom: null, oppDungeonRoom: null,
@@ -45710,6 +45778,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
+  // Plot CARDNAME (from hand). Plot Armor and the like are cards themselves.
+  const plotMatch = a.match(/^Plot (.+)$/);
+  if (plotMatch && lookupCard(PLOT_COSTS, plotMatch[1])) {
+    removeFromArray(hand, plotMatch[1]);
+    ex.push(plotMatch[1]);
+    rs.plotted.push({ player, name: plotMatch[1], turnIndex: rs.turnIndex });
+    return;
+  }
+
   // Exile CARDNAME (generic)
   const exileMatch = a.match(/^Exile (.+?)(?:\s*\(.*\))?$/i);
   if (exileMatch && !a.match(/^Exile .+ from /i)) {
@@ -45753,6 +45830,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (castExileMatch) {
     const cn = castExileMatch[1].trim();
     removeFromArray(ex, cn);
+    const plottedIdx = rs.plotted.findIndex(c => c.player === player && c.name === cn);
+    if (plottedIdx !== -1) rs.plotted.splice(plottedIdx, 1);
     const type = getCardType(cn);
     if (type && type !== 'Instant' && type !== 'Sorcery') {
       bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: false, counters: {} });
