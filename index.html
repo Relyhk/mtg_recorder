@@ -43771,6 +43771,8 @@ function formatShareText(view) {
       if (zone.unknown) cards.push(shareUnknownText(zone.unknown));
       lines.push(`${zone.label}: ${cards.join(', ') || 'empty'}`);
     }
+    // Said outright, so that the reader doesn't have to wonder whether these were left out
+    for (const name of ['Graveyard', 'Exile']) if (!p.zones.some(zone => zone.label.startsWith(name))) lines.push(`${name}: empty`);
   }
   if (view.stack.length) {
     lines.push('', 'STACK (top first)', ...view.stack.map((item, i) => `${i + 1}. ${PLAYER_NAMES[item.player]}: ${item.text}`));
@@ -44155,16 +44157,42 @@ function describeMatch() {
   const swaps = state.log.find(line => line.startsWith('SB_O: '));
   return [
     format === 'Bo3' ? `Game ${game} of a best-of-three match, ${score} so far (Hero's wins first).` : 'A best-of-one game.',
-    board === 'pre' ? 'Not sideboarded: both players have their main decks.'
-      : `Sideboarded. The Opponent's changes: ${swaps ? swaps.slice('SB_O: '.length).replaceAll('|', ', ') : 'none'}. Hero's changes are not known.`,
+    board === 'pre' ? 'Sideboarded: no, both players have their main decks.'
+      : `Sideboarded: yes. The Opponent's changes: ${swaps ? swaps.slice('SB_O: '.length).replaceAll('|', ', ') : 'none'}. Hero's changes are not known.`,
     'The G number in the log only counts games played in this session.',
   ].join(' ');
 }
 
-// Hero's deck as registered, with how many copies of each card the view shows. null when it isn't known.
-function describeHeroDeck(view) {
-  // A resumed log doesn't say what Hero registered
-  if (state.heroMainList.length === 0 || state.log.some(line => line.startsWith('[Resumed from log '))) return null;
+// The deck Hero registered, as { name, main, side }. name is null when it isn't known, and so may main be.
+async function getHeroDeck() {
+  // A resumed log has no name or list for Hero's deck, so look for the deck it was played with
+  const isResumed = state.log.some(line => line.startsWith('[Resumed from log '));
+  if (!isResumed && state.heroMainList.length) return { name: getMatchupName(state.heroDeckName), main: state.heroMainList, side: state.heroSideList };
+  return await findDredgeDeck().catch(e => { console.warn('Dredge version:', e); return null; })
+    || { name: null, main: state.heroDeckList.length ? state.heroDeckList : null, side: [] };
+}
+
+// The Dredge deck in the library that holds nearly all of the cards Hero has in this game. null if
+// none does, or if two versions fit equally well.
+async function findDredgeDeck() {
+  const cards = [...state.heroLibrary, ...state.stack.filter(i => i.isCard && i.player === 'hero').map(i => i.cardObj.name),
+    ...['hand', 'battlefield', 'graveyard', 'exile'].flatMap(zone => getZone('hero', zone)).filter(c => !c.isToken).map(c => c.name)]
+    .map(getFrontFace).filter(name => name !== 'Unknown');
+  const load = async path => (await fetch(path, { cache: 'no-cache', signal: AbortSignal.timeout(ADVISOR_TIMEOUT) }));
+  const paths = (await (await load('decks/index.json')).json()).filter(path => /dredge|\[EXPERIMENT\]/i.test(path));
+  const decks = await Promise.all(paths.map(async path => {
+    const main = parseDeckList(await (await load('decks/' + path.split('/').map(encodeURIComponent).join('/'))).text());
+    const pool = [...main, ...main._sideboard].flatMap(c => Array(c.count).fill(c.name));
+    const missing = cards.filter(name => !removeFromArray(pool, name)).length;
+    return { name: getMatchupName(cleanDeckName(path.split('/').pop())), main, side: main._sideboard, missing };
+  }));
+  const [best, second] = decks.filter(d => d.main.some(c => getDredgeNumber(c.name) > 0)).sort((a, b) => a.missing - b.missing);
+  return best && best.missing <= cards.length * 0.1 && best.missing < (second?.missing ?? Infinity) ? best : null;
+}
+
+// Hero's main deck, with how many copies of each card the view shows
+function describeHeroDeck(deck, view) {
+  if (!deck.main) return null;
   const seen = {};
   const add = (name, n) => { seen[getFrontFace(name)] = (seen[getFrontFace(name)] || 0) + n; };
   const addCard = card => { add(card.name, card.count); card.attached.forEach(addCard); };
@@ -44172,8 +44200,8 @@ function describeHeroDeck(view) {
   view.stack.filter(item => item.player === 'hero' && item.cardName).forEach(item => add(item.cardName, 1));
   const list = cards => cards.map(c => `${c.count} ${c.name}${seen[c.name] ? ` (${seen[c.name]} seen)` : ''}`).join(', ');
   const isSideboarded = state.log.some(line => /^Match: .*\| post-board$/.test(line));
-  return `Main deck: ${list(state.heroMainList)}`
-    + (isSideboarded && state.heroSideList.length ? `\nSideboard, some of which may now be in the deck: ${list(state.heroSideList)}` : '');
+  return `Main deck: ${list(deck.main)}`
+    + (isSideboarded && deck.side.length ? `\nSideboard, some of which may now be in the deck: ${list(deck.side)}` : '');
 }
 
 // Hero has something on top of the stack, or is attacking, and the opponent hasn't asked about it yet.
@@ -44257,13 +44285,14 @@ function getViewCardNames(view) {
 
 // ---- The popup ----
 
-let advisor = null; // the request on screen: { title, deckName, snapshot, log, match, heroDeck, cardNames, brain, brainError, rulesError, sent }
+let advisor = null; // the request on screen: { title, deckName, snapshot, log, match, heroDeckName, heroDeck, cardNames, brain, brainError, rulesError, sent }
 
 // The matchup notes are written for games against Dredge, so the button is only there when Hero plays dredge cards
 function isHeroOnDredge() {
   const names = [...state.heroDeckList.map(c => c.name), ...state.heroLibrary,
     ...['hand', 'battlefield', 'graveyard', 'exile'].flatMap(zone => getZone('hero', zone).map(c => c.name))];
-  return names.some(name => getDredgeNumber(name) > 0);
+  // A log without SEED lines leaves the library unknown: better to offer the button than to miss a Dredge game
+  return names.some(name => name === 'Unknown' || getDredgeNumber(name) > 0);
 }
 
 async function openAdvisor() {
@@ -44275,7 +44304,7 @@ async function openAdvisor() {
     snapshot: formatShareText(view),
     log: buildAdvisorLog(),
     match: describeMatch(),
-    heroDeck: describeHeroDeck(view),
+    heroDeckName: null, heroDeck: null,
     cardNames: getViewCardNames(view),
     brain: null, brainError: false, rulesError: false,
     sent: getSentThisGame(),
@@ -44295,6 +44324,7 @@ async function openAdvisor() {
 
   await Promise.all([
     fetchBrain(request.deckName).then(brain => { request.brain = brain; }, e => { console.warn('Matchup notes:', e); request.brainError = true; }),
+    getHeroDeck().then(deck => { request.heroDeckName = deck.name; request.heroDeck = describeHeroDeck(deck, view); }),
     fetchRules(request.cardNames).catch(e => { console.warn('Rules text:', e); request.rulesError = true; }),
   ]);
   if (advisor !== request) return; // closed or opened again meanwhile
@@ -44346,6 +44376,7 @@ function renderAdvisorNotes() {
       : !brain.plan ? ['warning', `No notes for ${deckName} yet. Using the general notes only.`]
       : ['', `Using the notes for ${deckName}${brain.updated ? `, updated ${brain.updated}` : ''}.`],
   ];
+  if (!advisor.heroDeckName) notes.push(['warning', "Hero's Dredge version isn't known in this resumed game. You can name it in your question."]);
   if (missing.length) {
     notes.push(['warning', rulesError ? 'Some rules text could not be loaded. Close and reopen to try again.'
       : `No rules text found for ${missing.join(', ')}.`]);
@@ -44355,7 +44386,7 @@ function renderAdvisorNotes() {
 
 // Everything Claude is told, as one text. A chat that was asked before in this game gets only what is new.
 function formatAdvisorRequest() {
-  const { snapshot, log, match, heroDeck } = advisor;
+  const { snapshot, log, match, heroDeckName, heroDeck } = advisor;
   const isFollowUp = !!getSentToChat();
   const missing = getMissingRules();
   const rules = getNewCardNames().filter(name => RULES_CACHE[name]).map(name => RULES_CACHE[name]);
@@ -44364,7 +44395,7 @@ function formatAdvisorRequest() {
   const sections = [
     ['', isFollowUp ? ADVISOR_FOLLOW_UP : ADVISOR_INSTRUCTIONS],
     ...(!isFollowUp || hasNewNotes() ? getNotesSections() : []),
-    ['THIS GAME', match],
+    ['THIS GAME', `Hero's deck: ${heroDeckName || 'Dredge, but which version is not known'}. ${match}`],
     ["THE BOARD, AS THE OPPONENT SEES IT (cards without a \"tapped\" note are untapped; cards marked \"revealed\" in Hero's hand are known)", snapshot],
     ...(heroDeck ? [["DREDGE'S CARDS (\"seen\" copies are on the board above; the others are in Hero's hand or library)", heroDeck]] : []),
     ['THE GAME SO FAR (H and Hero are the Dredge player, O and Opp are you; uk, dr, m1, co, m2, et are the phases; the --Opp-- turn after --T2-- is the one the board calls turn 3)', log],
@@ -44382,13 +44413,13 @@ function renderAdvisorPreview() {
 
 async function copyForClaude() {
   const question = document.getElementById('advisor-question').value.trim();
-  const { title, deckName, snapshot, brain } = advisor;
+  const { title, deckName, heroDeckName, snapshot, brain } = advisor;
   const request = advisor;
   const isCopied = await copyAdvisorText(formatAdvisorRequest(), 'Copied. Paste it into a chat with Claude, and ask any follow-up there.');
   if (!isCopied || advisor !== request) return;
   // The answer comes back from another window, maybe after the game has moved on, so a bad call is
   // about the position copied last. Phones may reload the app in between.
-  storeAdvisorData('mtg_advisor_last', { title, deckName, snapshot, question, notesUpdated: brain?.updated || '' });
+  storeAdvisorData('mtg_advisor_last', { title, deckName, heroDeckName, snapshot, question, notesUpdated: brain?.updated || '' });
 
   // Cards without rules text are tried again next time
   const known = [...(getSentToChat()?.cardNames || []), ...getNewCardNames().filter(name => RULES_CACHE[name])];
@@ -44453,7 +44484,7 @@ function saveBadCall() {
 
 function formatBadCall(call) {
   return [
-    `BAD CALL | ${call.deckName} | ${call.title} | saved ${call.savedAt}${call.notesUpdated ? ` | notes from ${call.notesUpdated}` : ''}`,
+    `BAD CALL | ${call.deckName}${call.heroDeckName ? ` vs ${call.heroDeckName}` : ''} | ${call.title} | saved ${call.savedAt}${call.notesUpdated ? ` | notes from ${call.notesUpdated}` : ''}`,
     `--- Board ---\n${call.snapshot}`,
     ...(call.question ? [`--- Question ---\n${call.question}`] : []),
     `--- Claude's answer ---\n${call.answer}`,
