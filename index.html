@@ -137,6 +137,8 @@ body {
 }
 
 .deck-status.loaded { color: var(--green); }
+.setup-col label[for="opp-difficulty"] { margin-top: 10px; }
+#opp-difficulty-hint { font-size: 12px; line-height: 1.4; color: var(--text-dim); }
 
 .setup-options {
   background: var(--panel);
@@ -35031,6 +35033,9 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <button class="file-btn" onclick="document.getElementById('opp-deck-file').click()">Load Decklist</button>
       <select id="opp-deck-lib" class="deck-lib hidden" onchange="loadLibraryDeck('opp', this)"></select>
       <div id="opp-deck-status" class="deck-status">No deck loaded</div>
+      <label for="opp-difficulty">AI Difficulty</label>
+      <select id="opp-difficulty" onchange="updateDifficulty()" aria-describedby="opp-difficulty-hint"></select>
+      <div id="opp-difficulty-hint"></div>
     </div>
   </div>
 
@@ -35269,7 +35274,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <button class="action-btn" onclick="openTurnsModal()" title="Go back to the start of any turn. Every turn is saved in this browser.">Saved Turns</button>
     <button class="action-btn" onclick="exportLog()">Export Log</button>
     <button class="action-btn" onclick="openShareModal()" title="Picture or text of the board with one player's hidden cards left out">Share Board</button>
-    <button class="action-btn hidden" id="btn-advisor" onclick="openAdvisor()" title="Ask Claude what a solid pilot of the opponent's deck would do here. Only adds a note to the log.">What would they do?</button>
+    <button class="action-btn hidden" id="btn-advisor" onclick="openAdvisor()" title="Ask Claude what the opponent does here, at the difficulty picked for this game. Only adds a note to the log.">What would they do?</button>
     <button class="action-btn" id="btn-hide-hand" onclick="toggleHideHand()" title="Hide inactive player's hand">👁 Hands</button>
   </div>
 
@@ -35442,6 +35447,7 @@ let state = {
   playDraw: 'OTP',
   gameNumber: 1,
   gameId: null, // groups the saved turns of one game
+  difficulty: 'pro', // key of DIFFICULTIES: how much "What would they do?" knows, and its personality
 
   // Match: format 'bo1' or 'bo3'. sideboarded = the current game is played after sideboarding.
   // firstPlayDraw is the setup choice, used again for game 1 of each new match.
@@ -43891,7 +43897,8 @@ let shareBlob = null;
 // The board as `viewer` sees it: the other player's hand is a count plus the cards marked
 // revealed, their face-down creatures have no name, and libraries are only counted. When the viewer is
 // about to scry or the like, the cards they will look at are shown to them.
-function buildShareView(viewer, showHiddenDeck) {
+// The stronger AI opponents also see the other hand (showHand) and face-down creatures (showFaceDown).
+function buildShareView(viewer, showHiddenDeck, { showHand = false, showFaceDown = false } = {}) {
   const hiddenPlayer = opponentOf(viewer);
   const permanents = [...state.heroBattlefield, ...state.oppBattlefield];
   const attachmentsOf = card => permanents.filter(c => c.attachedTo === card.id);
@@ -43899,7 +43906,7 @@ function buildShareView(viewer, showHiddenDeck) {
 
   const visibleName = (card, player) => {
     if (!card.morphed) return card.name;
-    return player === viewer ? `Morph (${card.name})` : 'Morph';
+    return player === viewer || showFaceDown ? `Morph (${card.name})` : 'Morph';
   };
 
   // One card as shown: { name, colorClass, tags, tapped, revealed, attached, count }
@@ -43954,7 +43961,7 @@ function buildShareView(viewer, showHiddenDeck) {
   const describePlayer = player => {
     const isHidden = player === hiddenPlayer;
     const hand = getZone(player, 'hand');
-    const seen = isHidden ? hand.filter(c => c.revealed) : hand;
+    const seen = isHidden && !showHand ? hand.filter(c => c.revealed) : hand;
     const battlefield = getBattlefield(player);
     const inSubzone = subzone => battlefield
       .filter(c => (c.subzone || 'other') === subzone && !isAttached(c))
@@ -43990,7 +43997,7 @@ function buildShareView(viewer, showHiddenDeck) {
   };
 
   // Abilities typed in by hand carry the real name of a face-down creature
-  const secretNames = getBattlefield(hiddenPlayer).filter(c => c.morphed).map(c => c.name);
+  const secretNames = showFaceDown ? [] : getBattlefield(hiddenPlayer).filter(c => c.morphed).map(c => c.name);
   const stackText = item => {
     const targets = item.isCard || item.ability ? [] : (item.targets || []).filter(Boolean).map(t => t.name);
     const text = item.name + (targets.length ? ` @ ${targets.join(' and ')}` : '');
@@ -44029,14 +44036,14 @@ function buildShareView(viewer, showHiddenDeck) {
 const shareCombatText = c => `${c.attacker} attacks, ${c.blockers.length ? `blocked by ${c.blockers.join(' and ')}` : 'unblocked'}`;
 const shareUnknownText = n => `${n} unknown card${n === 1 ? '' : 's'}`;
 
-function formatShareText(view) {
+function formatShareText(view, showLife = true) {
   const cardText = card => {
     const notes = [...(card.revealed ? ['revealed'] : []), ...card.tags, ...card.attached.map(a => `with ${cardText(a)}`)];
     return `${card.count > 1 ? `${card.count}x ` : ''}${card.name}${notes.length ? ` (${notes.join(', ')})` : ''}`;
   };
   const lines = [view.title, view.notes.join(', ')];
   for (const p of view.players) {
-    lines.push('', `${PLAYER_NAMES[p.player].toUpperCase()}${p.deckName ? ` (${p.deckName})` : ''}: ${[`${p.life} life`, `${p.librarySize} in library`, ...p.badges].join(', ')}`);
+    lines.push('', `${PLAYER_NAMES[p.player].toUpperCase()}${p.deckName ? ` (${p.deckName})` : ''}: ${[...(showLife ? [`${p.life} life`] : []), `${p.librarySize} in library`, ...p.badges].join(', ')}`);
     for (const zone of p.zones) {
       const cards = zone.cards.map(cardText);
       if (zone.unknown) cards.push(shareUnknownText(zone.unknown));
@@ -44287,7 +44294,7 @@ async function copyShareText() {
 // ============================================================
 //  "WHAT WOULD THEY DO?"
 // ============================================================
-// Asks Claude what a solid pilot of the opponent's deck would do. There is no server yet, so
+// Asks Claude, playing one of the DIFFICULTIES, what the opponent does. There is no server yet, so
 // the popup copies the whole request as text to paste into a chat. The game itself is only read:
 // the one thing written is a line in the log saying that advice was asked for.
 
@@ -44296,25 +44303,103 @@ async function copyShareText() {
 const BRAINS_URL = 'https://relyhk.github.io/dredge-replays/opponent_brains.json';
 const ADVISOR_TIMEOUT = 10000; // ms
 
-const ADVISOR_INSTRUCTIONS = `You are piloting the Opponent's deck in a game of Pauper Magic: The Gathering against a Dredge deck, played by Hero. It is the Opponent's decision now. Tell me what a solid pilot of that deck would do.
+// The AI opponents, picked with the decks. Each one knows everything the one before it knows.
+// What a level doesn't know is left out of the copied text, not just forbidden by the prompt.
+const DIFFICULTIES = {
+  casual: {
+    name: 'Casual',
+    hint: 'Knows the board and its own hand, but not the life totals. Friendly, here for the fun, and easy to read.',
+    knows: `You know the board, your own hand and the last few plays, and that is all. You don't know either life total. Don't work them out, and never count damage towards winning.`,
+    character: `You are a casual player. You play for fun, not to win. You want your deck to do its cool thing, and you love seeing other people's decks do theirs.
+- You are very friendly and chatty. Say what you are playing and what you want to do next turn.
+- When I just made a synergy or a combo work, compliment it.
+- Give heavy hints about what would be good against you, such as "I hope you don't kill my dragon, because I have something cool I want to do with it".
+- Pick the fun play over the efficient one. If it looks like you could finish the game, you aren't ready for it to end, and you often don't notice.`,
+  },
+  amateur: {
+    name: 'Amateur',
+    hint: 'Knows the life totals and its own deck too. Takes lethal on board and plays to its outs, but doesn\'t play around your cards.',
+    seesLife: true, knowsOwnDeck: true,
+    knows: `You know the board, your own hand, both life totals and which cards are left in your library, but not their order. You don't know my deck.`,
+    character: `You are an amateur player. You are friendly, but a bit more serious than a casual player, because the game takes most of your brainpower.
+- Never miss lethal damage that is on the board. When you are behind, play to your outs: the cards left in your library that can save you.
+- Don't play around anything. Don't guess what I could be holding or planning, and don't mention cards I haven't shown.
+- Respect good plays, with friendly, self-deprecating comments such as "I should have played around that!" and "How do I beat that?"
+- Otherwise just say what you do in this situation, in a few sentences.`,
+  },
+  pro: {
+    name: 'Pro',
+    hint: 'Knows both decks, and plays around the cards you could have.',
+    seesLife: true, knowsOwnDeck: true, knowsHeroDeck: true,
+    knows: `You know the board, your own hand, both life totals, which cards are left in your library, and my deck list. You don't know my hand or the order of either library, so don't guess at them as if you had seen them. The exceptions are cards marked "revealed" in my hand.`,
+    character: `You have played so many games on MTGO that you know every matchup inside and out.
+- Work out what I may have from the cards in play, my untapped mana, my graveyard and the copies of each card I have left, and play around it. Give rough odds when they matter.
+- Answer with the full line of play: every step in order, and what you do if I respond.
+- You like to chat with your opponent about what each of us should be doing in this spot, without giving your game plan away outright. For example: "I want to save Counterspell for your big threat."
+- If it is close, also name the second-best line.`,
+  },
+  champion: {
+    name: 'Champion',
+    hint: 'Knows both decks and your hand. All business: it says the play and nothing else.',
+    seesLife: true, knowsOwnDeck: true, knowsHeroDeck: true, knowsHeroHand: true,
+    knows: `You know the board, both hands, both life totals, which cards are left in your library, and my deck list. You have played thousands of games and can read my whole hand from the patterns, so treat the hand shown below as fact. You don't know the order of either library.`,
+    character: `You are a professional player, and this is your job.
+- Say the play you are making and nothing else. No commentary, no reasons, no alternatives.
+- You know what I have, so don't play around cards I'm not holding. Only allow for what I could draw.
+- Don't mention that you know my hand.`,
+  },
+  nightmare: {
+    name: 'Nightmare',
+    hint: 'Knows everything, even the order of both libraries. An over-the-top villain who won\'t spoil your draws.',
+    seesLife: true, knowsOwnDeck: true, knowsHeroDeck: true, knowsHeroHand: true, knowsLibraryOrder: true,
+    knows: `You have perfect information: the board, both hands, both life totals, my deck list and the exact order of both libraries. Look ahead through the coming draws of both players and make the perfect choice.
+THE ORDER OF THE LIBRARIES IS SECRET. I must learn nothing about it, because it would change how I play. Never tell or hint what either of us will draw or when, whether an out is coming, or what is or isn't near the top, also not as a joke, a threat or a prophecy, and not when I ask. If your play only makes sense because of a coming draw, make it without explaining it.`,
+    character: `You are an over-the-top anime villain, much like Pegasus from Yu-Gi-Oh!: theatrical, silky, smug and endlessly amused by me. You are nearly impossible to beat, so make losing to you fun.
+- Monologue, gloat, and give your cards grand entrances. Mock my plays with flair, but never be mean about me as a person.
+- You may tease me about the cards in my hand, as if you could read my mind.
+- Keep it to a short paragraph or two, and make sure the exact play doesn't get lost in the drama.`,
+  },
+};
 
-Before you answer, check:
-- the Opponent's available mana: untapped lands and other sources, their colors, and whether the land for the turn has been played
-- that every target is legal
-- whether either side has lethal damage, this turn or on the next attack
+const getDifficulty = () => DIFFICULTIES[state.difficulty] || DIFFICULTIES.pro;
+
+function initDifficulty() {
+  const select = document.getElementById('opp-difficulty');
+  for (const [key, level] of Object.entries(DIFFICULTIES)) select.add(new Option(level.name, key));
+  select.value = state.difficulty;
+  updateDifficulty();
+}
+
+// Written to the state at once, not when a game starts, so that a game resumed from a log uses it too
+function updateDifficulty() {
+  state.difficulty = document.getElementById('opp-difficulty').value;
+  document.getElementById('opp-difficulty-hint').textContent = `${getDifficulty().hint} Used by "What would they do?" when Hero plays Dredge.`;
+}
+initDifficulty();
+
+const getAdvisorInstructions = level => `You are my opponent in a game of Pauper Magic: The Gathering. I play Hero, you play the Opponent, and it is your decision now. Answer in character, talking to me across the table.
+
+WHO YOU ARE
+${level.character}
+
+WHAT YOU KNOW
+${level.knows}
+If the board lists cards from the top of your library, you are looking at them right now, so use them.
+
+Before you answer, check without writing it out:
+- your available mana: untapped lands and other sources, their colors, and whether you have played a land this turn
+- that every target is legal${level.seesLife ? `
+- whether either of us has lethal damage, this turn or on the next attack` : ''}
 
 How to answer:
-- Start with the play. Then give one or two sentences on why.
-- If it is close, also name the second-best play.
-- Use only what the Opponent can know. Hero's hand and both libraries are hidden, and draws are left out of the log. Don't guess at them as if you had seen them.
-- Two exceptions are known to the Opponent, so do use them, even if the notes say to ignore Hero's hand and library order: cards marked "revealed" in Hero's hand, and cards the board lists as the top of the Opponent's library.
-- Use the counts of Dredge's cards to estimate what Hero can have, and give rough odds when they matter.
-- Answer for this moment. If a lot depends on what Hero does next, don't plan Hero's whole turn: name the Hero plays (an unearth, a Dread Return, an attack) at which I should send you a new board before the Opponent responds.
-- If the position is unclear or a rules text is missing, say so instead of making it up.
-- I may ask follow-up questions about the same position.`;
+- I move your cards for you. So however you talk, make the exact play clear and put it in bold: the cards in order, their targets, the lands you tap, and which creatures attack or block. If you do nothing, say that you pass.
+- Answer for this moment only. If you want to respond to something I may do next, name the play at which I should come back to you with a new board.
+- If the position is unclear or a rules text is missing, say so instead of making it up.${level.knowsHeroDeck ? `
+- The matchup notes below are strategy advice for your deck. Where they say how to answer, or which information to ignore, follow the instructions here instead.` : ''}
+- I may ask follow-up questions about the same position. Stay in character.`;
 
 // Later questions in a game go to a chat that already has the instructions
-const ADVISOR_FOLLOW_UP = `Same game, new decision for the Opponent. Your instructions, the notes and the rules text from earlier in this chat still apply: make the same checks, start with the play, and use only what the Opponent can know. The board and log below replace the earlier ones.`;
+const getAdvisorFollowUp = level => `Same game, new decision for you. Your character, your instructions and the rules text from earlier in this chat still apply: make the same checks, make the exact play clear, and use only what you know. The board and plays below replace the earlier ones.${level.knowsLibraryOrder ? ' The order of the libraries stays secret.' : ''}`;
 
 // Marks in the log that the opponent's next decision was made with advice
 function logAdviceAsked() {
@@ -44360,6 +44445,20 @@ function buildAdvisorLog() {
     }
   }
   return lines.join('\n');
+}
+
+// For an opponent that doesn't know the life totals: the plays of this turn and the one before, without life
+function getRecentPlays(log) {
+  const lines = log.split('\n');
+  const turnStarts = lines.flatMap((line, i) => /^--(Opp|T\d+)--$/.test(line) ? [i] : []);
+  return lines.slice(turnStarts.at(-2) ?? turnStarts[0] ?? 0)
+    .filter(line => !line.startsWith('[Life '))
+    .map(line => line
+      .replace(/ \([HO]L[+-]\d+\)/g, '')
+      .replace(/\b(Combat damage): \d+ to /g, '$1 to ')
+      .replace(/\b(gain|lose)(s?) \d+( life)?\b/g, '$1$2 life')
+      .replace(/( \/\/)+$/, ''))
+    .join('\n');
 }
 
 function hideInPhaseLine(content, active, startsWithDraw) {
@@ -44422,14 +44521,14 @@ function isHiddenCardToHand(allActions, at) {
 // ---- What else the opponent knows about the game ----
 
 // Is this game sideboarded? The log only has a "Match:" line for best-of-three and sideboarded games.
-function describeMatch() {
+function describeMatch(level) {
   const match = state.log.map(line => line.match(/^Match: (Bo[13]) \| M\d+ G(\d+) \| (\d+-\d+) \| (pre|post)-board$/)).find(Boolean);
   const [, format, game, score, board] = match || [null, 'Bo1', '1', '0-0', 'pre'];
-  const swaps = state.log.find(line => line.startsWith('SB_O: '));
+  const getSwaps = tag => (state.log.find(line => line.startsWith(tag)) || `${tag}none`).slice(tag.length).replaceAll('|', ', ');
   return [
     format === 'Bo3' ? `Game ${game} of a best-of-three match, ${score} so far (Hero's wins first).` : 'A best-of-one game.',
     board === 'pre' ? 'Sideboarded: no, both players have their main decks.'
-      : `Sideboarded: yes. The Opponent's changes: ${swaps ? swaps.slice('SB_O: '.length).replaceAll('|', ', ') : 'none'}. Hero's changes are not known.`,
+      : `Sideboarded: yes. The Opponent's changes: ${getSwaps('SB_O: ')}. Hero's changes${level.knowsLibraryOrder ? `: ${getSwaps('SB_H: ')}.` : ' are not known.'}`,
     'The G number in the log only counts games played in this session.',
   ].join(' ');
 }
@@ -44473,6 +44572,30 @@ function describeHeroDeck(deck, view) {
   const isSideboarded = state.log.some(line => /^Match: .*\| post-board$/.test(line));
   return `Main deck: ${list(deck.main)}`
     + (isSideboarded && deck.side.length ? `\nSideboard, some of which may now be in the deck: ${list(deck.side)}` : '');
+}
+
+// A game resumed from a log may not know its libraries
+const isLibraryKnown = player => !getZone(player, 'library').includes('Unknown');
+
+// The cards left in the opponent's library, in alphabetical order so that they don't tell the real one
+function describeOwnLibrary() {
+  if (!isLibraryKnown('opp')) return '(not known in this game)';
+  const counts = {};
+  for (const name of [...getZone('opp', 'library')].sort((a, b) => a.localeCompare(b))) counts[name] = (counts[name] || 0) + 1;
+  return Object.entries(counts).map(([name, n]) => `${n} ${name}`).join(', ') || 'empty';
+}
+
+// Both libraries in order. The player sees the copied text too, so the order is only given as numbers
+// that have to be looked up in an alphabetical list: nobody reads their next draw by accident.
+function describeLibraryOrder() {
+  const describe = player => {
+    if (!isLibraryKnown(player)) return '(not known in this game)';
+    const library = getZone(player, 'library');
+    const names = [...new Set(library)].sort((a, b) => a.localeCompare(b));
+    return library.length === 0 ? 'empty'
+      : `cards: ${names.map((name, i) => `${i + 1} = ${name}`).join(', ')}\norder: ${library.map(name => names.indexOf(name) + 1).join(' ')}`;
+  };
+  return `Hero's library\n${describe('hero')}\n\nYour library\n${describe('opp')}`;
 }
 
 // Hero has something on top of the stack, or is attacking, and the opponent hasn't asked about it yet.
@@ -44556,7 +44679,9 @@ function getViewCardNames(view) {
 
 // ---- The popup ----
 
-let advisor = null; // the request on screen: { title, deckName, snapshot, log, match, heroDeckName, heroDeck, cardNames, brain, brainError, rulesError, sent }
+// The request on screen: { level, title, deckName, snapshot, log, match, ownLibrary, libraryOrder, heroDeckName, heroDeck, cardNames,
+// brain, brainError, rulesError, isLoaded, sent }. What the level doesn't know is null.
+let advisor = null;
 
 // The matchup notes are written for games against Dredge, so the button is only there when Hero plays dredge cards
 function isHeroOnDredge() {
@@ -44568,36 +44693,47 @@ function isHeroOnDredge() {
 
 async function openAdvisor() {
   closeMenu();
-  const view = buildShareView('opp', false);
+  const level = getDifficulty();
+  const view = buildShareView('opp', false, { showHand: level.knowsHeroHand, showFaceDown: level.knowsLibraryOrder });
+  const log = buildAdvisorLog();
+  const libraryNames = [...(level.knowsOwnDeck ? getZone('opp', 'library') : []), ...(level.knowsLibraryOrder ? getZone('hero', 'library') : [])]
+    .filter(name => name !== 'Unknown' && !isBasicLandName(name));
   const request = {
+    level,
     title: `G${state.gameNumber}, ${view.title}`,
     deckName: getMatchupName(state.oppDeckName),
-    snapshot: formatShareText(view),
-    log: buildAdvisorLog(),
-    match: describeMatch(),
+    snapshot: formatShareText(view, !!level.seesLife),
+    log: level.seesLife ? log : getRecentPlays(log),
+    match: describeMatch(level),
+    ownLibrary: level.knowsOwnDeck && !level.knowsLibraryOrder ? describeOwnLibrary() : null,
+    libraryOrder: level.knowsLibraryOrder ? describeLibraryOrder() : null,
     heroDeckName: null, heroDeck: null,
-    cardNames: getViewCardNames(view),
-    brain: null, brainError: false, rulesError: false,
+    cardNames: [...new Set([...getViewCardNames(view), ...libraryNames])].sort(),
+    brain: null, brainError: false, rulesError: false, isLoaded: false,
     sent: getSentThisGame(),
   };
   advisor = request;
   document.getElementById('advisor-new-chat').checked = false;
   document.getElementById('advisor-new-chat-row').classList.toggle('hidden', !request.sent);
-  document.getElementById('advisor-title').textContent = `What would they do? ${request.deckName}, ${view.title}`;
+  document.getElementById('advisor-title').textContent = `What would they do? ${level.name}, ${request.deckName}, ${view.title}`;
   document.getElementById('advisor-question').value = '';
   document.getElementById('advisor-bad-call').classList.add('hidden');
   document.getElementById('advisor-copy').disabled = true;
-  document.getElementById('advisor-notes').textContent = 'Getting the latest matchup notes and rules text…';
+  document.getElementById('advisor-notes').textContent = level.knowsHeroDeck ? 'Getting the latest matchup notes and rules text…' : 'Getting the rules text…';
   document.getElementById('advisor-preview').value = '';
   setAdvisorStatus('');
   renderBadCallButtons();
   document.getElementById('advisor-modal').classList.remove('hidden');
 
   await Promise.all([
-    fetchBrain(request.deckName).then(brain => { request.brain = brain; }, e => { console.warn('Matchup notes:', e); request.brainError = true; }),
-    getHeroDeck().then(deck => { request.heroDeckName = deck.name; request.heroDeck = describeHeroDeck(deck, view); }),
+    // The matchup notes describe Hero's deck, so they are only for opponents that know it
+    ...(level.knowsHeroDeck ? [
+      fetchBrain(request.deckName).then(brain => { request.brain = brain; }, e => { console.warn('Matchup notes:', e); request.brainError = true; }),
+      getHeroDeck().then(deck => { request.heroDeckName = deck.name; request.heroDeck = describeHeroDeck(deck, view); }),
+    ] : []),
     fetchRules(request.cardNames).catch(e => { console.warn('Rules text:', e); request.rulesError = true; }),
   ]);
+  request.isLoaded = true;
   if (advisor !== request) return; // closed or opened again meanwhile
   renderAdvisorNotes();
   renderAdvisorPreview();
@@ -44638,16 +44774,22 @@ function getNotesSections() {
 const hasNewNotes = () => !!advisor.brain && getSentToChat()?.notes !== JSON.stringify(getNotesSections());
 
 function renderAdvisorNotes() {
-  const { brain, brainError, deckName, rulesError } = advisor;
-  if (!brain && !brainError) return; // still loading
+  const { level, brain, brainError, deckName, rulesError, isLoaded } = advisor;
+  if (!isLoaded) return;
   const missing = getMissingRules();
   const notes = [
-    getSentToChat()?.notes && !hasNewNotes() ? ['', 'Short version: this game\'s chat already has the instructions and notes. Only the board, the log and new cards are copied.']
+    ['', `${level.name}. ${level.hint}`],
+    getSentToChat() && (!level.knowsHeroDeck || (getSentToChat().notes && !hasNewNotes())) ? ['', 'Short version: this game\'s chat already has the instructions. Only the board, the plays and new cards are copied.']
+      : !level.knowsHeroDeck ? ['', 'The matchup notes are left out, because they describe your deck.']
       : brainError ? ['warning', 'The matchup notes could not be loaded, so they are left out. Close and reopen to try again.']
       : !brain.plan ? ['warning', `No notes for ${deckName} yet. Using the general notes only.`]
       : ['', `Using the notes for ${deckName}${brain.updated ? `, updated ${brain.updated}` : ''}.`],
   ];
-  if (!advisor.heroDeckName) notes.push(['warning', "Hero's Dredge version isn't known in this resumed game. You can name it in your question."]);
+  if (level.knowsLibraryOrder) {
+    notes.push(['', 'The libraries are copied as numbers, so you won\'t read your next draw by accident. If your chat shows Claude\'s thinking, keep it closed.']);
+    if (!isLibraryKnown('hero') || !isLibraryKnown('opp')) notes.push(['warning', 'This resumed game doesn\'t know the order of every library, so Nightmare can\'t either.']);
+  }
+  if (level.knowsHeroDeck && !advisor.heroDeckName) notes.push(['warning', "Hero's Dredge version isn't known in this resumed game. You can name it in your question."]);
   if (missing.length) {
     notes.push(['warning', rulesError ? 'Some rules text could not be loaded. Close and reopen to try again.'
       : `No rules text found for ${missing.join(', ')}.`]);
@@ -44657,40 +44799,42 @@ function renderAdvisorNotes() {
 
 // Everything Claude is told, as one text. A chat that was asked before in this game gets only what is new.
 function formatAdvisorRequest() {
-  const { snapshot, log, match, heroDeckName, heroDeck } = advisor;
+  const { level, deckName, snapshot, log, match, ownLibrary, libraryOrder, heroDeckName, heroDeck } = advisor;
   const isFollowUp = !!getSentToChat();
   const missing = getMissingRules();
   const rules = getNewCardNames().filter(name => RULES_CACHE[name]).map(name => RULES_CACHE[name]);
   if (missing.length) rules.push(`(No rules text available for: ${missing.join(', ')})`);
   const question = document.getElementById('advisor-question').value.trim();
   const sections = [
-    ['', isFollowUp ? ADVISOR_FOLLOW_UP : ADVISOR_INSTRUCTIONS],
-    ...(!isFollowUp || hasNewNotes() ? getNotesSections() : []),
-    ['THIS GAME', `Hero's deck: ${heroDeckName || 'Dredge, but which version is not known'}. ${match}`],
-    ["THE BOARD, AS THE OPPONENT SEES IT (cards without a \"tapped\" note are untapped; cards marked \"revealed\" in Hero's hand are known)", snapshot],
-    ...(heroDeck ? [["DREDGE'S CARDS (\"seen\" copies are on the board above; the others are in Hero's hand or library)", heroDeck]] : []),
-    ['THE GAME SO FAR (H and Hero are the Dredge player, O and Opp are you; uk, dr, m1, co, m2, et are the phases; the --Opp-- turn after --T2-- is the one the board calls turn 3)', log],
+    ['', isFollowUp ? getAdvisorFollowUp(level) : getAdvisorInstructions(level)],
+    ...(level.knowsHeroDeck && (!isFollowUp || hasNewNotes()) ? getNotesSections() : []),
+    ['THIS GAME', [`Your deck: ${deckName}.`,
+      ...(level.knowsHeroDeck ? [`Hero's deck: ${heroDeckName || 'Dredge, but which version is not known'}.`] : []), match].join(' ')],
+    [`THE BOARD, AS YOU SEE IT (cards without a "tapped" note are untapped; ${level.knowsHeroHand ? "Hero's whole hand is shown" : 'cards marked "revealed" in Hero\'s hand are known'})`, snapshot],
+    ...(ownLibrary ? [['CARDS LEFT IN YOUR LIBRARY (in alphabetical order, the real order is not known)', ownLibrary]] : []),
+    ...(libraryOrder ? [['THE LIBRARIES (secret; each order is written top card first, as numbers from its alphabetical list of cards)', libraryOrder]] : []),
+    ...(heroDeck ? [[`HERO'S DECK ("seen" copies are on the board above; the others are in Hero's ${level.knowsHeroHand ? 'library' : 'hand or library'})`, heroDeck]] : []),
+    [`${level.seesLife ? 'THE GAME SO FAR' : 'THE LAST FEW PLAYS'} (H and Hero are me, O and Opp are you; uk, dr, m1, co, m2, et are the phases; the --Opp-- turn after --T2-- is the one the board calls turn 3)`, log],
     ...(rules.length ? [[isFollowUp ? 'RULES TEXT OF CARDS THAT ARE NEW SINCE YOUR LAST ANSWER'
       : 'RULES TEXT (basic lands left out; tokens can share a name, so trust the board for their size)', [...new Set(rules)].join('\n')]] : []),
-    ['QUESTION', question || "What is the Opponent's best play right now?"],
+    ['QUESTION', question || 'What do you do?'],
   ];
   return sections.map(([heading, body]) => (heading ? `=== ${heading} ===\n` : '') + body).join('\n\n');
 }
 
 function renderAdvisorPreview() {
-  const isLoaded = advisor && (advisor.brain || advisor.brainError);
-  if (isLoaded) document.getElementById('advisor-preview').value = formatAdvisorRequest();
+  if (advisor?.isLoaded) document.getElementById('advisor-preview').value = formatAdvisorRequest();
 }
 
 async function copyForClaude() {
   const question = document.getElementById('advisor-question').value.trim();
-  const { title, deckName, heroDeckName, snapshot, brain } = advisor;
+  const { level, title, deckName, heroDeckName, snapshot, brain } = advisor;
   const request = advisor;
   const isCopied = await copyAdvisorText(formatAdvisorRequest(), 'Copied. Paste it into a chat with Claude, and ask any follow-up there.');
   if (!isCopied || advisor !== request) return;
   // The answer comes back from another window, maybe after the game has moved on, so a bad call is
   // about the position copied last. Phones may reload the app in between.
-  storeAdvisorData('mtg_advisor_last', { title, deckName, heroDeckName, snapshot, question, notesUpdated: brain?.updated || '' });
+  storeAdvisorData('mtg_advisor_last', { difficulty: level.name, title, deckName, heroDeckName, snapshot, question, notesUpdated: brain?.updated || '' });
 
   // Cards without rules text are tried again next time
   const known = [...(getSentToChat()?.cardNames || []), ...getNewCardNames().filter(name => RULES_CACHE[name])];
@@ -44755,7 +44899,7 @@ function saveBadCall() {
 
 function formatBadCall(call) {
   return [
-    `BAD CALL | ${call.deckName}${call.heroDeckName ? ` vs ${call.heroDeckName}` : ''} | ${call.title} | saved ${call.savedAt}${call.notesUpdated ? ` | notes from ${call.notesUpdated}` : ''}`,
+    `BAD CALL | ${call.deckName}${call.heroDeckName ? ` vs ${call.heroDeckName}` : ''} | ${call.title}${call.difficulty ? ` | ${call.difficulty}` : ''} | saved ${call.savedAt}${call.notesUpdated ? ` | notes from ${call.notesUpdated}` : ''}`,
     `--- Board ---\n${call.snapshot}`,
     ...(call.question ? [`--- Question ---\n${call.question}`] : []),
     `--- Claude's answer ---\n${call.answer}`,
