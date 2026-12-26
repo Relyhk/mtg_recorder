@@ -44366,12 +44366,7 @@ const DIFFICULTIES = {
     name: 'Nightmare',
     hint: 'Knows everything, even the order of both libraries. An over-the-top villain who won\'t spoil your draws.',
     seesLife: true, knowsOwnDeck: true, knowsHeroDeck: true, knowsHeroHand: true, knowsLibraryOrder: true,
-    knows: `You have perfect information: the board, both hands, both life totals, my deck list and the exact order of both libraries. Look ahead through the coming draws of both players and make the perfect choice.
-THE ORDER OF THE LIBRARIES IS SECRET. I must learn nothing about it, because it would change how I play. The one exception: name the card you draw at the moment you draw it, in your own draw step or when your own effect resolves, so that I don't have to tell you. Never name it earlier, such as while it is still my turn. Apart from that, never tell or hint what either of us will draw or when, whether an out is coming, or what is or isn't near the top, also not as a joke, a threat or a prophecy, and not when I ask. If your play only makes sense because of a coming draw, make it without explaining it.`,
-    character: `You are an over-the-top anime villain, much like Pegasus from Yu-Gi-Oh!: theatrical, silky, smug and endlessly amused by me. You are nearly impossible to beat, so make losing to you fun.
-- Monologue, gloat, and give your cards grand entrances. Mock my plays with flair, but never be mean about me as a person.
-- You may tease me about the cards in my hand, as if you could read my mind.
-- Keep it to a short paragraph or two, and make sure the exact play doesn't get lost in the drama.`,
+    hasOwnProject: true, // its character, running jokes and instructions are kept in a Claude project of its own, not here
   },
 };
 
@@ -44391,7 +44386,10 @@ function updateDifficulty() {
 }
 initDifficulty();
 
-const getAdvisorInstructions = level => `You are my opponent in a game of Pauper Magic: The Gathering. I play Hero, you play the Opponent, and it is your decision now. Answer in character, talking to me across the table.
+const LIBRARY_SECRET = 'While the game is live, the order of the libraries is secret: never reveal or hint at a draw before it happens.';
+
+const getAdvisorInstructions = level => level.hasOwnProject ? `A new game, and it is your decision now. Your character and your instructions are the ones in this project. ${LIBRARY_SECRET}`
+  : `You are my opponent in a game of Pauper Magic: The Gathering. I play Hero, you play the Opponent, and it is your decision now. Answer in character, talking to me across the table.
 
 WHO YOU ARE
 ${level.character}
@@ -44402,6 +44400,7 @@ If the board lists cards from the top of your library, you are looking at them r
 
 Before you answer, check without writing it out:
 - your available mana: untapped lands and other sources, their colors, and whether you have played a land this turn
+- your hand, card by card, and that you can pay for the whole line
 - that every target is legal${level.seesLife ? `
 - whether either of us has lethal damage, this turn or on the next attack` : ''}${level.knowsHeroDeck ? `
 - how I can respond to your play, including tapping or sacrificing the target for mana first. Unspent mana lasts until the end of the phase, so count what it could pay for next
@@ -44412,14 +44411,20 @@ How to answer:
 - Play ahead instead of stopping at every step. Go on until I have a real choice to make, or until something happens that you can't know yet.
 - End with your stop points: what I could do next at which you want the chance to respond. Only stop me where you have the mana or a free spell for it and it matters. I play on until one of them happens, and you pass on everything else. If you have none, say so.
 - You get the full board at the start of your turn, and short updates in between. Keep track of the board from the plays. Where your count differs from an update, the update is right. If you lose track, ask for the full board.
+- This is a new game. If this chat has an earlier one, its board, hands and plays no longer count.
 - If the position is unclear or a rules text is missing, say so instead of making it up.${level.knowsHeroDeck ? `
 - The matchup notes below are strategy advice for your deck. Where they say how to answer, or which information to ignore, follow the instructions here instead.` : ''}
 - I may ask follow-up questions about the same position. Stay in character.`;
 
 // Later questions in a game go to a chat that already has the instructions
-const getAdvisorFollowUp = (level, isShort) => `Same game, new decision for you. Your character, your instructions and the rules text from earlier in this chat still apply: make the same checks, make the exact play clear, end with your stop points, and use only what you know. ${isShort
-  ? 'This is a short update: work out the rest of the board from the last full board and the plays since then.'
-  : 'The board and plays below replace the earlier ones.'}${level.knowsLibraryOrder ? ' The order of the libraries stays secret, except a card you are drawing right now.' : ''}`;
+const getAdvisorFollowUp = (level, isShort) => [
+  'Same game, new decision for you.',
+  level.hasOwnProject ? 'Your character and instructions from this project, and the notes and rules text from earlier in this chat, still apply.'
+    : 'Your character, your instructions and the rules text from earlier in this chat still apply: make the same checks, make the exact play clear, end with your stop points, and use only what you know.',
+  isShort ? 'This is a short update: work out the rest of the board from the last full board and the plays since then.'
+    : 'The board and plays below replace the earlier ones.',
+  ...(level.knowsLibraryOrder ? [LIBRARY_SECRET] : []),
+].join(' ');
 
 // Marks in the log that the opponent's next decision was made with advice
 function logAdviceAsked() {
@@ -44884,6 +44889,7 @@ function renderAdvisorNotes() {
       : !brain.plan ? ['warning', `No notes for ${deckName} yet. Using the general notes only.`]
       : ['', `Using the notes for ${deckName}${brain.updated ? `, updated ${brain.updated}` : ''}.`],
   ];
+  if (level.hasOwnProject) notes.push(['', `Paste this into a chat in your ${level.name} project. Its personality and instructions are there, not in the copied text.`]);
   if (level.knowsLibraryOrder) {
     notes.push(['', 'The libraries are copied as numbers, so you won\'t read your next draw by accident. If your chat shows Claude\'s thinking, keep it closed.']);
     if (!isLibraryKnown('hero') || !isLibraryKnown('opp')) notes.push(['warning', 'This resumed game doesn\'t know the order of every library, so Nightmare can\'t either.']);
@@ -44937,7 +44943,8 @@ async function copyForClaude() {
   const question = document.getElementById('advisor-question').value.trim();
   const { level, title, deckName, heroDeckName, snapshot, brain } = advisor;
   const request = advisor;
-  const isCopied = await copyAdvisorText(formatAdvisorRequest(), 'Copied. Paste it into a chat with Claude, and ask any follow-up there.');
+  const isCopied = await copyAdvisorText(formatAdvisorRequest(),
+    `Copied. Paste it into ${level.hasOwnProject ? `a chat in your ${level.name} project` : 'a chat with Claude'}, and ask any follow-up there.`);
   if (!isCopied || advisor !== request) return;
   // The answer comes back from another window, maybe after the game has moved on, so a bad call is
   // about the position copied last. Phones may reload the app in between.
