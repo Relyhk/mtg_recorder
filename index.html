@@ -904,6 +904,10 @@ body.targeting-active .combat-attacker { cursor: crosshair; outline: 1px dashed 
 body.targeting-attacker .card, body.targeting-attacker .stack-item { outline: none; }
 body.targeting-attacker .card.attacking, body.targeting-attacker .combat-attacker { opacity: 1; outline: 2px solid #ffd23f; outline-offset: 1px; }
 body.targeting-attacker .targeting-banner .target-other { display: none; }
+/* Discarding at end of turn: only that player's hand stands out */
+body.targeting-hand .card, body.targeting-hand .stack-item, body.targeting-hand .combat-attacker { outline: none; }
+body.targeting-hand .card.hand-choice { outline: 2px solid #ffd23f; outline-offset: 1px; }
+body.targeting-hand .targeting-banner .target-other { display: none; }
 
 /* Modal */
 .modal-overlay {
@@ -35484,6 +35488,7 @@ let state = {
   attackers: [],
   blockerAssignments: [],
   combatDamageDealt: false, // this combat's damage is done, but it is still combat
+  drewFromEmpty: { hero: false, opp: false }, // tried to draw with no cards in library, which loses the game
 
   // Who last logged an action on the current phase line (null = phase just started)
   lastLogPlayer: null,
@@ -35945,7 +35950,9 @@ function undoGameResult() {
   sessionLog = beforeLastResult.sessionLog;
   beforeLastResult = null;
   showScreen('game');
-  renderGame();
+  renderGame({ settle: false });
+  // Lost by the rules: that would end the game again, so take back the action that did it too
+  if (getLosers().length > 0) undoAction();
 }
 
 // ============================================================
@@ -36220,7 +36227,10 @@ function auditBattlefield() {
 // ============================================================
 //  RENDERING
 // ============================================================
-function renderGame() {
+// Every action ends here, so this is also where state-based actions are checked. settle: false
+// only draws, for going back to an earlier position.
+function renderGame({ settle = true } = {}) {
+  if (settle) checkStateBasedActions();
   renderAdvisorButton();
   const heroLands     = state.heroBattlefield.filter(c => c.subzone === 'land');
   const heroCreatures = state.heroBattlefield.filter(c => c.subzone === 'creature');
@@ -36528,6 +36538,7 @@ let battlefieldAttachedIds = new Set(); // ids of cards that are attached to som
 // opts.accept(ref) returns null if the target is fine, or a short reason it isn't (picker stays open).
 // opts.onCancel runs if the picker is cancelled; opts.keepAnnotation carries typed text over.
 // opts.attackersOnly highlights the attackers and hides the Hero, Opp and No Target buttons.
+// opts.handOf does the same for the cards in that player's hand.
 function enterTargetingMode(label, callback, showAnnotation = false, opts = {}) {
   if (targetingMode) cancelTargeting();
   targetingMode = { callback, label, accept: opts.accept, onCancel: opts.onCancel };
@@ -36538,13 +36549,17 @@ function enterTargetingMode(label, callback, showAnnotation = false, opts = {}) 
   document.getElementById('targeting-banner').classList.remove('hidden');
   document.body.classList.add('targeting-active');
   document.body.classList.toggle('targeting-attacker', !!opts.attackersOnly);
+  document.body.classList.toggle('targeting-hand', !!opts.handOf);
+  if (opts.handOf) {
+    for (const el of document.querySelectorAll(`#${opts.handOf}-hand-zone .card[data-zone="hand"]`)) el.classList.add('hand-choice');
+  }
 }
 
 function exitTargetingMode() {
   targetingMode = null;
   if (triggerTargetQueue.length) setTimeout(startNextTriggerTargets, 0); // may have waited for this picker
   document.getElementById('targeting-banner').classList.add('hidden');
-  document.body.classList.remove('targeting-active', 'targeting-attacker');
+  document.body.classList.remove('targeting-active', 'targeting-attacker', 'targeting-hand');
 }
 
 function getTargetingAnnotation() {
@@ -38534,7 +38549,27 @@ const targetIsPermanentThat = (what, pred) => (ref, player) => {
 const isLandCard = card => card.subzone === 'land' || (!card.morphed && getCardType(card.name) === 'Land');
 const isArtifactOrEnchantment = card => faceUpArtifact(card) || faceUpEnchantment(card);
 const isForest = card => !card.morphed && FOREST_LANDS.has(card.name);
-const LEGENDARY_CREATURES = new Set(['Leonardo, Big Brother', 'Page, Loose Leaf']); // in decks/
+// Every Pauper-legal legendary permanent (Scryfall, Dec 2026)
+const LEGENDARY_PERMANENTS = new Set([
+  "Ant-Man, Scott Lang", "April O'Neil, Kunoichi Trainee", "Barktooth Warbeard", "Bebop, Warthog Warrior",
+  "Beetle, Legacy Criminal", "Beorn, Reluctant Host", "Bilbo Baggins, Burglar", "Black Tom Cassidy",
+  "Black Widow, Natasha Romanoff", "Boomerang, Blade Flinger", "Bushmaster, Coiled Henchman", "Candlekeep Sage",
+  "Chandler", "Chase Stein, Runaway", "Doc Ock, Sinister Scientist", "Donatello, Turtle Techie",
+  "Dori, Bearer of Friends", "Flaming Fist", "Gandalf, Wandering Wizard", "Gollum, Silent Slinker",
+  "Happy Hogan, Dauntless Driver", "Jedit Ojanen", "Jennika, Bad Apple Big Sister", "Jerrard of the Closed Fist",
+  "Joven", "Lady Orca", "Leonardo, Big Brother", "Lunatic Pandora", "MACH-1, Swooping Scoundrel", "Master Chef",
+  "Michelangelo, Game Master", "Mockingbird, Bobbi Morse", "Molly Hayes, Runaway", "Nori, Teller of Tales",
+  "Ori, Keeper of Songs", "Oroku Saki, Shredder Rising", "Page, Loose Leaf", "Quicksilver, Pietro Maximoff",
+  "Ramirez DePietro", "Raphael, Tough Turtle", "Rocksteady, Crash Courser", "Scion of Halaster",
+  "Sir Shandlar of Eberyn", "Sivitri Scarzam", "Skoa, Embermage", "Smaug, the Great Calamity",
+  "Songbird, Sonic Screamer", "Spider-Gwen, Free Spirit", "Spider-Man, Brooklyn Visionary",
+  "Spider-Man, Hometown Hero", "Spider-Man, Web-Slinger", "Spider-Rex, Daring Dino", "Starling, Aerial Ally",
+  "Stegron the Dinosaur Man", "Stockman, Mad Fly-entist", "Swarm, Being of Bees", "Tavern Brawler",
+  "The Fabulous Frog-Man", "The Howling Commandos", "The Lady of the Mountain", "Tobias Andrion", "Torsten Von Ursus",
+  "Venom, Evil Unleashed", "Winter Soldier, Bucky Barnes", "Wolfsbane, Highland Hero", "Zog, Triceraton Castaway",
+  "Óin the Brave",
+]);
+const isLegendary = card => !card.morphed && LEGENDARY_PERMANENTS.has(normalizeCardName(card.name));
 
 const isCutDownSize = card => { const pt = getEffectivePT(card); return !pt || pt.p + pt.t <= 5; };
 
@@ -38557,7 +38592,7 @@ const TARGET_RULES = {
   artifactOrCreature: targetIsPermanentThat('an artifact or creature', c => faceUpArtifact(c) || isCreatureCard(c)),
   land: targetIsPermanentThat('a land', c => isLandCard(c)),
   nonlegendaryCreature: targetIsPermanentThat('a nonlegendary creature',
-    c => isCreatureCard(c) && (c.morphed || !LEGENDARY_CREATURES.has(c.name))),
+    c => isCreatureCard(c) && !isLegendary(c)),
   nonblackCreature: targetIsPermanentThat('a nonblack creature', c => isCreatureCard(c) && (c.morphed || isNotColor(c.name, 'B'))),
   smallCreature: targetIsPermanentThat('a creature with total power and toughness 5 or less', c => isCreatureCard(c) && isCutDownSize(c)),
   attackingCreature: targetIsPermanentThat('an attacking creature', c => state.attackers.some(a => a.cardId === c.id)),
@@ -38670,8 +38705,8 @@ function exilePermanent(card, player) {
   moveCard(card, player, 'battlefield', player, 'exile');
 }
 
-// Ask about the affected creatures ([{ card, player, name }]) that now have lethal damage or
-// no toughness left, or were hit by deathtouch, and remove the ones that die. Creatures of unknown toughness are always asked about.
+// Remove the affected creatures ([{ card, player, name }]) that die. No toughness left: they just die. Lethal
+// damage, deathtouch or an unknown toughness: ask first, and leave the ones you keep alone (see isSpared).
 function settleDeaths(sourceName, affected, opts = {}) {
   const lethal = affected.map(d => {
     const pt = getEffectivePT(d.card);
@@ -38684,14 +38719,15 @@ function settleDeaths(sourceName, affected, opts = {}) {
   });
   if (lethal.length === 0) return;
 
+  const asked = lethal.filter(d => d.toughness === null || d.toughness > 0 || !hasPrintedToughness(d.card));
   const verb = opts.exile ? 'Exile' : 'Destroy';
   const describe = d => `${d.name} (${playerLabel(d.player)}): ${d.card.damage ? `${d.card.damage} damage${d.deathtouch ? ' (deathtouch)' : ''}, ` : ''}toughness ${d.toughness === null ? 'unknown' : d.toughness}`;
-  let dying = [];
-  if (confirm(`${sourceName}\n${lethal.map(describe).join('\n')}\n\n${verb}${lethal.length > 1 ? ' all of them' : ''}?`)) {
-    dying = lethal;
-  } else if (lethal.length > 1) {
-    dying = lethal.filter(d => confirm(`${describe(d)}\n\n${verb}?`));
+  let spared = [];
+  if (asked.length > 0 && !confirm(`${sourceName}\n${asked.map(describe).join('\n')}\n\n${verb}${asked.length > 1 ? ' all of them' : ''}?`)) {
+    spared = asked.length > 1 ? asked.filter(d => !confirm(`${describe(d)}\n\n${verb}?`)) : asked;
   }
+  for (const d of spared) spareCreature(d.card);
+  const dying = lethal.filter(d => !spared.includes(d));
   if (dying.length > 0) finishResolvingCard(); // they die after the spell has finished resolving
   for (const d of orderDeaths(dying)) {
     if (!getBattlefield(d.player).includes(d.card)) continue;
@@ -38701,6 +38737,113 @@ function settleDeaths(sourceName, affected, opts = {}) {
       moveCard(d.card, d.player, 'battlefield', d.player, 'graveyard');
     } else destroyPermanent(d.card, d.player);
   }
+}
+
+// ============================================================
+//  STATE-BASED ACTIONS
+// ============================================================
+// Checked after every action, from renderGame, and between the phases Next Turn skips through. They belong
+// to that action's undo step. Auras and tokens that leave play are handled in moveCard. An Aura put into
+// play by hand stays, because it is attached by hand too.
+
+// You chose to keep a creature with lethal damage (a pump or prevention done by hand). It isn't asked
+// about again until its damage or toughness changes.
+const spareKey = card => { const pt = getEffectivePT(card); return `${card.damage || 0}/${pt ? pt.t : '?'}`; };
+const spareCreature = card => { card.spared = spareKey(card); };
+const isSpared = card => card.spared === spareKey(card);
+
+// False for 0/0 and */* creatures: their size comes from counters or rules text that may be added by hand
+function hasPrintedToughness(card) {
+  if (card.morphed) return true;
+  const base = card.basePT || getBaseCreaturePT(card.name);
+  return !!base && base.t > 0;
+}
+
+function checkStateBasedActions() {
+  if (!state.gameStarted || isGameOver()) return;
+  for (const p of ['hero', 'opp']) {
+    for (const card of getBattlefield(p)) cancelOpposingCounters(card, p);
+    applyLegendRule(p);
+  }
+  for (;;) {
+    const dying = hitEachCreature(0, c => {
+      const pt = getEffectivePT(c);
+      if (!pt || isSpared(c)) return false;
+      return pt.t <= 0 || (c.damage >= pt.t && !isIndestructible(c));
+    }).map(({ target }) => ({ card: getTargetCard(target), player: target.player, name: target.name }));
+    if (dying.length === 0) break;
+    settleDeaths('State-based actions', dying);
+  }
+  if (getLosers().length > 0) scheduleGameEnd();
+}
+
+// +1/+1 and -1/-1 counters on the same permanent remove each other in pairs
+function cancelOpposingCounters(card, player) {
+  const counters = card.counters || {};
+  const n = Math.min(counters['+1/+1'] || 0, counters['-1/-1'] || 0);
+  if (n <= 0) return;
+  for (const type of ['+1/+1', '-1/-1']) {
+    const left = counters[type] -= n;
+    if (left === 0) delete counters[type];
+    logAction(`${card.name} -${n} ${type} (${left || 'none'} remaining)`, player);
+  }
+}
+
+// A player with several legendary permanents of the same name keeps one
+function applyLegendRule(player) {
+  const legends = getBattlefield(player).filter(isLegendary);
+  for (const name of new Set(legends.map(c => normalizeCardName(c.name)))) {
+    const copies = legends.filter(c => normalizeCardName(c.name) === name).reverse(); // newest first
+    if (copies.length < 2) continue;
+    const labels = copies.map(describePermanent);
+    let keep = copies[0];
+    if (new Set(labels).size > 1) {
+      const answer = prompt(`Legend rule: ${playerLabel(player)} keeps one ${name}. Which one?\n${labels.map((l, i) => `${i + 1}. ${l}`).join('\n')}`, '1');
+      keep = copies[parseInt(answer, 10) - 1] || keep;
+    }
+    for (const card of copies.filter(c => c !== keep)) {
+      logAction(`${card.name} dies`, player); // not destruction, so nothing replaces it
+      moveCard(card, player, 'battlefield', player, 'graveyard');
+    }
+  }
+}
+
+// What tells two copies of a permanent apart: "3/3, tapped, 2 damage, 1 +1/+1, with Rancor"
+function describePermanent(card) {
+  const pt = getEffectivePT(card);
+  const attached = ['hero', 'opp'].flatMap(getBattlefield).filter(c => c.attachedTo === card.id).map(c => c.name);
+  return [
+    pt ? `${pt.p}/${pt.t}` : card.name,
+    card.tapped ? 'tapped' : 'untapped',
+    card.controlledSince === turnIndex() ? 'new this turn' : '',
+    card.damage ? `${card.damage} damage` : '',
+    ...Object.entries(card.counters || {}).filter(([, n]) => n > 0).map(([type, n]) => `${n} ${type}`),
+    attached.length ? `with ${attached.join(' and ')}` : '',
+  ].filter(Boolean).join(', ');
+}
+
+const isGameOver = () => state.log.some(l => l.startsWith('====='));
+
+// Players who have lost: 0 or less life, or a draw from an empty library
+function getLosers() {
+  if (!state.gameStarted || isGameOver()) return [];
+  return ['hero', 'opp'].filter(p => state[p + 'Life'] <= 0 || state.drewFromEmpty[p]);
+}
+
+// The game ends once the action that decided it has finished and the board shows it
+let gameEndTimer = null;
+function scheduleGameEnd() {
+  if (gameEndTimer) return;
+  gameEndTimer = setTimeout(() => {
+    gameEndTimer = null;
+    const losers = getLosers(); // may have been undone in the meantime
+    if (losers.length === 0) return;
+    const why = losers.map(p => state[p + 'Life'] <= 0
+      ? `${playerLabel(p)} is at ${state[p + 'Life']} life.` : `${playerLabel(p)} drew from an empty library.`).join(' ');
+    const winner = losers.length === 2 ? null : opponentOf(losers[0]);
+    finishGame(winner, makeEndLine(winner && losers[0]),
+      `${why} ${winner ? `${playerLabel(winner)} wins.` : 'The game is a draw.'}`);
+  }, 50);
 }
 
 // -n/-n until end of turn to every target, then check for deaths
@@ -40233,7 +40376,6 @@ function onNewTurn() {
   state.spellsThisTurn = 0;
   state.firstDayOfClass = { hero: 0, opp: 0 };
   for (const p of ['hero', 'opp']) {
-    for (const c of getBattlefield(p)) { delete c.tempPT; delete c.tempKeywords; delete c.noCombatDamage; }
     for (const c of getZone(p, 'exile')) {
       if (c.playableUntil !== undefined && c.playableUntil < turnIndex()) {
         c.castableFrom = null;
@@ -41162,6 +41304,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   if (fromZone === 'graveyard') clearUnearth(card);
   card.zc = (card.zc || 0) + 1; // a card that changed zones is no longer the same target
   card.damage = 0;
+  delete card.spared;
   card.tapped = false;
   card.castableFrom = null;  // Clear castable flag on zone change
   if (toZone !== 'battlefield') card.castMode = null;
@@ -41756,7 +41899,7 @@ function exileToBattlefield(card, player, subzone) {
 
 function drawCard(player) {
   const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
-  if (lib.length === 0) return null;
+  if (lib.length === 0) { state.drewFromEmpty[player] = true; return null; }
   const name = lib.shift();
   const card = makeCard(name);
   const hand = player === 'hero' ? state.heroHand : state.oppHand;
@@ -41773,22 +41916,62 @@ function drawCard(player) {
 // ============================================================
 //  PRIORITY & PHASE MANAGEMENT
 // ============================================================
+const MAX_HAND_SIZE = 7;
+const NO_MAX_HAND_SIZE = new Set(['Decanter of Endless Water', 'Library of Leng', 'Reliquary Tower', 'Spellbook', 'Thought Vessel']);
+
+// Cards the active player has to discard before the turn can end
+function getCleanupDiscardCount() {
+  const player = state.activePlayer;
+  if (state.phase !== 'et' || isGameOver() || getBattlefield(player).some(c => !c.morphed && NO_MAX_HAND_SIZE.has(c.name))) return 0;
+  return Math.max(0, getZone(player, 'hand').length - MAX_HAND_SIZE);
+}
+
+// Click the cards to discard, then the turn ends. Cancel stays in the end step.
+function chooseCleanupDiscards(picked = []) {
+  const player = state.activePlayer;
+  const hand = getZone(player, 'hand');
+  const left = getCleanupDiscardCount() - picked.length;
+  if (left <= 0) { finishCleanup(player, picked); return; }
+  if (picked.length === 0) switchMobilePlayer(player); // phones show one player at a time
+  const names = picked.map(id => hand.find(c => c.id === id).name);
+  enterTargetingMode(`${playerLabel(player)} has ${hand.length} cards: click ${left}${names.length ? ' more' : ''} to discard`
+    + (names.length ? ` (discarding ${names.join(', ')})` : ''),
+  (name, ref) => chooseCleanupDiscards([...picked, ref.cardId]), false, {
+    handOf: player,
+    accept: ref => ref.player !== player || ref.zone !== 'hand' ? `pick a card in ${playerLabel(player)}'s hand`
+      : picked.includes(ref.cardId) ? 'already chosen' : null,
+  });
+}
+
+function finishCleanup(player, picked) {
+  saveSnapshot();
+  const cards = getZone(player, 'hand').filter(c => picked.includes(c.id));
+  for (const card of orderForGraveyard(player, cards)) discardToGY(card, player);
+  // Something triggered or was cast with madness: resolve it first, then pass the turn again
+  if (madnessQueue.length > 0 || state.stack.length > 0) { renderGame(); return; }
+  advancePhase();
+}
+
 function nextPhase() {
+  if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
   saveSnapshot();
   advancePhase();
 }
 
 function nextTurn() {
+  if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
   saveSnapshot();
   const startTurn = state.turn;
   const startPlayer = state.activePlayer;
   // Advance phases until we land on UK of the next active player/turn, or until something
-  // triggers: it has to be resolved in the phase it happened in
+  // triggers: it has to be resolved in the phase it happened in. Also stop to discard or when someone lost.
   do {
     advancePhase(false);
-  } while (state.stack.length === 0
+    checkStateBasedActions();
+  } while (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() === 0
     && (state.phaseIndex !== 0 || (state.turn === startTurn && state.activePlayer === startPlayer)));
   renderGame();
+  if (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() > 0) chooseCleanupDiscards();
 }
 
 document.addEventListener('keydown', function(e) {
@@ -42041,6 +42224,8 @@ function dealCombatDamage() {
           destroyPermanent(d.card, d.player, true);
         }
       }
+    } else {
+      for (const d of deaths) spareCreature(d.card);
     }
   }
 
@@ -42062,7 +42247,15 @@ function advancePhase(doRender = true) {
   if (state.phaseIndex >= PHASES.length) {
     // End of turn — switch active player
     state.phaseIndex = 0;
-    for (const c of [...state.heroBattlefield, ...state.oppBattlefield]) c.damage = 0;
+    // Damage and "until end of turn" effects end together, while it is still this turn
+    for (const c of [...state.heroBattlefield, ...state.oppBattlefield]) {
+      c.damage = 0;
+      delete c.spared;
+      delete c.tempPT;
+      delete c.tempKeywords;
+      delete c.noCombatDamage;
+    }
+    checkStateBasedActions();
 
     // Life checkpoint at end of turn
     addLogLine(`[Life H ${state.heroLife} / O ${state.oppLife}]`);
@@ -42852,8 +43045,6 @@ let libModalPlayer = null;
 let libModalOrdered = false;
 
 function manualDraw(player) {
-  const lib = player === 'hero' ? state.heroLibrary : state.oppLibrary;
-  if (lib.length === 0) return;
   saveSnapshot();
   // Offer dredge choice if applicable
   if (getDredgeOptions(player).length > 0 && promptDredge(player)) {
@@ -42861,7 +43052,7 @@ function manualDraw(player) {
     return;
   }
   const card = drawCard(player);
-  logAction(`draw ${card.name}`, player);
+  if (card) logAction(`draw ${card.name}`, player);
   renderGame();
 }
 
@@ -43436,12 +43627,13 @@ function addCustomAction() {
 //  UNDO
 // ============================================================
 function undoAction() {
+  if (beforeLastResult && isGameOver()) { undoGameResult(); return; }
   if (snapshots.length === 0) return;
   exitTargetingMode(); // the picker refers to the state being undone
   madnessQueue = [];
   triggerTargetQueue = [];
   Object.assign(state, snapshots.pop());
-  renderGame();
+  renderGame({ settle: false });
 }
 
 function repeatLastAction() {
@@ -43455,17 +43647,13 @@ function endGame() {
   const result = prompt('Game result?\n1 = Hero wins (Opp concedes)\n2 = Hero loses (Hero concedes)\n3 = Custom');
   if (!result) return;
 
-  const beforeResult = {
-    state: JSON.parse(JSON.stringify(state)), snapshots, sessionLog: [...sessionLog],
-  };
   let winner = null;
   let endLine = '';
-  const endTurn = state.activePlayer === 'opp' ? state.turn + 1 : state.turn;
   if (result === '1') {
-    endLine = `End: Opp concedes T${endTurn}.`;
+    endLine = makeEndLine('opp');
     winner = 'hero';
   } else if (result === '2') {
-    endLine = `End: Hero concedes T${endTurn}.`;
+    endLine = makeEndLine('hero');
     winner = 'opp';
   } else {
     const custom = prompt('Enter End line:');
@@ -43475,6 +43663,25 @@ function endGame() {
       winner = { 1: 'hero', 2: 'opp' }[who] || null;
     }
   }
+  finishGame(winner, endLine);
+}
+
+// Written however the game was lost. No loser: both players lost at once.
+function makeEndLine(loser) {
+  const turn = state.activePlayer === 'opp' ? state.turn + 1 : state.turn;
+  const endLine = loser ? `End: ${playerLabel(loser)} concedes T${turn}.` : `End: Draw T${turn}.`;
+  return endLine;
+}
+
+// Close the log of a finished game. winner is 'hero', 'opp' or null. reason: shown with the first
+// question when the game ended by itself.
+function finishGame(winner, endLine, reason = '') {
+  exitTargetingMode();
+  madnessQueue = [];
+  triggerTargetQueue = [];
+  beforeLastResult = {
+    state: JSON.parse(JSON.stringify(state)), snapshots, sessionLog: [...sessionLog],
+  };
   // Update header W/L
   if (winner) state.log[0] = state.log[0].replace('W/L', winner === 'hero' ? 'W' : 'L');
 
@@ -43505,7 +43712,7 @@ function endGame() {
   if (rated.bad.length) autoGrades.push(...rated.bad.map(n => `${n} - Bad`));
   const gradesDefault = autoGrades.join(', ');
 
-  const grades = prompt('Grades? (e.g., "Visara - Good, Keg - Very Good")\nLeave blank to skip.', gradesDefault);
+  const grades = prompt((reason ? `${reason}\n\n` : '') + 'Grades? (e.g., "Visara - Good, Keg - Very Good")\nLeave blank to skip.', gradesDefault);
   if (grades) addLogLine(`Grades: ${grades}`);
 
   // Pre-fill Problems
@@ -43523,7 +43730,6 @@ function endGame() {
   sessionLog.push('');  // blank line between games
 
   if (state.match.format === 'bo3' || state.match.sideboarded) {
-    beforeLastResult = beforeResult;
     advanceMatch(winner);
   } else {
     renderGame();
@@ -43630,6 +43836,7 @@ function resetGameState() {
     spellsThisTurn: 0, firstDayOfClass: { hero: 0, opp: 0 }, skipCombat: { hero: 0, opp: 0 },
     monarch: null, initiative: null,
     heroDungeonRoom: null, oppDungeonRoom: null,
+    drewFromEmpty: { hero: false, opp: false },
     log: [], nextId: 1,
   });
   snapshots = [];
@@ -44725,7 +44932,7 @@ function loadSavedGame() {
     reader.onload = (ev) => {
       try {
         const loaded = JSON.parse(ev.target.result);
-        Object.assign(state, loaded);
+        Object.assign(state, { drewFromEmpty: { hero: false, opp: false } }, loaded);
         state.gameId = null;
         saveTurn();
         showScreen('game');
