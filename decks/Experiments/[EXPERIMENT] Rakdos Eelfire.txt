@@ -2,14 +2,14 @@
 4 Refurbished Familiar
 4 Machinesmith Automaton
 4 HYDRA Assault Robot
-4 Cast Down
-1 Rite of Consumption
-2 Eviscerator's Insight
+3 Cast Down
+3 Reckoner's Bargain
 4 Cleansing Wildfire
-4 Fanatical Offering
-3 Lembas
+3 Fanatical Offering
+4 Myr Enforcer
 4 Ichor Wellspring
-3 Nihil Spellbomb
+2 Nihil Spellbomb
+2 Blood Fountain
 4 Vault of Whispers
 4 Great Furnace
 3 Darksteel Citadel
@@ -26,3 +26,4 @@ CT:
 Robot Villain
 NCT:
 Map
+Blood
