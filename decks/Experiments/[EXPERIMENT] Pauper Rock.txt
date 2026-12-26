@@ -1,21 +1,19 @@
-2 Ceti Eel
 3 Fangren Marauder
-1 Rite of Consumption 
 4 Crypt Rats
-1 Toxin Analysis
+2 Toxin Analysis
 3 Heaped Harvest
 1 Grapple with Death  
 4 Ichor Wellspring
-1 Suffocating Fumes
-2 Lembas
-3 Tithing Blade
+4 Defile
+3 Lembas
+2 Tithing Blade
 2 Campfire
-3 Nihil Spellbomb
-4 Cast Down
+2 Nihil Spellbomb
+3 Cast Down
 4 Fanatical Offering
 4 Eviscerator's Insight
 4 Khalni Garden
 4 Vault of Whispers
 1 Forest
-6 Swamp
-3 Darkmoss Bridge
+8 Swamp
+1 Darkmoss Bridge
