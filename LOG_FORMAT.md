@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 11 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `e97eb4a0abb4` (changes when any log phrase in `index.html` changes)
+- **Format version:** 12 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `75a1a398d19e` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -309,6 +309,13 @@ Combat damage, lifelink, `dies in combat`, and the triggers they cause (such as 
 | Dungeon | `ventures → <room>` |
 | Die roll | ` // Roll 1-<max>: <result>` |
 | Note | `[<any text>]` |
+| Advice asked for | ` // [advice for Opp]`, see below |
+
+`[advice for Opp]` means the player asked Claude what the opponent should do in this position, so the opponent's next decision was a considered one. It is a game event, not a note on the action before it.
+
+- It covers what `opp` does from there until something new happens: Hero acts, the turn ends, or the next `[advice for Opp]`. The log doesn't say whether the advice was followed.
+- If the opponent does nothing in that stretch, the decision was to pass or to hold up mana.
+- It can be on either player's turn: `m1: Dread Return @ Lotleth Giant // [advice for Opp] // opp: Counterspell @ Dread Return`.
 
 ## 6. Life totals
 
@@ -351,6 +358,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 12 | 2026-12-26 | Added ` // [advice for Opp]`, written when the player asks Claude what the opponent should do |
 | 11 | 2026-12-25 | A spell with a sacrifice as a cost (Rite of Consumption, Fanatical Offering, Eviscerator's Insight) is written as `Sac <card>, <spell> (sacrificed <card>) @ <target>`. `Combat damage` now includes trample damage from blocked attackers. A Map's explore writes `reveal <card>, <card> to hand` for a land, otherwise `explore (reveals <card>)` and `<creature> +1 +1/+1 (<total> total)` |
 | 10 | 2026-12-23 | Winding Way separates card names with ` \| ` and its two lists with `; `. Ceti Eel and HYDRA Troopers now write mills like every other card, with the count: ` // Ceti Eel mills 2: <card>, <card>` |
 | 9 | 2026-12-23 | Added rules for translated logs: a required `Format:` line, an optional `Source:` line, and `Unknown` for hidden cards. The recorder's own logs are written as before |
@@ -460,6 +468,7 @@ ${who} pays ${cost} for ${item.target.name}
 --T1--
 [${item.name} countered]
 [${item.name} fizzles]
+[advice for Opp]
 [Life H ${state.heroLife} / O ${state.oppLife}]
 [Resumed from log at Turn ${rs.turn}]
 all ${sourceLabel} (${count}) to ${destLabel}

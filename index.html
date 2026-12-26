@@ -1029,6 +1029,8 @@ body.targeting-attacker .targeting-banner .target-other { display: none; }
   background: var(--bg); color: var(--text); border: 1px solid var(--panel-border); border-radius: 4px;
   font-family: inherit; font-size: 13px;
 }
+#advisor-modal input[type="checkbox"] { width: auto; margin: 0 4px 0 0; vertical-align: middle; }
+#advisor-modal #advisor-new-chat-row { margin-bottom: 10px; color: var(--text); }
 #advisor-modal .modal-btns { flex-wrap: wrap; }
 #advisor-modal details { margin: 12px 0; font-size: 12px; }
 #advisor-modal summary { cursor: pointer; color: var(--text-dim); }
@@ -35375,6 +35377,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <div id="advisor-notes" role="status"></div>
     <label for="advisor-question">Your question (optional)</label>
     <textarea id="advisor-question" rows="2" placeholder="e.g. Should they hold up Counterspell or tap out?" oninput="renderAdvisorPreview()"></textarea>
+    <label id="advisor-new-chat-row" class="hidden"><input type="checkbox" id="advisor-new-chat" onchange="renderAdvisorNotes(); renderAdvisorPreview()"> I'm starting a new chat: copy everything again</label>
     <div class="modal-btns">
       <button class="action-btn pass" id="advisor-copy" onclick="copyForClaude()" disabled>Copy for Claude</button>
       <button class="action-btn" id="advisor-bad-call-btn" onclick="toggleBadCallForm()">Bad call</button>
@@ -44012,7 +44015,8 @@ async function copyShareText() {
 //  "WHAT WOULD THEY DO?"
 // ============================================================
 // Asks Claude what a solid pilot of the opponent's deck would do. There is no server yet, so
-// the popup copies the whole request as text to paste into a chat. It only reads the game state.
+// the popup copies the whole request as text to paste into a chat. The game itself is only read:
+// the one thing written is a line in the log saying that advice was asked for.
 
 // Matchup notes, written outside this app and changed often: always fetched, never stored.
 // The service worker leaves this address alone for the same reason.
@@ -44032,6 +44036,19 @@ How to answer:
 - Use only what the Opponent can know. Hero's hand and both libraries are hidden, except for cards the board lists as the top of the Opponent's library, and draws are left out of the log. Don't guess at them as if you had seen them.
 - If the position is unclear or a rules text is missing, say so instead of making it up.
 - I may ask follow-up questions about the same position.`;
+
+// Later questions in a game go to a chat that already has the instructions
+const ADVISOR_FOLLOW_UP = `Same game, new decision for the Opponent. Your instructions, the notes and the rules text from earlier in this chat still apply: make the same checks, start with the play, and use only what the Opponent can know. The board and log below replace the earlier ones.`;
+
+// Marks in the log that the opponent's next decision was made with advice
+function logAdviceAsked() {
+  const line = state.log[state.log.length - 1] || '';
+  // Nothing to mark after the game, and copying the same position twice is still one request
+  if (!/^[a-z][a-z0-9]: /.test(line) || line.endsWith('[advice for Opp]')) return;
+  saveSnapshot();
+  logEvent('[advice for Opp]');
+  renderGame();
+}
 
 // ---- The log, as the opponent may see it ----
 
@@ -44081,7 +44098,7 @@ function hideInPhaseLine(content, active, startsWithDraw) {
     const isDraw = startsWithDraw && i === 0 && player === active && actions.length > 0 && !actions[0].startsWith('Dredge ');
     return (prefix || '') + actions.map((action, at) =>
       isDraw && at === 0 ? `draws for the turn${action.match(LIFE_CHANGES)[0]}` : hideInAction(actions, at, player)).join(', ');
-  }).join(' // ').trim();
+  }).filter((segment, i) => segment || i === 0).join(' // ').trim();
 }
 
 // One action of the log with hidden cards taken out, for either player: cards drawn or put into
@@ -44121,7 +44138,9 @@ function isHiddenCardToHand(allActions, at) {
   let first = last;
   while (first > 0 && isBareCard(actions[first - 1])) first--;
   const before = actions[first - 1] || '';
-  return before !== 'search' && !(before.startsWith('reveal ') && [before, `${before} to hand`].includes(`reveal ${actions[first]}`));
+  // Only the first card after either is sure to be the one shown: a later one may have been put into hand unseen
+  const isShown = before === 'search' || (before.startsWith('reveal ') && [before, `${before} to hand`].includes(`reveal ${actions[first]}`));
+  return !isShown || at !== first;
 }
 
 // ---- Matchup notes and rules text ----
@@ -44188,7 +44207,7 @@ function getViewCardNames(view) {
 
 // ---- The popup ----
 
-let advisor = null; // the request on screen: { title, deckName, snapshot, log, cardNames, brain, brainError, rulesError }
+let advisor = null; // the request on screen: { title, deckName, snapshot, log, cardNames, brain, brainError, rulesError, sent }
 
 // The matchup notes are written for games against Dredge, so the button is only there when Hero plays dredge cards
 function isHeroOnDredge() {
@@ -44207,8 +44226,11 @@ async function openAdvisor() {
     log: buildAdvisorLog(),
     cardNames: getViewCardNames(view),
     brain: null, brainError: false, rulesError: false,
+    sent: getSentThisGame(),
   };
   advisor = request;
+  document.getElementById('advisor-new-chat').checked = false;
+  document.getElementById('advisor-new-chat-row').classList.toggle('hidden', !request.sent);
   document.getElementById('advisor-title').textContent = `What would they do? ${request.deckName}, ${view.title}`;
   document.getElementById('advisor-question').value = '';
   document.getElementById('advisor-bad-call').classList.add('hidden');
@@ -44238,13 +44260,37 @@ function setAdvisorStatus(message) {
   document.getElementById('advisor-status').textContent = message;
 }
 
-const getMissingRules = () => advisor.cardNames.filter(name => !RULES_CACHE[name]);
+// What the chat already has from an earlier question in this game: { gameId, notes, cardNames }, or null
+function getSentThisGame() {
+  const sent = readAdvisorData('mtg_advisor_sent', null);
+  return sent && sent.gameId === state.gameId ? sent : null;
+}
+
+// The same, unless the player says that this question goes to a new chat
+const getSentToChat = () => document.getElementById('advisor-new-chat').checked ? null : advisor.sent;
+
+// Cards whose rules text the chat doesn't have yet
+const getNewCardNames = () => advisor.cardNames.filter(name => !getSentToChat()?.cardNames.includes(name));
+const getMissingRules = () => getNewCardNames().filter(name => !RULES_CACHE[name]);
+
+function getNotesSections() {
+  const { brain, deckName } = advisor;
+  return [
+    ['GENERAL NOTES', brain ? brain.general : '(not available)'],
+    [`NOTES FOR THIS DECK: ${deckName}`, brain?.plan || (brain ? '(none for this deck, so go by the general notes)' : '(not available)')],
+  ];
+}
+
+// The notes can be updated during a game. Then they are sent again.
+const hasNewNotes = () => !!advisor.brain && getSentToChat()?.notes !== JSON.stringify(getNotesSections());
 
 function renderAdvisorNotes() {
   const { brain, brainError, deckName, rulesError } = advisor;
+  if (!brain && !brainError) return; // still loading
   const missing = getMissingRules();
   const notes = [
-    brainError ? ['warning', 'The matchup notes could not be loaded, so they are left out. Close and reopen to try again.']
+    getSentToChat()?.notes && !hasNewNotes() ? ['', 'Short version: this game\'s chat already has the instructions and notes. Only the board, the log and new cards are copied.']
+      : brainError ? ['warning', 'The matchup notes could not be loaded, so they are left out. Close and reopen to try again.']
       : !brain.plan ? ['warning', `No notes for ${deckName} yet. Using the general notes only.`]
       : ['', `Using the notes for ${deckName}${brain.updated ? `, updated ${brain.updated}` : ''}.`],
   ];
@@ -44255,20 +44301,21 @@ function renderAdvisorNotes() {
   document.getElementById('advisor-notes').innerHTML = notes.map(([type, note]) => `<div class="${type}">${escHtml(note)}</div>`).join('');
 }
 
-// Everything Claude is told, as one text
+// Everything Claude is told, as one text. A chat that was asked before in this game gets only what is new.
 function formatAdvisorRequest() {
-  const { brain, deckName, snapshot, log, cardNames } = advisor;
+  const { snapshot, log } = advisor;
+  const isFollowUp = !!getSentToChat();
   const missing = getMissingRules();
-  const rules = cardNames.filter(name => RULES_CACHE[name]).map(name => RULES_CACHE[name]);
+  const rules = getNewCardNames().filter(name => RULES_CACHE[name]).map(name => RULES_CACHE[name]);
   if (missing.length) rules.push(`(No rules text available for: ${missing.join(', ')})`);
   const question = document.getElementById('advisor-question').value.trim();
   const sections = [
-    ['', ADVISOR_INSTRUCTIONS],
-    ['GENERAL NOTES', brain ? brain.general : '(not available)'],
-    [`NOTES FOR THIS DECK: ${deckName}`, brain?.plan || (brain ? '(none for this deck, so go by the general notes)' : '(not available)')],
+    ['', isFollowUp ? ADVISOR_FOLLOW_UP : ADVISOR_INSTRUCTIONS],
+    ...(!isFollowUp || hasNewNotes() ? getNotesSections() : []),
     ["THE BOARD, AS THE OPPONENT SEES IT (cards without a \"tapped\" note are untapped)", snapshot],
     ['THE GAME SO FAR (H and Hero are the Dredge player, O and Opp are you; uk, dr, m1, co, m2, et are the phases; the --Opp-- turn after --T2-- is the one the board calls turn 3)', log],
-    ['RULES TEXT (basic lands left out; tokens can share a name, so trust the board for their size)', [...new Set(rules)].join('\n')],
+    ...(rules.length ? [[isFollowUp ? 'RULES TEXT OF CARDS THAT ARE NEW SINCE YOUR LAST ANSWER'
+      : 'RULES TEXT (basic lands left out; tokens can share a name, so trust the board for their size)', [...new Set(rules)].join('\n')]] : []),
     ['QUESTION', question || "What is the Opponent's best play right now?"],
   ];
   return sections.map(([heading, body]) => (heading ? `=== ${heading} ===\n` : '') + body).join('\n\n');
@@ -44282,11 +44329,18 @@ function renderAdvisorPreview() {
 async function copyForClaude() {
   const question = document.getElementById('advisor-question').value.trim();
   const { title, deckName, snapshot, brain } = advisor;
+  const request = advisor;
   const isCopied = await copyAdvisorText(formatAdvisorRequest(), 'Copied. Paste it into a chat with Claude, and ask any follow-up there.');
-  if (!isCopied) return;
+  if (!isCopied || advisor !== request) return;
   // The answer comes back from another window, maybe after the game has moved on, so a bad call is
   // about the position copied last. Phones may reload the app in between.
   storeAdvisorData('mtg_advisor_last', { title, deckName, snapshot, question, notesUpdated: brain?.updated || '' });
+
+  // Cards without rules text are tried again next time
+  const known = [...(getSentToChat()?.cardNames || []), ...getNewCardNames().filter(name => RULES_CACHE[name])];
+  const notes = brain ? JSON.stringify(getNotesSections()) : getSentToChat()?.notes || null;
+  storeAdvisorData('mtg_advisor_sent', { gameId: state.gameId, notes, cardNames: known });
+  logAdviceAsked();
 }
 
 async function copyAdvisorText(content, message) {
