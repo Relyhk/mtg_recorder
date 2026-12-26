@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 15 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `ea5554efd1b9` (changes when any log phrase in `index.html` changes)
+- **Format version:** 16 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `4fc11f2517c8` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -262,6 +262,7 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Search for several cards | `search, <card>, <card> to hand`; the ending applies to every card after `search` |
 | Shuffle | `shuffle library` |
 | Scry, surveil | `scry <n> (<card> on top; <card> to bottom)`, `surveil <n> (<card> on top)` |
+| Look at the top cards and put some back in any order | `look at top <n> (<card>, <card> on top)`; any that go to the graveyard follow as a mill |
 | Reveal | `reveal <card>`, `reveals hand: <card>, <card>` |
 
 "Graveyard" is `GY` after `to`, and `graveyard` after `from`.
@@ -360,6 +361,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 16 | 2026-12-26 | Added `look at top <n> (<card>, <card> on top)`, written by Ponder and a bargained Rowan's Grim Search. Card draw spells now write their own `draw <card> (<source>)` |
 | 15 | 2026-12-26 | Sneaky Snacker's return trigger now fizzles if the card leaves the graveyard before it resolves |
 | 14 | 2026-12-26 | Games end by themselves at 0 life or on a draw from an empty library. Added `End: Draw T<n>.` for when both players lose at once. Cards over the maximum hand size are discarded at the end of the `et` line |
 | 13 | 2026-12-26 | Added `Plot <card>`, for exiling a card from hand with plot |
@@ -389,6 +391,7 @@ Trigger names appear in the log followed by ` resolves`.
  [tapped]
 ${card.morphed ? 'Morph' : card.name} gets +${p}/+${t}
 ${card.name} +${n} +1/+1 (${card.counters['+1/+1']} total)
+${card.name} +1 ${type} (${card.counters[type]} total)
 ${card.name} +1 ${type} (${total} total)
 ${card.name} +1 stun (${card.counters.stun} total)
 ${card.name} -${n} ${type} (${left || 'none'} remaining)
@@ -409,6 +412,7 @@ ${card.name} returns to hand
 ${card.name} to ${position} of library
 ${card.name} to bottom of library
 ${card.name} to GY from exile
+${card.name} to top of library
 ${card.name} transforms into ${other}
 ${card.name}${card.tapped ? ' [tapped]' : ''} [put into play]
 ${card.tapped ? 'tap' : 'untap'} ${card.name}
@@ -496,6 +500,7 @@ copies: ${item.copies} (${item.spell})
 creates a ${t} token
 creates a 0/1 Eldrazi Spawn token
 creates a 1/1 Human Soldier token
+creates a 1/1 Officer token
 creates a 2/2 Robot token
 creates a 2/2 Robot Villain token
 creates a 2/2 Samurai token
@@ -532,9 +537,11 @@ HYDRA Troopers creates a tapped 2/1 Villain token with menace
 Khalni Garden creates a 0/1 Plant token
 Late to Dinner creates a Food token
 Lembas no longer in graveyard
+look at top ${n} (${sorted.join(', ')} on top)
 Lotleth Giant deals ${creatureCount} damage (${creatureCount} creatures in GY)
 Lotleth Giant: no creatures in graveyard
 Magitek Infantry [put into play]
+Make It So: ${permanent.name} is gone
 Malevolent Rumble creates a 0/1 Eldrazi Spawn token
 Match: ${m.format === 'bo3' ? 'Bo3' : 'Bo1'} | M${m.number} G${m.game} | ${m.heroWins}-${m.oppWins} | ${m.sideboarded ? 'post-board' : 'pre-board'}
 Monarch draw ${drawn.name}
@@ -586,6 +593,7 @@ takes ${desigName}
 takes the initiative
 Toxin Analysis creates a Clue token
 uk: 
+Unfathomable Truths creates a 0/1 Eldrazi Spawn token
 ventures → ${room}
 Winding Way (${chosenLabel}): library empty, nothing revealed
 Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → hand: ${list(toHand)}; GY: ${list(toGY)}
