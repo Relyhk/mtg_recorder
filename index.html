@@ -44138,7 +44138,9 @@ function isHiddenCardToHand(allActions, at) {
   let first = last;
   while (first > 0 && isBareCard(actions[first - 1])) first--;
   const before = actions[first - 1] || '';
-  return before !== 'search' && !(before.startsWith('reveal ') && [before, `${before} to hand`].includes(`reveal ${actions[first]}`));
+  // Only the first card after either is sure to be the one shown: a later one may have been put into hand unseen
+  const isShown = before === 'search' || (before.startsWith('reveal ') && [before, `${before} to hand`].includes(`reveal ${actions[first]}`));
+  return !isShown || at !== first;
 }
 
 // ---- Matchup notes and rules text ----
