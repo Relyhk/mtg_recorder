@@ -44918,6 +44918,7 @@ const ADVISOR_TIMEOUT = 10000; // ms
 const DIFFICULTIES = {
   casual: {
     name: 'Casual',
+    sharesPlans: true, // talks openly about its hand and plans
     hint: 'Knows the board and its own hand, but not the life totals. Friendly, here for the fun, and easy to read.',
     knows: `You know the board, your own hand and the last few plays, and that is all. You don't know either life total. Don't work them out, and never count damage towards winning.`,
     character: `You are a casual player. You play for fun, not to win. You want your deck to do its cool thing, and you love seeing other people's decks do theirs.
@@ -44935,7 +44936,7 @@ const DIFFICULTIES = {
 - Never miss lethal damage that is on the board. When you are behind, play to your outs: the cards left in your library that can save you.
 - Don't play around anything. Don't guess what I could be holding or planning, and don't mention cards I haven't shown.
 - Respect good plays, with friendly, self-deprecating comments such as "I should have played around that!" and "How do I beat that?"
-- Otherwise just say what you do in this situation, in a few sentences.`,
+- Keep it to a few sentences.`,
   },
   pro: {
     name: 'Pro',
@@ -44943,10 +44944,10 @@ const DIFFICULTIES = {
     seesLife: true, knowsOwnDeck: true, knowsHeroDeck: true,
     knows: `You know the board, your own hand, both life totals, which cards are left in your library, and my deck list. You don't know my hand or the order of either library, so don't guess at them as if you had seen them. The exceptions are cards marked "revealed" in my hand.`,
     character: `You have played so many games on MTGO that you know every matchup inside and out.
-- Work out what I may have from the cards in play, my untapped mana, my graveyard and the copies of each card I have left, and play around it. Give rough odds when they matter.
-- Answer with the full line of play: every step in order, and what you do if I respond.
-- You like to chat with your opponent about what each of us should be doing in this spot, without giving your game plan away outright. For example: "I want to save Counterspell for your big threat."
-- If it is close, also name the second-best line.`,
+- Work out what I may have from the cards in play, my untapped mana, my graveyard and the copies of each card I have left, and play around it. Use rough odds. Keep all of that to yourself.
+- You like to chat with your opponent about the matchup and how the game is going, in general terms.
+- Your line of play is always complete: every step, in order.
+- When it is close, name the second-best line only if I ask for it.`,
   },
   champion: {
     name: 'Champion',
@@ -44954,7 +44955,7 @@ const DIFFICULTIES = {
     seesLife: true, knowsOwnDeck: true, knowsHeroDeck: true, knowsHeroHand: true,
     knows: `You know the board, both hands, both life totals, which cards are left in your library, and my deck list. You have played thousands of games and can read my whole hand from the patterns, so treat the hand shown below as fact. You don't know the order of either library.`,
     character: `You are a professional player, and this is your job.
-- Say the play you are making and nothing else. No commentary, no reasons, no alternatives.
+- No table talk: only the ending described below. No commentary, no reasons, no alternatives.
 - You know what I have, so don't play around cards I'm not holding. Only allow for what I could draw.
 - Don't mention that you know my hand.`,
   },
@@ -45004,10 +45005,14 @@ Before you answer, check without writing it out:
 - if your play uses most of your mana, what I can still do this turn, and whether you should keep a counter or removal spell back instead` : ''}
 
 How to answer:
-- I move your cards for you. So however you talk, make the exact play clear and put it in bold: the cards in order, their targets, the lands you tap, and which creatures attack or block. If you do nothing, say that you pass.
-- On your own turn, cover the whole turn in one answer: every play, every attack, and what you hold back when you end the turn. I do nothing for you on your turn that you didn't say. If something I do or a card you draw could change the rest, say where I should ask you again.
-- On my turn, end with your stop points: what I could do next at which you want the chance to respond. Only stop me where you have the mana or a free spell for it and it matters. I play on until one of them happens, and you pass on everything else. If you have none, say so.
-- Stop points end with my turn. I ask you again on each of your own turns, so never tell me now what to play for you then.
+- First your table talk, then a line with only ---, then the ending below. I read the talk first, and look at the ending when I move your cards.${level.sharesPlans ? '' : `
+- Keep the table talk vague, because I play against you and it would change my decisions. Don't name or hint at cards you hold, what you keep mana for or what you fear. Don't describe my possible plays, my plans or what I may be holding. Talking about what already happened is fine.`}
+- End every answer with exactly these three parts:
+**Play:** what you do now, in order: the cards, their targets, the lands you tap, and which creatures attack or block. I move your cards for you, so leave nothing out. "Pass" if you do nothing.
+**Stops:** what I could do next at which you want the chance to respond. Only where you have the mana or a free spell for it and it matters. Name my action, not your answer to it or your reason. "None" if there are none.
+**Defaults:** what you do about everything else without being asked, such as passing, or who blocks what.
+- On your own turn, Play covers the whole turn: every play, every attack, and where the turn ends. I do nothing for you on your turn that you didn't say. If a card you draw or something I do could change the rest, make that a stop.
+- Stops and defaults end with my turn. I ask you again on each of your own turns, so never tell me now what to play for you then.
 - Every question comes with the full board, which replaces all earlier ones. If it doesn't match what you expected, go by the board and say what is different.
 - This is a new game. If this chat has an earlier one, its board, hands and plays no longer count.
 - If the position is unclear or a rules text is missing, say so instead of making it up.${level.knowsHeroDeck ? `
@@ -45018,7 +45023,7 @@ How to answer:
 const getAdvisorFollowUp = (level, isShort) => [
   'Same game, new decision for you.',
   level.hasOwnProject ? 'Your character and instructions from this project, and the notes and rules text from earlier in this chat, still apply.'
-    : 'Your character, your instructions and the rules text from earlier in this chat still apply: make the same checks, make the exact play clear, end with your stop points, and use only what you know.',
+    : 'Your character, your instructions and the rules text from earlier in this chat still apply: make the same checks, end with Play, Stops and Defaults, and use only what you know.',
   isShort ? 'This is a short update: work out the rest of the board from the last full board and the plays since then.'
     : 'The board and plays below replace all earlier ones.',
   ...(level.knowsLibraryOrder ? [LIBRARY_SECRET] : []),
@@ -45044,7 +45049,8 @@ const ADVISOR_LOG_LINES = [
 // What can follow an action: life changes and, after a draw, the number of cards in hand and library
 const ACTION_ENDING = /(?: \([HO]L[+-]\d+\)| \[hand \d+ \/ lib \d+\])*$/;
 
-function buildAdvisorLog() {
+// onAction(actions, at, player, isTurnDraw), if given, is called for every action before anything is hidden
+function buildAdvisorLog(onAction) {
   const lines = [];
   let active = null, turn = 0, inSetup = true;
   const end = state.log.findIndex(line => line.startsWith('End: '));
@@ -45061,7 +45067,7 @@ function buildAdvisorLog() {
     const phase = line.match(/^(uk|dr|m1|co|m2|et):(?: (.*))?$/);
     if (phase) {
       const noDraw = (playDraw === 'OTP' && turn === 1 && active === 'hero') || (playDraw === 'OTD' && turn === 0);
-      let content = hideInPhaseLine(phase[2] || '', active, phase[1] === 'dr' && !noDraw);
+      let content = hideInPhaseLine(phase[2] || '', active, phase[1] === 'dr' && !noDraw, onAction);
       for (const name of secretNames) content = content.replaceAll(name, 'Morph');
       lines.push(`${phase[1]}: ${content}`);
     } else if (ADVISOR_LOG_LINES.some(re => re.test(line))) {
@@ -45105,7 +45111,7 @@ function getNewPlays(before, log) {
   return [...line, ...now.slice(last + 1)].join('\n');
 }
 
-function hideInPhaseLine(content, active, startsWithDraw) {
+function hideInPhaseLine(content, active, startsWithDraw, onAction = () => {}) {
   // Notes are free text and could name a hidden card. Only the brackets the app writes stay.
   const withoutNotes = content.replace(/ ?\[(?:[^[\]]|\[[^\]]*\])*\]/g, note =>
     /^ ?\[(tapped|put into play|.* (countered|fizzles)|hand \d+ \/ lib \d+|rewind \d+|rewind to T\d+-[HO])\]$/.test(note) ? note : '');
@@ -45115,13 +45121,62 @@ function hideInPhaseLine(content, active, startsWithDraw) {
     const actions = splitResumeActions(rest).map(a => a.trim());
     // The draw for the turn is a bare card name at the start of the line
     const isDraw = startsWithDraw && i === 0 && player === active && actions.length > 0 && !actions[0].startsWith('Dredge ');
+    actions.forEach((_, at) => onAction(actions, at, player, isDraw && at === 0));
     return (prefix || '') + actions.map((action, at) =>
       isDraw && at === 0 ? `draws for the turn${action.match(ACTION_ENDING)[0]}` : hideInAction(actions, at, player)).join(', ');
   }).filter((segment, i) => segment || i === 0).join(' // ').trim();
 }
 
+const LIBRARY_PLACEMENT = /^(?:scry|surveil|look at top) \d+( \(|$)|^rest to bottom \(| to (?:top|bottom) of library$/;
+
+// The cards of their own library whose place the opponent knows, as { top, bottom }, each from the top down:
+// what they put there and didn't draw, mill or shuffle away since. Read from the log, then checked against the
+// real library: if the two don't agree, for instance after a card was moved by hand, nothing is claimed.
+function getKnownLibraryCards() {
+  const isTournamentGame = state.match.mode === 'tournament' && !state.log.some(line => line.startsWith('[Resumed from log '));
+  let top = [], bottom = isTournamentGame && state.oppMulls ? state.oppSeedOrder.slice(-state.oppMulls) : [];
+  let skippedMill = false;
+  buildAdvisorLog((actions, at, player, isTurnDraw) => {
+    if (player !== 'opp') return;
+    const action = actions[at].replace(ACTION_ENDING, '');
+    let m;
+    if (isTurnDraw) top.shift();
+    else if (action === 'shuffle library') top = bottom = [];
+    else if ((m = action.match(/^(?:scry|surveil|look at top) (\d+)(?: \((?:(.+) on top)?(?:; )?(?:(.+) to bottom)?\))?$/))) {
+      top = [...(m[2] ? splitCardNames(m[2]) : []), ...top.slice(Number(m[1]))];
+      // A surveil logs what went to the graveyard as a mill of its own, and those cards are off the top already
+      skippedMill = action.startsWith('surveil') && (m[2] ? splitCardNames(m[2]).length : 0) < Number(m[1]);
+      if (m[3]) bottom = [...bottom, ...splitCardNames(m[3])];
+    }
+    else if ((m = action.match(/^rest to bottom \((.+)\)$/))) {
+      top = [];
+      if (m[1] !== 'none') bottom = [...bottom, ...splitCardNames(m[1])];
+    }
+    else if ((m = action.match(/^(.+) to (top|bottom) of library$/))) {
+      if (m[2] === 'top') top = [m[1], ...top];
+      else bottom = [...bottom, m[1]];
+    }
+    else if ((m = action.match(/^Opp draws (\d+)/))) top = top.slice(Number(m[1]));
+    else if (/^(Monarch |.+: )?draw /.test(action)) top = top.slice(1);
+    else if ((m = action.match(/ mills (\d+): |^Dredge .+\(mill (\d+)/))) {
+      if (!skippedMill) top = top.slice(Number(m[1] || m[2]));
+      skippedMill = false;
+    }
+    // Other cards taken from the library: which ones isn't certain
+    else if (/^(search|reveal|explore|cascade)\b/i.test(action) || isHiddenCardToHand(actions, at)) top = [];
+  });
+  const library = getZone('opp', 'library');
+  const isSame = (cards, real) => cards.length === real.length && cards.every((name, i) => name === real[i]);
+  if (top.length + bottom.length > library.length) return { top: [], bottom: [] };
+  return {
+    top: isSame(top, library.slice(0, top.length)) ? top : [],
+    bottom: bottom.length && isSame(bottom, library.slice(-bottom.length)) ? bottom : [],
+  };
+}
+
 // One action of the log with hidden cards taken out, for either player: cards drawn or put into
-// hand unseen, and anything that tells the order of a library. Cards that were revealed stay.
+// hand unseen, and anything that tells the order of a library. Cards that were revealed stay, and so do
+// cards that the opponent put on the top or bottom of their own library.
 function hideInAction(actions, at, player) {
   const ending = actions[at].match(ACTION_ENDING)[0];
   const action = actions[at].slice(0, actions[at].length - ending.length);
@@ -45131,6 +45186,7 @@ function hideInAction(actions, at, player) {
   const shown =
     (m = action.match(/^(Monarch |.+: )?draw .+?( \([^()]*\))?$/)) ? `${m[1] || ''}draw a card${m[2] || ''}`
     : (m = action.match(/^((?:Hero|Opp) draws \d+) \(/)) ? m[1]
+    : player === 'opp' && LIBRARY_PLACEMENT.test(action) ? action
     : (m = action.match(/^((?:scry|surveil|look at top) \d+) \((?:(.+) on top)?(?:; )?(?:(.+) to bottom)?\)$/))
       ? `${m[1]} (${[m[2] && `${cards(count(m[2]))} on top`, m[3] && `${cards(count(m[3]))} to bottom`].filter(Boolean).join('; ')})`
     : /^rest to bottom \(/.test(action) ? 'rest to bottom'
@@ -45220,12 +45276,36 @@ function describeHeroDeck(deck, view) {
 // A game resumed from a log may not know its libraries
 const isLibraryKnown = player => !getZone(player, 'library').includes('Unknown');
 
-// The cards left in the opponent's library, in alphabetical order so that they don't tell the real one
+// The cards left in the opponent's library: those in a place the opponent knows, and the others in
+// alphabetical order so that they don't tell the real one
 function describeOwnLibrary() {
   if (!isLibraryKnown('opp')) return '(not known in this game)';
-  const counts = {};
-  for (const name of [...getZone('opp', 'library')].sort((a, b) => a.localeCompare(b))) counts[name] = (counts[name] || 0) + 1;
-  return Object.entries(counts).map(([name, n]) => `${n} ${name}`).join(', ') || 'empty';
+  const { top, bottom } = getKnownLibraryCards();
+  const library = getZone('opp', 'library');
+  const others = library.slice(top.length, library.length - bottom.length).sort((a, b) => a.localeCompare(b));
+  const counts = new Map();
+  for (const name of others) counts.set(name, (counts.get(name) || 0) + 1);
+  return [
+    ...(top.length ? [`On top, next draw first: ${top.join(', ')}`] : []),
+    `${top.length || bottom.length ? 'The others' : 'All'}, in an order you don't know (${others.length}): ${[...counts].map(([name, n]) => `${n} ${name}`).join(', ') || 'none'}`,
+    ...(bottom.length ? [`On the bottom, very last card last, so out of reach until you shuffle: ${bottom.join(', ')}`] : []),
+  ].join('\n');
+}
+
+// What is easy to miscount about Hero's side. It only counts what the view shows, and names cards of
+// Hero's deck only to an opponent that knows the deck.
+function describeHeroCounts(view, level) {
+  const zones = view.players.find(p => p.player === 'hero').zones;
+  const count = (label, isCounted) => zones.filter(zone => zone.label.startsWith(label))
+    .reduce((sum, zone) => sum + zone.cards.filter(isCounted).reduce((n, c) => n + c.count, 0), 0);
+  const places = [['Graveyard', 'graveyard'], ['Creatures', 'battlefield'], ['Hand', 'hand'], ['Exile', 'exile']];
+  const where = name => places.map(([label, place]) => [count(label, c => c.name === name), place])
+    .filter(([n]) => n > 0).map(([n, place]) => `${n} in ${place}`.replace('in battlefield', 'on the battlefield')).join(', ') || 'none seen';
+  return [
+    `creature cards in graveyard: ${count('Graveyard', c => /Creature/.test(getCardType(c.name)))}`,
+    `bodies (creatures on the battlefield, tokens included): ${getBattlefield('hero').filter(c => c.subzone === 'creature').length}`,
+    ...(level.knowsHeroDeck ? ['Dread Return', 'Lotleth Giant'].map(name => `${name}: ${where(name)}`) : []),
+  ].join(' | ');
 }
 
 // Both libraries in order. The player sees the copied text too, so the order is only given as numbers
@@ -45273,6 +45353,7 @@ function describeStatus(view, level, floatingMana) {
     `${view.title}. ${view.notes.join(', ')}.`,
     `You: ${line('opp')}`,
     `Hero: ${line('hero')}`,
+    `Hero's counts: ${describeHeroCounts(view, level)}`,
     `Floating mana: ${floatingMana || 'none noted'}`,
     ...(look ? [`${look.label}: ${look.cards.map(c => c.name).join(', ')}`] : []),
     ...(view.stack.length ? [`Stack (top first): ${view.stack.map(item => `${PLAYER_NAMES[item.player]}: ${item.text}`).join('; ')}`] : []),
@@ -45374,7 +45455,7 @@ function getViewCardNames(view) {
 
 // ---- The popup ----
 
-// The request on screen: { level, title, deckName, view, snapshot, log, fullLog, oppTurn, match, ownLibrary, libraryOrder, libraryChange, heroDeckName, heroDeck, cardNames,
+// The request on screen: { level, title, deckName, view, snapshot, log, fullLog, oppTurn, match, heroCounts, ownLibrary, libraryOrder, libraryChange, heroDeckName, heroDeck, cardNames,
 // brain, brainError, rulesError, isLoaded, sent }. What the level doesn't know is null.
 let advisor = null;
 
@@ -45402,6 +45483,7 @@ async function openAdvisor() {
     log: level.seesLife ? getLastTurns(log, 2) : hideLifeTotals(getLastTurns(log, 1)),
     oppTurn: log.split('\n').filter(line => /^--(Opp|T\d+-O)--$/.test(line)).length,
     match: describeMatch(level),
+    heroCounts: describeHeroCounts(view, level),
     ownLibrary: level.knowsOwnDeck && !level.knowsLibraryOrder ? describeOwnLibrary() : null,
     libraryOrder: level.knowsLibraryOrder ? describeLibraryOrder() : null,
     libraryChange: level.wantsShortUpdates ? describeLibraryChange(getSentThisGame()?.libraries) : null,
@@ -45512,7 +45594,7 @@ function renderAdvisorNotes() {
 
 // Everything Claude is told, as one text. A chat that was asked before in this game gets only what is new.
 function formatAdvisorRequest() {
-  const { level, deckName, snapshot, log, match, ownLibrary, libraryOrder, heroDeckName, heroDeck } = advisor;
+  const { level, deckName, snapshot, heroCounts, log, match, ownLibrary, libraryOrder, heroDeckName, heroDeck } = advisor;
   const isFollowUp = !!getSentToChat();
   const isShort = isShortUpdate();
   const floatingMana = document.getElementById('advisor-mana').value.trim();
@@ -45530,8 +45612,8 @@ function formatAdvisorRequest() {
     ] : [
       ['THIS GAME', [`Your deck: ${deckName}.`,
         ...(level.knowsHeroDeck ? [`Hero's deck: ${heroDeckName || 'Dredge, but which version is not known'}.`] : []), match].join(' ')],
-      [`THE BOARD, AS YOU SEE IT (cards without a "tapped" note are untapped; ${level.knowsHeroHand ? "Hero's whole hand is shown" : 'cards marked "revealed" in Hero\'s hand are known'})`, `${snapshot}\n\nFloating mana: ${floatingMana || 'none noted'}`],
-      ...(ownLibrary ? [['CARDS LEFT IN YOUR LIBRARY (in alphabetical order, the real order is not known)', ownLibrary]] : []),
+      [`THE BOARD, AS YOU SEE IT (cards without a "tapped" note are untapped; ${level.knowsHeroHand ? "Hero's whole hand is shown" : 'cards marked "revealed" in Hero\'s hand are known'})`, `${snapshot}\n\nHero's counts: ${heroCounts}\nFloating mana: ${floatingMana || 'none noted'}`],
+      ...(ownLibrary ? [['CARDS LEFT IN YOUR LIBRARY', ownLibrary]] : []),
       ...(libraryOrder ? [['THE LIBRARIES (secret; each order is written top card first, as numbers from its alphabetical list of cards)', libraryOrder]] : []),
       ...(heroDeck ? [[`HERO'S DECK ("seen" copies are on the board above; the others are in Hero's ${level.knowsHeroHand ? 'library' : 'hand or library'})`, heroDeck]] : []),
       [`THE LAST FEW TURNS (H and Hero are me, O and Opp are you; uk, dr, m1, co, m2, et are the phases; --T2-O-- is your turn 2; [hand 5 / lib 40] is what that player had after the draw; [rewind 2] means I took back that many steps, so what follows replaces them)`, log],
