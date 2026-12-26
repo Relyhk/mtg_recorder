@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 11 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `578b9d694f71` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `e97eb4a0abb4` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -582,6 +582,7 @@ ${card.name} (${parts})
 ${card.name} activated
 ${card.name} activated (${ann})
 ${card.name} activated${notes ? ` (${notes})` : ''}
+${card.name} mana ability
 ${card.name} triggered
 ${card.name} triggered (${ann})
 ${card.name} upkeep
@@ -638,6 +639,7 @@ Drannith Healer gain 1
 Drannith Stinger deals 1 damage
 Eldrazi Repurposer cast — create an Eldrazi Spawn
 Esper Sojourners — tap or untap target permanent
+Fangren Marauder gain 5
 First Day of Class — ${card.morphed ? 'Morph' : card.name}
 Gixian Infiltrator +1/+1 counter
 Glimpse the Impossible — unplayed cards to graveyard

@@ -6282,7 +6282,7 @@ const CARD_TYPES = {
   "Chromatic Lantern": "Artifact|",
   "Chromatic Orrery": "Artifact|",
   "Chromatic Sphere": "Artifact|",
-  "Chromatic Star": "Artifact|",
+  "Chromatic Star": "Artifact||D",
   "Chrome Cat": "Creature|",
   "Chrome Companion": "Creature|",
   "Chrome Courier": "Creature|UW",
@@ -37226,6 +37226,7 @@ function fireLeaveTriggers(card, player, toZone) {
       }
     }
   }
+  if (toZone === 'graveyard') checkSpecificTriggers('permanent_to_graveyard', card, player);
   if (creature) {
     checkSpecificTriggers('creature_ltb', card, player);
     if (toZone === 'graveyard') checkSpecificTriggers('creature_dies', card, player);
@@ -37267,6 +37268,7 @@ function addETBTrigger(card, player) {
 //   creature_ltb          (card, player)       fires before the card leaves
 //   creature_dies         (card, player)       fires before the card leaves
 //   permanent_sacrificed  (card, player)
+//   permanent_to_graveyard (card, player)      creatures too, before creature_dies; fires before the card leaves
 //   upkeep                (activePlayer)
 //   attacks               (card, player)
 //   combat_damage_player  (attackingCard, attackingPlayer)
@@ -37422,12 +37424,17 @@ const SPECIFIC_TRIGGERS = [
     check: yours, triggerName: 'Bastion of Remembrance drain 1',
     onResolve: owner => { adjustLife(opponentOf(owner), -1); adjustLife(owner, 1); } },
 
+  // ---- artifacts going to a graveyard ----
+  { name: 'Fangren Marauder', zone: 'battlefield', event: 'permanent_to_graveyard',
+    check: card => faceUpArtifact(card), triggerName: 'Fangren Marauder gain 5', // either player's artifact
+    onResolve: owner => adjustLife(owner, 5) },
+
   // ---- sacrifice ----
   { name: 'Mortician Beetle', zone: 'battlefield', event: 'permanent_sacrificed',
     check: card => isCreatureCard(card), triggerName: 'Mortician Beetle +1/+1 counter',
     onResolve: (owner, item) => growCreature(findBattlefieldCard(item.sourceCardId), 1, owner) },
   { name: 'Heaped Harvest', zone: 'battlefield', event: 'permanent_sacrificed', // only its own sacrifice
-    check: yours, checkPerCopy: (copy, card) => copy.id === card.id, triggerName: 'Heaped Harvest sacrificed',
+    check: yours, checkPerCopy: isSelf, triggerName: 'Heaped Harvest sacrificed',
     onResolve: owner => searchBasicToBattlefield(owner, 'Heaped Harvest') },
   { name: 'Gixian Infiltrator', zone: 'battlefield', event: 'permanent_sacrificed',
     check: yours, checkPerCopy: notSelf, triggerName: 'Gixian Infiltrator +1/+1 counter',
@@ -38344,6 +38351,7 @@ for (const [name, spec] of Object.entries(SIMPLE_ETB_EFFECTS)) {
 // Keyed by card name; L = leaves-the-battlefield trigger, D = dies/to-graveyard trigger.
 const LEAVE_AUTO_EFFECTS = {
   'Cryogen Relic':      { L: player => runSimpleEffect('Cryogen Relic', { draw: 1 }, player) },
+  'Chromatic Star':     { D: player => runSimpleEffect('Chromatic Star', { draw: 1 }, player) },
   'Ichor Wellspring':   { D: player => runSimpleEffect('Ichor Wellspring', { draw: 1 }, player) },
   'Outlaw Medic':       { D: player => runSimpleEffect('Outlaw Medic', { draw: 1 }, player) },
   'Infestation Sage':   { D: player => runSimpleEffect('Infestation Sage', { tokens: ['Insect'] }, player) },
@@ -39151,7 +39159,8 @@ function resolveTargetedSpell(item, destination) {
 //  ACTIVATED ABILITIES
 // ============================================================
 // Shown at the top of the card menu, marked ✦. A card has one ability or an array of them. Mana is
-// not tracked, only shown in the label, and abilities that only make mana are not listed here.
+// not tracked, only shown in the label, and abilities that only make mana are not listed here
+// unless they sacrifice the card.
 //   label         menu text
 //   detail        logged as "X activated (detail)", for cards with several abilities
 //   steps         targets, picked first (see TARGET_RULES)
@@ -39162,6 +39171,7 @@ function resolveTargetedSpell(item, destination) {
 //   sorcery, once "only as a sorcery" and "only once each turn": shown as a warning, not enforced
 //   quick         resolves right away instead of waiting on the stack. Leave it out when the other
 //                 player may want to respond, such as for damage or exiling a graveyard.
+//   mana          a mana ability: pays its costs without using the stack, and has no resolve
 //   resolve(item) runs when the ability resolves
 const FLYING_CREATURES = new Set([
   'Akroan Skyguard', 'Baleful Strix', 'Balustrade Spy', 'Faerie Macabre', 'Faerie Seer', 'Fang Dragon', 'Glint Hawk',
@@ -39277,6 +39287,7 @@ const ACTIVATED_ABILITIES = {
   'Lembas': { label: '{2}, tap, sacrifice: gain 3 life', tap: true, sacrificeSelf: true, quick: true, resolve: abilitySimple({ gain: 3 }) },
   'Candy Trail': { label: '{2}, tap, sacrifice: gain 3 life, draw', tap: true, sacrificeSelf: true, quick: true,
     resolve: abilitySimple({ gain: 3, draw: 1 }) },
+  'Chromatic Star': { label: '{1}, tap, sacrifice: one mana of any color', tap: true, sacrificeSelf: true, mana: true },
   'Clue': { label: '{2}, sacrifice: draw', sacrificeSelf: true, quick: true, resolve: abilitySimple({ draw: 1 }) },
   'Map': { label: '{1}, tap, sacrifice: your creature explores', detail: 'explore', tap: true, sacrificeSelf: true, sorcery: true,
     steps: [{ rule: 'yourCreature', prompt: 'click the creature that explores' }], resolve: abilityOnTargets(explore) },
@@ -39517,9 +39528,9 @@ function payAndActivate(card, player, ability, { target, targets, x, discards, c
     const paid = { sacrifice: 'sacrificed', tapOther: 'tapped', returnToHand: 'returned' }[cost];
     const notes = [ability.detail, x ? `X=${x}` : '', payment ? `${paid} ${paymentName}` : ''].filter(Boolean).join('; ');
     const base = `${card.name} activated${notes ? ` (${notes})` : ''}`;
-    const notation = target ? `${base} @ ${target}` : base;
+    const notation = ability.mana ? `${card.name} mana ability` : target ? `${base} @ ${target}` : base;
     // The ability goes on the stack first, so triggers from paying its costs land above it
-    const item = pushTrigger(notation, player, { sourceCardId: card.id, sourceCardName: card.name, ability: true,
+    const item = ability.mana ? null : pushTrigger(notation, player, { sourceCardId: card.id, sourceCardName: card.name, ability: true,
       abilityIndex: [].concat(lookupCard(ACTIVATED_ABILITIES, card.name.replace(/ Token$/, ''))).indexOf(ability), x, ...targetFields(targets) });
     logAction(notation, player);
     if (ability.tap) card.tapped = true;
@@ -39601,7 +39612,7 @@ const CARD_MV_LISTS = {
   1: [
     "Abundant Growth", "Ancient Stirrings", "Annul", "Arbor Elf", "Armored Armadillo",
     "Barrels of Blasting Jelly", "Blood Fountain", "Blue Elemental Blast", "Brainstorm", "Campfire",
-    "Candy Trail", "Cartouche of Solidarity", "Chain Lightning", "Clockwork Percussionist", "Crop Rotation",
+    "Candy Trail", "Cartouche of Solidarity", "Chain Lightning", "Chromatic Star", "Clockwork Percussionist", "Crop Rotation",
     "Cut Down", "Dark Ritual", "Darkness", "Death Spark", "Defile", "Deftblade Elite", "Delver of Secrets",
     "Dispatch", "Dispel", "Duress", "Electrickery", "Elvish Mystic", "Emerge Unscathed", "End the Festivities",
     "Envelop", "Ephemerate", "Ethereal Armor", "Expedition Map", "Experimental Synthesizer", "Faerie Seer",
@@ -39668,7 +39679,7 @@ const CARD_MV_LISTS = {
     "Utrom Monitor", "Vivisurgeon's Insight",
   ],
   6: [
-    "Boarding Party", "Chitin Gravestalker", "Fireblast", "Generous Ent", "Imposing Vantasaur",
+    "Boarding Party", "Chitin Gravestalker", "Fangren Marauder", "Fireblast", "Generous Ent", "Imposing Vantasaur",
     "Salt Road Packbeast", "Troll of Khazad-dûm",
   ],
   7: [

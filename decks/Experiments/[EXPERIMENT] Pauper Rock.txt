@@ -1,21 +1,24 @@
-4 Ceti Eel
-4 Bramble Wurm
-2 Drown in Sorrow
-3 Grapple with Death
-4 Ichor Wellspring
-4 Lembas
+2 Ceti Eel
+3 Fangren Marauder
+1 Rite of Consumption
+4 Chromatic Star
+3 Crypt Rats
+2 Toxin Analysis
 2 Heaped Harvest
-2 Tithing Blade
-3 Campfire
-3 Nihil Spellbomb
+1 Grapple with Death
+1 Ichor Wellspring
+4 Lembas
+4 Tithing Blade
+2 Campfire
+2 Nihil Spellbomb
 4 Cast Down
 4 Fanatical Offering
 3 Eviscerator's Insight
 4 Khalni Garden
 4 Vault of Whispers
 1 Forest
-6 Swamp
-3 Darkmoss Bridge
+8 Swamp
+1 Darkmoss Bridge
 
 Sideboard:
 
@@ -24,3 +27,4 @@ CT:
 Plant
 NCT:
 Map
+Clue
