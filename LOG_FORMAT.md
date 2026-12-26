@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 13 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `efb843628f8f` (changes when any log phrase in `index.html` changes)
+- **Format version:** 14 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `ea5554efd1b9` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -51,7 +51,7 @@ Notes: ok game
 
 | Part | Rule |
 |---|---|
-| Header | `G<number> \| vs <opponent deck> \| <YYYY-MM-DD> \| <OTP or OTD> \| <result>`. `OTP` means Hero is on the play, `OTD` on the draw. The result is `W` or `L` from Hero's side. It stays `W/L` while the game is unfinished, when a custom end line was typed in best of one, or when a best-of-three game was a draw. |
+| Header | `G<number> \| vs <opponent deck> \| <YYYY-MM-DD> \| <OTP or OTD> \| <result>`. `OTP` means Hero is on the play, `OTD` on the draw. The result is `W` or `L` from Hero's side. It stays `W/L` while the game is unfinished, when a custom end line was typed in best of one, or when the game was a draw. |
 | Format, source | Only in translated logs, see [Translated logs](#translated-logs). |
 | Match | Optional, see [Matches and sideboarding](#matches-and-sideboarding). |
 | Setup | `--0--`, then `Mull?:` (number of mulligans) and `Hand:` for Hero. Then `--Opp--`, `O.Mull?:` and `O.Hand:` for the opponent. |
@@ -59,7 +59,7 @@ Notes: ok game
 | Seeds | `SEED_H:` and `SEED_O:` list each library after the opening hands, top card first, separated by `\|` with no spaces. In tournament practice, cards put on the bottom after a mulligan are the last cards here (after 2 mulligans, the last 2). A line is left out when that library is unknown or empty. |
 | Turns | See section 2. |
 | Footer | An empty line, the end line, then optional `Grades: `, `Problems: ` and `Notes: ` lines, each left out when blank. |
-| End line | `End: Opp concedes T<n>.` or `End: Hero concedes T<n>.`, with the final period. The recorder writes "concedes" however the game was lost. A custom end line can be any text. |
+| End line | `End: Opp concedes T<n>.` or `End: Hero concedes T<n>.`, with the final period. The recorder writes "concedes" however the game was lost, including at 0 life or by drawing from an empty library, which end the game by themselves. `End: Draw T<n>.` when both players lost at once. A custom end line can be any text. |
 | Grades | `<card> - Good, <card> - Bad` by default, but free text. |
 | Separator | `==================` (18 `=`) after each finished game, then an empty line. |
 
@@ -243,7 +243,7 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Draws from a loot or rummage effect | ` // Hero draws <n> (<card>, <card>)`, or `Opp draws ...` |
 | Monarch draw | `Monarch draw <card>`, see below |
 | Dredge | `Dredge <card> (mill <n>: <card>, <card>)`; see below for the draw step |
-| Discard | `discard <card>` |
+| Discard | `discard <card>`; on the `et` line this is usually the discard down to 7 cards at end of turn |
 | Sacrifice | `Sac <card>` |
 | Dies | `<card> dies`, or `<card> dies in combat` |
 | Exile from battlefield or hand | `Exile <card>` |
@@ -360,6 +360,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 14 | 2026-12-26 | Games end by themselves at 0 life or on a draw from an empty library. Added `End: Draw T<n>.` for when both players lose at once. Cards over the maximum hand size are discarded at the end of the `et` line |
 | 13 | 2026-12-26 | Added `Plot <card>`, for exiling a card from hand with plot |
 | 12 | 2026-12-26 | Added ` // [advice for Opp]`, written when the player asks Claude what the opponent should do |
 | 11 | 2026-12-25 | A spell with a sacrifice as a cost (Rite of Consumption, Fanatical Offering, Eviscerator's Insight) is written as `Sac <card>, <spell> (sacrificed <card>) @ <target>`. `Combat damage` now includes trample damage from blocked attackers. A Map's explore writes `reveal <card>, <card> to hand` for a land, otherwise `explore (reveals <card>)` and `<creature> +1 +1/+1 (<total> total)` |
@@ -389,6 +390,7 @@ ${card.morphed ? 'Morph' : card.name} gets +${p}/+${t}
 ${card.name} +${n} +1/+1 (${card.counters['+1/+1']} total)
 ${card.name} +1 ${type} (${total} total)
 ${card.name} +1 stun (${card.counters.stun} total)
+${card.name} -${n} ${type} (${left || 'none'} remaining)
 ${card.name} -1 ${type}${note}
 ${card.name} @ ${stackItem.target.name}
 ${card.name} [put into play]
@@ -611,8 +613,8 @@ ${weight} ${size}px ${FONT}
 cast ${card.name} from exile
 cast ${card.name} from exile (${parts})
 discarded ${discardedNames.join(', ')}
-End: Hero concedes T${endTurn}.
-End: Opp concedes T${endTurn}.
+End: ${playerLabel(loser)} concedes T${turn}.
+End: Draw T${turn}.
 flashback ${card.name}
 flashback ${card.name} (${parts})
 M${m.number} | vs ${state.oppDeckName} | ${today} | Bo3 | ${score} | ${result}

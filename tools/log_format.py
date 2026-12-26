@@ -22,7 +22,7 @@ TRIGGER_CALL = re.compile(r"\bpushTrigger\(|\btriggerName:\s*")
 # Phrases built in a variable first, then logged
 BUILT = re.compile(r"\b(?:base|baseName|notation|newLogText|costNote|endLine|text)\s*=(?!=)\s*")
 # Strings the patterns above also catch that never reach the log
-NOT_LOGGED = {"hand", "export-output", "resume-log-input", "Custom action notation:"}
+NOT_LOGGED = {"hand", "hero", "opp", "export-output", "resume-log-input", "Custom action notation:"}
 STRING_START = "'\"`"
 
 
