@@ -44366,6 +44366,7 @@ const DIFFICULTIES = {
     name: 'Nightmare',
     hint: 'Knows everything, even the order of both libraries. An over-the-top villain who won\'t spoil your draws.',
     seesLife: true, knowsOwnDeck: true, knowsHeroDeck: true, knowsHeroHand: true, knowsLibraryOrder: true,
+    wantsShortUpdates: true, // knowing everything, it can keep track of the board itself; the others get the full board every time
     hasOwnProject: true, // its character, running jokes and instructions are kept in a Claude project of its own, not here
   },
 };
@@ -44408,9 +44409,10 @@ Before you answer, check without writing it out:
 
 How to answer:
 - I move your cards for you. So however you talk, make the exact play clear and put it in bold: the cards in order, their targets, the lands you tap, and which creatures attack or block. If you do nothing, say that you pass.
-- Play ahead instead of stopping at every step. Go on until I have a real choice to make, or until something happens that you can't know yet.
-- End with your stop points: what I could do next at which you want the chance to respond. Only stop me where you have the mana or a free spell for it and it matters. I play on until one of them happens, and you pass on everything else. If you have none, say so.
-- You get the full board at the start of your turn, and short updates in between. Keep track of the board from the plays. Where your count differs from an update, the update is right. If you lose track, ask for the full board.
+- On your own turn, cover the whole turn in one answer: every play, every attack, and what you hold back when you end the turn. I do nothing for you on your turn that you didn't say. If something I do or a card you draw could change the rest, say where I should ask you again.
+- On my turn, end with your stop points: what I could do next at which you want the chance to respond. Only stop me where you have the mana or a free spell for it and it matters. I play on until one of them happens, and you pass on everything else. If you have none, say so.
+- Stop points end with my turn. I ask you again on each of your own turns, so never tell me now what to play for you then.
+- Every question comes with the full board, which replaces all earlier ones. If it doesn't match what you expected, go by the board and say what is different.
 - This is a new game. If this chat has an earlier one, its board, hands and plays no longer count.
 - If the position is unclear or a rules text is missing, say so instead of making it up.${level.knowsHeroDeck ? `
 - The matchup notes below are strategy advice for your deck. Where they say how to answer, or which information to ignore, follow the instructions here instead.` : ''}
@@ -44422,7 +44424,7 @@ const getAdvisorFollowUp = (level, isShort) => [
   level.hasOwnProject ? 'Your character and instructions from this project, and the notes and rules text from earlier in this chat, still apply.'
     : 'Your character, your instructions and the rules text from earlier in this chat still apply: make the same checks, make the exact play clear, end with your stop points, and use only what you know.',
   isShort ? 'This is a short update: work out the rest of the board from the last full board and the plays since then.'
-    : 'The board and plays below replace the earlier ones.',
+    : 'The board and plays below replace all earlier ones.',
   ...(level.knowsLibraryOrder ? [LIBRARY_SECRET] : []),
 ].join(' ');
 
@@ -44503,7 +44505,7 @@ function getNewPlays(before, log) {
   const line = now[last] === old[last] ? []
     : /^[a-z][a-z0-9]: $/.test(phase) && now[last].startsWith(old[last]) ? [`${phase}(goes on) ${now[last].slice(old[last].length).replace(/^[ ,/]+/, '')}`]
     : [`${now[last]} [this line is repeated from its start]`];
-  return [...line, ...now.slice(last + 1)].join('\n') || 'nothing new';
+  return [...line, ...now.slice(last + 1)].join('\n');
 }
 
 function hideInPhaseLine(content, active, startsWithDraw) {
@@ -44649,7 +44651,7 @@ function describeLibraryChange(before) {
     return library.length <= (before?.[player].length ?? -1)
       && library.every((name, i) => name === before[player][before[player].length - library.length + i]);
   });
-  return isSame ? `The order is the one you already have. Left, counted from the bottom: ${getZone('hero', 'library').length} cards in Hero's library, ${getZone('opp', 'library').length} in yours.`
+  return isSame ? `The order is still the one sent with the last full board. Left, counted from the bottom: ${getZone('hero', 'library').length} cards in Hero's library, ${getZone('opp', 'library').length} in yours.`
     : describeLibraryOrder();
 }
 
@@ -44690,12 +44692,21 @@ function isHeroPlayUnasked() {
   return state.phase === 'co' && state.activePlayer === 'hero' && state.attackers.length > 0 && !state.combatDamageDealt;
 }
 
+// The opponent is on its own turn, past the upkeep, and hasn't been asked yet. Again only in games played with advice.
+function isOppTurnUnasked() {
+  if (state.activePlayer !== 'opp' || state.phase === 'uk') return false;
+  const isAdvice = line => line.includes('[advice for Opp]');
+  const turnStart = state.log.findLastIndex(line => line.startsWith('--'));
+  return state.log.some(isAdvice) && !state.log.slice(turnStart).some(isAdvice);
+}
+
 function renderAdvisorButton() {
   const button = document.getElementById('btn-advisor');
-  const isUnasked = isHeroPlayUnasked();
+  const isHeroPlay = isHeroPlayUnasked();
+  const isUnasked = isHeroPlay || isOppTurnUnasked();
   button.classList.toggle('hidden', !isHeroOnDredge());
   button.classList.toggle('ask-again', isUnasked);
-  button.textContent = isUnasked ? 'Hero acted. What would they do?' : 'What would they do?';
+  button.textContent = isHeroPlay ? 'Hero acted. What would they do?' : isUnasked ? 'Their turn. What would they do?' : 'What would they do?';
 }
 
 // ---- Matchup notes and rules text ----
@@ -44796,7 +44807,7 @@ async function openAdvisor() {
     match: describeMatch(level),
     ownLibrary: level.knowsOwnDeck && !level.knowsLibraryOrder ? describeOwnLibrary() : null,
     libraryOrder: level.knowsLibraryOrder ? describeLibraryOrder() : null,
-    libraryChange: level.knowsLibraryOrder ? describeLibraryChange(getSentThisGame()?.libraries) : null,
+    libraryChange: level.wantsShortUpdates ? describeLibraryChange(getSentThisGame()?.libraries) : null,
     heroDeckName: null, heroDeck: null,
     cardNames: [...new Set([...getViewCardNames(view), ...libraryNames])].sort(),
     brain: null, brainError: false, rulesError: false, isLoaded: false,
@@ -44851,12 +44862,12 @@ function getSentThisGame() {
 const getSentToChat = () => document.getElementById('advisor-new-chat').checked ? null : advisor.sent;
 
 // The plays for a short update, or null when the full board is due: in a chat that hasn't had one since the
-// opponent's turn began, or after an undo
+// opponent's turn began, after an undo, or when nothing was played since. That last one may mean that the
+// copied text was never pasted. For the same reason the plays always go back to the last full board.
 function getShortUpdatePlays() {
   const sent = getSentToChat();
-  if (!sent?.log || sent.oppTurn !== advisor.oppTurn) return null;
-  const plays = getNewPlays(sent.log, advisor.fullLog);
-  return plays === null || advisor.level.seesLife ? plays : hideLifeTotals(plays);
+  if (!advisor.level.wantsShortUpdates || !sent?.log || sent.log === advisor.fullLog || sent.oppTurn !== advisor.oppTurn) return null;
+  return getNewPlays(sent.log, advisor.fullLog);
 }
 const isShortUpdate = () => !document.getElementById('advisor-full-board').checked && getShortUpdatePlays() !== null;
 
@@ -44883,7 +44894,7 @@ function renderAdvisorNotes() {
   const notes = [
     ['', `${level.name}. ${level.hint}`],
     getSentToChat() && (!level.knowsHeroDeck || (getSentToChat().notes && !hasNewNotes())) ? ['', 'Short version: this game\'s chat already has the instructions. '
-      + (isShortUpdate() ? 'Only the plays since your last question and a status line are copied.' : 'The full board and the last few turns are copied.')]
+      + (isShortUpdate() ? 'Only the plays since the last full board and a status line are copied.' : 'The full board and the last few turns are copied.')]
       : !level.knowsHeroDeck ? ['', 'The matchup notes are left out, because they describe your deck.']
       : brainError ? ['warning', 'The matchup notes could not be loaded, so they are left out. Close and reopen to try again.']
       : !brain.plan ? ['warning', `No notes for ${deckName} yet. Using the general notes only.`]
@@ -44917,7 +44928,7 @@ function formatAdvisorRequest() {
     ...(level.knowsHeroDeck && (!isFollowUp || hasNewNotes()) ? getNotesSections() : []),
     ...(isShort ? [
       ['STATUS', describeStatus(advisor.view, level, floatingMana)],
-      ['PLAYS SINCE YOUR LAST ANSWER', getShortUpdatePlays()],
+      ['PLAYS SINCE THE LAST FULL BOARD (all of them, also the ones you have seen before)', getShortUpdatePlays()],
       ...(level.knowsLibraryOrder ? [['THE LIBRARIES (secret)', advisor.libraryChange]] : []),
     ] : [
       ['THIS GAME', [`Your deck: ${deckName}.`,
@@ -44943,6 +44954,7 @@ async function copyForClaude() {
   const question = document.getElementById('advisor-question').value.trim();
   const { level, title, deckName, heroDeckName, snapshot, brain } = advisor;
   const request = advisor;
+  const isShort = isShortUpdate();
   const isCopied = await copyAdvisorText(formatAdvisorRequest(),
     `Copied. Paste it into ${level.hasOwnProject ? `a chat in your ${level.name} project` : 'a chat with Claude'}, and ask any follow-up there.`);
   if (!isCopied || advisor !== request) return;
@@ -44954,8 +44966,12 @@ async function copyForClaude() {
   const known = [...(getSentToChat()?.cardNames || []), ...getNewCardNames().filter(name => RULES_CACHE[name])];
   const notes = brain ? JSON.stringify(getNotesSections()) : getSentToChat()?.notes || null;
   storeAdvisorData('mtg_advisor_sent', {
-    gameId: state.gameId, notes, cardNames: known, log: request.fullLog, oppTurn: request.oppTurn,
-    libraries: request.level.knowsLibraryOrder ? { hero: getZone('hero', 'library'), opp: getZone('opp', 'library') } : null,
+    gameId: state.gameId, notes, cardNames: known,
+    // About the last full board, which short updates build on
+    ...(isShort ? { log: request.sent.log, oppTurn: request.sent.oppTurn, libraries: request.sent.libraries } : {
+      log: request.fullLog, oppTurn: request.oppTurn,
+      libraries: level.knowsLibraryOrder ? { hero: getZone('hero', 'library'), opp: getZone('opp', 'library') } : null,
+    }),
   });
   logAdviceAsked();
 }
