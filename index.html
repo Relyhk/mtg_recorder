@@ -43541,11 +43541,46 @@ function resetGameState() {
 const PLAYER_NAMES = { hero: 'Hero', opp: 'Opponent' };
 const PHASE_NAMES = { uk: 'Upkeep', dr: 'Draw', m1: 'Main 1', co: 'Combat', m2: 'Main 2', et: 'End step' };
 
+// How many cards of their own library a player privately looks at when these resolve.
+// Covers the cards in decks/; add an entry when a new deck brings another one.
+const LIBRARY_LOOK_TRIGGERS = {
+  'Augur of Bolas': 3, 'Candy Trail': 2, 'Conduit Pylons': 1, 'Crystal Grotto': 1, 'Faerie Seer': 2, "Giant's Boulder": 2, 'Lembas': 1,
+};
+const LIBRARY_LOOK_SPELLS = {
+  'Ancient Stirrings': 5, 'Drown in Sorrow': 1, 'Experimental Augury': 3, 'Lead the Stampede': 5, 'Ponder': 3, 'Preordain': 2,
+};
+const LIBRARY_LOOK_BARGAINED = { "Rowan's Grim Search": 4, 'Torch the Tower': 1 };
+
+function getLibraryLookCount(item) {
+  // Notes and abilities typed in by hand, such as "Thraben Inspector triggered (scry 1)"
+  const typed = item.name.match(/\b(?:scry|surveil) (\d+)/i);
+  if (typed) return parseInt(typed[1], 10);
+  if (item.isCard) {
+    const name = item.cardObj.name;
+    return lookupCard(LIBRARY_LOOK_SPELLS, name) || (wasBargained(item) && lookupCard(LIBRARY_LOOK_BARGAINED, name)) || 0;
+  }
+  if (item.room) return item.room === 'Lost Well' ? 2 : 0;
+  if (item.watcher) return item.watcher.name === 'Delver of Secrets' ? 1 : 0;
+  return item.name.endsWith(' ETB') ? lookupCard(LIBRARY_LOOK_TRIGGERS, item.name.replace(/ ETB$/, '')) || 0 : 0;
+}
+
+// The library cards that the top item of the stack is about to show its controller, as
+// { player, source, names }, or null. Items further down wait: the library can still change.
+function getLibraryLook() {
+  const item = state.stack[state.stack.length - 1];
+  const count = item ? getLibraryLookCount(item) : 0;
+  const names = count ? getZone(item.player, 'library').slice(0, count) : [];
+  // A game resumed from a log may not know its library
+  if (names.length === 0 || names.includes('Unknown')) return null;
+  return { player: item.player, source: item.isCard ? item.cardObj.name : item.name, names };
+}
+
 let shareView = null;
 let shareBlob = null;
 
 // The board as `viewer` sees it: the other player's hand is a count plus the cards marked
-// revealed, their face-down creatures have no name, and libraries are only counted.
+// revealed, their face-down creatures have no name, and libraries are only counted. When the viewer is
+// about to scry or the like, the cards they will look at are shown to them.
 // With handCountOnly, the revealed cards in the other player's hand are left out too.
 function buildShareView(viewer, showHiddenDeck, handCountOnly = false) {
   const hiddenPlayer = opponentOf(viewer);
@@ -43605,6 +43640,8 @@ function buildShareView(viewer, showHiddenDeck, handCountOnly = false) {
   };
   const byName = (a, b) => a.name.localeCompare(b.name);
 
+  const look = getLibraryLook();
+
   const describePlayer = player => {
     const isHidden = player === hiddenPlayer;
     const hand = getZone(player, 'hand');
@@ -43629,6 +43666,10 @@ function buildShareView(viewer, showHiddenDeck, handCountOnly = false) {
       badges,
       zones: [
         { label: `Hand (${hand.length})`, cards: group(seen.map(c => describe(c, player, 'hand'))), unknown: hand.length - seen.length },
+        ...(look && look.player === viewer && !isHidden ? [{
+          label: `Top ${look.names.length === 1 ? 'card' : `${look.names.length} cards`} of library, seen with ${look.source}${look.names.length === 1 ? '' : ' (top card first)'}`,
+          cards: look.names.map(name => describe({ name }, player, 'library')),
+        }] : []),
         { label: 'Creatures', cards: group(inSubzone('creature')) },
         { label: 'Lands', cards: group(inSubzone('land').sort(byName)) },
         { label: 'Other permanents', cards: group(inSubzone('other')) },
@@ -43863,6 +43904,9 @@ function openShareModal() {
   const probe = new File([], 'board.png', { type: 'image/png' });
   document.getElementById('share-send').classList.toggle('hidden', !navigator.canShare?.({ files: [probe] }));
   document.getElementById('share-copy-image').classList.toggle('hidden', !window.ClipboardItem || !navigator.clipboard?.write);
+  // A scry is a question for the player who scries, and only their view shows the cards
+  const look = getLibraryLook();
+  if (look) document.querySelector(`input[name="share-hidden"][value="${opponentOf(look.player)}"]`).checked = true;
   renderShareView();
 }
 
@@ -43951,7 +43995,7 @@ Before you answer, check:
 How to answer:
 - Start with the play. Then give one or two sentences on why.
 - If it is close, also name the second-best play.
-- Use only what the Opponent can know. Hero's hand and both libraries are hidden, and draws are left out of the log. Don't guess at them as if you had seen them.
+- Use only what the Opponent can know. Hero's hand and both libraries are hidden, except for cards the board lists as the top of the Opponent's library, and draws are left out of the log. Don't guess at them as if you had seen them.
 - If the position is unclear or a rules text is missing, say so instead of making it up.
 - I may ask follow-up questions about the same position.`;
 
