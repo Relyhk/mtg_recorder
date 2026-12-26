@@ -843,6 +843,8 @@ button.mull-card:hover { filter: brightness(1.3); }
   padding: 4px 0;
   z-index: 100;
   min-width: 160px;
+  max-height: calc(100vh - 20px);
+  overflow-y: auto;
   box-shadow: 0 4px 20px rgba(0,0,0,0.5);
 }
 
@@ -897,6 +899,11 @@ button.mull-card:hover { filter: brightness(1.3); }
 body.targeting-active .stack-item { cursor: crosshair; outline: 1px dashed #c8a000; }
 body.targeting-active .stack-item button { pointer-events: none; opacity: 0.4; }
 body.targeting-active .card { cursor: crosshair !important; outline: 1px dashed #c8a000; }
+body.targeting-active .combat-attacker { cursor: crosshair; outline: 1px dashed #c8a000; }
+/* Picking the attacker to block: only the attackers stand out */
+body.targeting-attacker .card, body.targeting-attacker .stack-item { outline: none; }
+body.targeting-attacker .card.attacking, body.targeting-attacker .combat-attacker { opacity: 1; outline: 2px solid #ffd23f; outline-offset: 1px; }
+body.targeting-attacker .targeting-banner .target-other { display: none; }
 
 /* Modal */
 .modal-overlay {
@@ -35279,9 +35286,9 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 <div id="targeting-banner" class="targeting-banner hidden">
   <span id="targeting-label">Select target</span>
   <input id="targeting-annotation" class="targeting-annotation" type="text" placeholder="annotation (e.g. kicked)" />
-  <button class="lib-btn" onclick="resolveTarget('Hero')">Hero</button>
-  <button class="lib-btn" onclick="resolveTarget('Opp')">Opp</button>
-  <button class="lib-btn" onclick="resolveTarget(null)">No Target</button>
+  <button class="lib-btn target-other" onclick="resolveTarget('Hero')">Hero</button>
+  <button class="lib-btn target-other" onclick="resolveTarget('Opp')">Opp</button>
+  <button class="lib-btn target-other" onclick="resolveTarget(null)">No Target</button>
   <button class="lib-btn" style="background:var(--btn-danger)" onclick="cancelTargeting()">Cancel</button>
 </div>
 
@@ -36348,7 +36355,7 @@ function renderCombat() {
       ? blockers.map(b => `<span class="combat-blocker">${escHtml(b.blockerName)}</span>`).join('')
       : '<span class="combat-blocker unblocked-label">unblocked</span>';
     return `<div class="combat-pair">
-      <span class="combat-attacker${isUnblocked ? ' unblocked' : ''}">${escHtml(attacker.name)}</span>
+      <span class="combat-attacker${isUnblocked ? ' unblocked' : ''}" onclick="combatAttackerClick(event, ${attacker.cardId}, '${attacker.player}')">${escHtml(attacker.name)}</span>
       <span class="combat-vs">⚔</span>
       <span class="combat-blockers">${blockerHtml}</span>
     </div>`;
@@ -36381,6 +36388,7 @@ function renderZone(elementId, cards, player, zoneName, castableCards, hiddenHan
     let classes = 'card';
     if (card.tapped) classes += ' tapped';
     if (card.morphed) classes += ' morphed';
+    if (zoneName === 'battlefield' && state.attackers.some(a => a.cardId === card.id)) classes += ' attacking';
     if (card.revealed && zoneName === 'hand') classes += ' revealed';
     const colorClass = getCardColorClass(card.name, zoneName === 'battlefield' ? card.subzone : null);
     if (colorClass) classes += ` ${colorClass}`;
@@ -36518,6 +36526,7 @@ let battlefieldAttachedIds = new Set(); // ids of cards that are attached to som
 // callback(targetName, ref): ref describes what was clicked (see makeTargetRef), null for "No Target".
 // opts.accept(ref) returns null if the target is fine, or a short reason it isn't (picker stays open).
 // opts.onCancel runs if the picker is cancelled; opts.keepAnnotation carries typed text over.
+// opts.attackersOnly highlights the attackers and hides the Hero, Opp and No Target buttons.
 function enterTargetingMode(label, callback, showAnnotation = false, opts = {}) {
   if (targetingMode) cancelTargeting();
   targetingMode = { callback, label, accept: opts.accept, onCancel: opts.onCancel };
@@ -36527,13 +36536,14 @@ function enterTargetingMode(label, callback, showAnnotation = false, opts = {}) 
   ann.classList.toggle('hidden', !showAnnotation);
   document.getElementById('targeting-banner').classList.remove('hidden');
   document.body.classList.add('targeting-active');
+  document.body.classList.toggle('targeting-attacker', !!opts.attackersOnly);
 }
 
 function exitTargetingMode() {
   targetingMode = null;
   if (triggerTargetQueue.length) setTimeout(startNextTriggerTargets, 0); // may have waited for this picker
   document.getElementById('targeting-banner').classList.add('hidden');
-  document.body.classList.remove('targeting-active');
+  document.body.classList.remove('targeting-active', 'targeting-attacker');
 }
 
 function getTargetingAnnotation() {
@@ -36621,7 +36631,17 @@ function cardClick(event, cardId, player, zone) {
     menu.style.top = Math.min(event.clientY, window.innerHeight - actions.length * 30 - 10) + 'px';
   }
   menu.classList.remove('hidden');
+  // Keep the whole menu on screen; one taller than the window scrolls
+  menu.scrollTop = 0;
+  const rect = menu.getBoundingClientRect();
+  menu.style.top = Math.max(10, Math.min(rect.top, window.innerHeight - rect.height - 10)) + 'px';
   activeMenu = menu;
+}
+
+// The attacker names in the combat zone can be clicked as targets too. On a phone the attacker's
+// side of the board is hidden while you look at the blockers.
+function combatAttackerClick(event, cardId, player) {
+  if (targetingMode) cardClick(event, cardId, player, 'battlefield');
 }
 
 document.addEventListener('click', closeMenu);
@@ -40889,8 +40909,11 @@ function getActionsForCard(card, player, zone) {
       if (isActivePlayer) {
         actions.push({ label: `Attack: ${displayName}`, fn: () => attackWithCreature(card, player), warn: isSummoningSick(card, player) });
       } else {
-        for (const attacker of state.attackers) {
+        if (state.attackers.length === 1) {
+          const [attacker] = state.attackers;
           actions.push({ label: `Block ${attacker.name}`, fn: () => blockWithCreature(card, player, attacker.cardId, attacker.name) });
+        } else if (state.attackers.length > 1) {
+          actions.push({ label: 'Block (click an attacker)', fn: () => chooseAttackerToBlock(card, player) });
         }
       }
     }
@@ -41311,6 +41334,21 @@ function attackWithAll() {
   logAction(`${names.join(', ')} attack`, player);
   for (const card of creatures) checkSpecificTriggers('attacks', card, player);
   renderGame();
+}
+
+// Pick the attacker on the board, or its name in the combat zone
+function chooseAttackerToBlock(blocker, player) {
+  const blocks = ref => state.blockerAssignments.some(b => b.blockerCardId === blocker.id && b.attackerCardId === ref.cardId);
+  enterTargetingMode(`Block with ${blocker.morphed ? 'Morph' : blocker.name} — click an attacker`, (name, ref) => {
+    const attacker = state.attackers.find(a => a.cardId === ref.cardId);
+    blockWithCreature(blocker, player, attacker.cardId, attacker.name);
+  }, false, {
+    attackersOnly: true,
+    accept: ref => {
+      if (!findCard(blocker.id, player, 'battlefield')) return `${blocker.name} is no longer on the battlefield`;
+      return TARGET_RULES.attackingCreature(ref, player) || (blocks(ref) ? 'already blocking it' : null);
+    },
+  });
 }
 
 function blockWithCreature(blocker, blockerPlayer, attackerCardId, attackerName) {
