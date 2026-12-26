@@ -3,7 +3,7 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 14 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Format version:** 15 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
 - **Phrase fingerprint:** `ea5554efd1b9` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
@@ -228,7 +228,7 @@ A target is a card name, `Hero`, `Opp`, `Morph`, or a spell's name for a counter
 | Any other trigger resolves | ` // <trigger name> resolves`; the names are in the phrase list |
 | Triggered or activated by hand | `<card> triggered`, `<card> activated`, plus any `(<detail>)` and `@ <target>` |
 
-- If a card leaves the graveyard before its unearth ability resolves, ` // Unearth <card> (haste, exile at EOT) fizzles` comes just before the text for the move, and the card never reaches the battlefield.
+- If a card leaves the graveyard before its unearth ability resolves, ` // Unearth <card> (haste, exile at EOT) fizzles` comes just before the text for the move, and the card never reaches the battlefield. The same goes for Sneaky Snacker's return trigger: ` // Sneaky Snacker returns fizzles`.
 - `<text as cast>` is the whole cast text, with its detail and target. `Lightning Bolt @ Opp` later gives `Lightning Bolt @ Opp resolves`.
 - Automatic triggers are only logged when they resolve, not when they go on the stack.
 - Lands, and permanents played straight to the battlefield, have no `resolves`.
@@ -360,6 +360,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 15 | 2026-12-26 | Sneaky Snacker's return trigger now fizzles if the card leaves the graveyard before it resolves |
 | 14 | 2026-12-26 | Games end by themselves at 0 life or on a draw from an empty library. Added `End: Draw T<n>.` for when both players lose at once. Cards over the maximum hand size are discarded at the end of the `et` line |
 | 13 | 2026-12-26 | Added `Plot <card>`, for exiling a card from hand with plot |
 | 12 | 2026-12-26 | Added ` // [advice for Opp]`, written when the player asks Claude what the opponent should do |

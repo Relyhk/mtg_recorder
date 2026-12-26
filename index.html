@@ -37395,8 +37395,14 @@ const SPECIFIC_TRIGGERS = [
     check: (drawPlayer, cardOwner) => drawPlayer === cardOwner &&
       (drawPlayer === 'hero' ? state.heroDrawnThisTurn : state.oppDrawnThisTurn) === 3,
     triggerName: 'Sneaky Snacker returns',
-    // Moves the actual card from graveyard to the stack; it enters tapped on resolve
-    movesCard: true, entersTapped: true, destSubzone: 'creature' },
+    // The card stays in the graveyard until the trigger resolves, so it can be exiled in response
+    extra: card => ({ graveyardCardId: card.id }),
+    onResolve: (owner, item) => {
+      const card = getZone(owner, 'graveyard').find(c => c.id === item.graveyardCardId);
+      if (!card) return;
+      card.subzone = 'creature';
+      moveCard(card, owner, 'graveyard', owner, 'battlefield', { tapped: true });
+    } },
 
   // ---- cycling ----
   { name: 'Drannith Healer', zone: 'battlefield', event: 'card_cycled',
@@ -37568,23 +37574,11 @@ function checkSpecificTriggers(event, ...args) {
       if (!trigger.check(...args, owner)) continue;
       for (const copy of copies) {
         if (trigger.checkPerCopy && !trigger.checkPerCopy(copy, ...args)) continue;
-        if (trigger.movesCard) {
-          // Remove from source zone and push the actual card onto the stack
-          const idx = zone.findIndex(c => c.id === copy.id);
-          if (idx === -1) continue;
-          zone.splice(idx, 1);
-          copy.subzone = trigger.destSubzone || 'other';
-          state.stack.push({
-            id: copy.id, name: trigger.triggerName, player: owner, isCard: true,
-            cardObj: copy, entersTapped: !!trigger.entersTapped,
-          });
-        } else {
-          pushTrigger(trigger.triggerName, owner, {
-            sourceCardId: copy.id, sourceCardName: copy.name,
-            watcher: { name: trigger.name, event: trigger.event },
-            ...(trigger.extra ? trigger.extra(copy, ...args) : {}),
-          });
-        }
+        pushTrigger(trigger.triggerName, owner, {
+          sourceCardId: copy.id, sourceCardName: copy.name,
+          watcher: { name: trigger.name, event: trigger.event },
+          ...(trigger.extra ? trigger.extra(copy, ...args) : {}),
+        });
       }
     }
   }
@@ -38524,8 +38518,7 @@ const targetIsCreature = ref => {
   return card && isCreatureCard(card) ? null : 'must be a creature on the battlefield';
 };
 const targetIsPermanent = ref => ref.zone === 'battlefield' ? null : 'must be a permanent';
-// Cards returning through a trigger sit on the stack but aren't spells
-const isSpellItem = item => !!item && item.isCard && !item.entersTapped;
+const isSpellItem = item => !!item && item.isCard;
 const targetIsSpell = (what, pred = () => true) => ref => {
   const item = getTargetStackItem(ref);
   return isSpellItem(item) && pred(item.cardObj) ? null : `must be ${what} on the stack`;
@@ -39414,7 +39407,7 @@ function exileGraveyard(player) {
 
 function graveyardIntoLibrary(player) {
   const cards = [...getZone(player, 'graveyard')];
-  for (const card of cards) clearUnearth(card);
+  for (const card of cards) clearGraveyardReturns(card);
   getZone(player, 'graveyard').length = 0;
   libraryOf(player).push(...cards.map(c => c.name));
   shuffle(libraryOf(player));
@@ -39513,7 +39506,7 @@ const ACTIVATED_ABILITIES = {
     resolve: abilityOnTargets((card, owner) => {
       const gy = getZone(owner, 'graveyard');
       gy.splice(gy.indexOf(card), 1);
-      clearUnearth(card);
+      clearGraveyardReturns(card);
       libraryOf(owner).push(card.name);
       logAction(`${card.name} to bottom of library`, owner);
     }) },
@@ -40520,7 +40513,7 @@ const TRIGGER_EFFECTS = {
   },
   monarch: { onResolve: player => becomeMonarch(player) },
   unearth: { onResolve: (player, item) => {
-    const card = getZone(player, 'graveyard').find(c => c.id === item.unearthCardId);
+    const card = getZone(player, 'graveyard').find(c => c.id === item.graveyardCardId);
     if (!card) return;
     card.subzone = getCardType(card.name) === 'Creature' ? 'creature' : 'other';
     card.unearthed = true;
@@ -40611,7 +40604,7 @@ Object.assign(SPELL_RESOLVE_EFFECTS, {
     for (const card of back) {
       const gy = getZone(player, 'graveyard');
       gy.splice(gy.indexOf(card), 1);
-      clearUnearth(card);
+      clearGraveyardReturns(card);
       libraryOf(player).push(card.name);
       logAction(`shuffle ${card.name} into library`, player);
     }
@@ -40670,7 +40663,7 @@ const creatureToLibraryTop = {
     if (!pick) return;
     const gy = getZone(player, 'graveyard');
     gy.splice(gy.indexOf(pick.card), 1);
-    clearUnearth(pick.card);
+    clearGraveyardReturns(pick.card);
     libraryOf(player).unshift(pick.card.name);
     logAction(`${pick.card.name} to top of library`, player);
   },
@@ -40899,17 +40892,18 @@ function unearthActivate(card, player) {
   if (!getZone(player, 'graveyard').includes(card)) return;
   saveSnapshot();
   const notation = `Unearth ${card.name} (haste, exile at EOT)`;
-  pushTrigger(notation, player, { effect: 'unearth', unearthCardId: card.id });
+  pushTrigger(notation, player, { effect: 'unearth', graveyardCardId: card.id });
   logAction(notation, player);
   renderGame();
 }
 
-const isBeingUnearthed = card => state.stack.some(s => s.unearthCardId === card.id);
+const isBeingUnearthed = card => state.stack.some(s => s.effect === 'unearth' && s.graveyardCardId === card.id);
 
-// A card that leaves the graveyard can no longer be unearthed: take the ability off the stack.
+// A card that leaves the graveyard can no longer return from it: take its unearth ability or
+// return trigger (Sneaky Snacker) off the stack.
 // Call before logging the move, so the log reader sees the fizzle first.
-function clearUnearth(card) {
-  for (const item of state.stack.filter(s => s.unearthCardId === card.id)) {
+function clearGraveyardReturns(card) {
+  for (const item of state.stack.filter(s => s.graveyardCardId === card.id)) {
     state.stack.splice(state.stack.indexOf(item), 1);
     logEvent(`${item.name} fizzles`);
   }
@@ -41306,7 +41300,7 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   }
 
   from.splice(idx, 1);
-  if (fromZone === 'graveyard') clearUnearth(card);
+  if (fromZone === 'graveyard') clearGraveyardReturns(card);
   card.zc = (card.zc || 0) + 1; // a card that changed zones is no longer the same target
   card.damage = 0;
   delete card.spared;
@@ -42360,7 +42354,6 @@ const expandedStackItems = new Set();
 function getDefaultResolveZone(item) {
   const card = item.cardObj;
   if (!card) return null;
-  if (item.entersTapped) return card.subzone === 'other' ? 'other' : 'creature';
   if (card.morphed) return 'creature';
   const type = getCardType(card.name);
   if (!type) return null;
@@ -42769,7 +42762,7 @@ function resolveAndLog(id, destination) {
       if (card.rebound) card.castableFrom = 'exile';
     } else {
       attachResolvingAura(item);
-      putOntoBattlefield(card, item.player, destination, { tapped: item.entersTapped });
+      putOntoBattlefield(card, item.player, destination);
     }
   }
   if (item.isCard && destination === 'graveyard') resolvingCardId = item.cardObj.id;
@@ -43239,6 +43232,7 @@ function cardToLibrary(card, player, fromZone, position) {
   const idx = from.findIndex(c => c.id === card.id);
   if (idx === -1) return;
   from.splice(idx, 1);
+  if (fromZone === 'graveyard') clearGraveyardReturns(card);
   if (position === 'top') lib.unshift(card.name);
   else lib.push(card.name);
   logAction(`${card.name} to ${position} of library`, player);
@@ -43328,7 +43322,7 @@ function moveAllFromZone(player, sourceZone, destZone) {
       const idx = from.findIndex(c => c.id === card.id);
       if (idx !== -1) {
         from.splice(idx, 1);
-        if (actualFromZone === 'graveyard') clearUnearth(card);
+        if (actualFromZone === 'graveyard') clearGraveyardReturns(card);
         lib.push(card.name);
       }
     }
