@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 18 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `44c54e7e5612` (changes when any log phrase in `index.html` changes)
+- **Format version:** 19 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `14a9b4c0b948` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -169,7 +169,7 @@ O.Hand: 6x Unknown
 | `, ` | next action by the same player |
 | ` // hero: ` or ` // opp: ` | the acting player changes; lowercase, one space after the colon |
 | ` // ` with no name | a game event, such as something resolving; the actions that follow belong to the active player |
-| one space | a life change, a card count or a `[note]`, attached to what came before it |
+| one space | a life change, a card count, a payment or a `[note]`, attached to what came before it |
 
 - A line with no prefix starts with the active player (`hero` on `--T<n>-H--` turns, `opp` on `--T<n>-O--` turns).
 - The player stays the same until the next ` // `.
@@ -218,6 +218,13 @@ O.Hand: 6x Unknown
 | Ninjutsu | `<card> [put into play], <returned card> returns to hand` |
 | Put onto the battlefield without casting | `<card> [put into play]`, or `<card> [tapped] [put into play]` |
 | Cycle | `Cycle <card>, draw <card> (cycling)`, or for a landcycling card `Cycle <card>, search, <card> to hand, shuffle library`. A card whose cycling the recorder doesn't know, and older logs, have only `Cycle <card>` |
+
+What the player tapped for a spell or ability follows it: `Eldrazi Repurposer [paid 2x Forest + Holdout Settlement / 2 lands left]`. Names are joined with ` + `, and copies are grouped as `2x Forest`.
+
+- The number is how many untapped lands that player has at that moment. Only lands count, but creatures and artifacts used for mana are named too.
+- It comes before any life change: `Cycle <card> [paid Swamp / 0 lands left], draw <card> (cycling)`.
+- The player taps lands by hand. No payment means that nothing was tapped, either because the card was free or because the player forgot. The log doesn't check that the mana is right, and lands used for one spell can hold mana for the next.
+- `tap <card> + <card>` lists what was tapped in a phase and not used for anything by its end.
 
 There is no word for "casts" or "plays". The bare card name is the action.
 
@@ -361,6 +368,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
   - Ceti Eel and HYDRA Troopers write `, <card> mills <card>, <card>` with no count and no ` // ` before it. They mill two cards, or fewer if the library ran out.
   - Winding Way separates everything with commas: `reveals 4: A, B, C, D → hand: A, B, GY: C, D`.
 - Logs written before format version 13 have no `Plot <card>`. A card that was plotted has `Exile <card>` instead, the same as any other card exiled from hand.
+- Logs written before format version 19 don't say what was tapped for mana, except for `mana ability` entries.
 - Logs written before format version 18 differ in these ways:
   - Turns start with `--T<n>--` for Hero and `--Opp--`, with no number, for the opponent. An `--Opp--` turn belongs to the last `--T<n>--` above it. On the draw, the opponent's first turn is a second `--Opp--` right after the setup block and seeds.
   - An opponent conceding on their own turn after `--T3--` is written `T4` in the end line, even on the play.
@@ -385,6 +393,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 19 | 2026-12-26 | Added `[paid <cards> / <n> lands left]` after spells and abilities, and `tap <card> + <card>` for lands tapped without using them |
 | 18 | 2026-12-26 | Turns start with `--T<n>-H--` and `--T<n>-O--`. Added `[hand <n> / lib <n>]` after every draw and dredge, the `[Cards ...]` line after `[Life ...]`, and the marks `[rewind <n>]` and `[rewind to T<n>-H]`. Sorcery-speed plays after combat are on the `m2` line. Life paid for Gut Shot, for cycling Street Wraith and for flashing back Deep Analysis is written after the card. The turn in the end line is now that player's own turn |
 | 17 | 2026-12-26 | Added alternative costs as cast details (Fireblast, Snuff Out, Land Grant, Splice), Omen halves (`Sagu Wildling (Roost Seek)`), what cycling draws or finds, `(adds <mana>)` on mana abilities, mana from rituals, and depletion counters |
 | 16 | 2026-12-26 | Added `look at top <n> (<card>, <card> on top)`, written by Ponder and a bargained Rowan's Grim Search. Card draw spells now write their own `draw <card> (<source>)` |
@@ -629,6 +638,7 @@ shuffle library
 Siege Smash: ${card.name} gets +3/+2
 takes ${desigName}
 takes the initiative
+tap ${listPayment(sources)}
 Toxin Analysis creates a Clue token
 uk: 
 Unfathomable Truths creates a 0/1 Eldrazi Spawn token
@@ -639,6 +649,7 @@ Winding Way (${chosenLabel}): reveals ${revealed.length}: ${list(revealed)} → 
 
  @ ${targets.join(' and ')}
  [hand ${getZone(player, 'hand').length} / lib ${libraryOf(player).length}]
+ [paid ${listPayment(sources)} / ${left} land${left === 1 ? '' : 's'} left]
 ${allBlockerNames.join(' and ')} block ${attackerName}
 ${baseName} @ ${target}
 ${base} @ ${target}
