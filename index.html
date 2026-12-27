@@ -12476,7 +12476,7 @@ const CARD_TYPES = {
   "Geometric Nexus": "Artifact|",
   "Geometric Weird": "Creature|R",
   "Geosurge": "Sorcery|R",
-  "Geothermal Bog": "Land|",
+  "Geothermal Bog": "Land||T",
   "Geothermal Crevice": "Land||T",
   "Geothermal Kami": "Creature|G",
   "Geralf's Masterpiece": "Creature|U",
@@ -37376,6 +37376,15 @@ const SPECIFIC_TRIGGERS = [
   { name: "God-Pharaoh's Faithful", zone: 'battlefield', event: 'spell_cast',
     check: youCast(n => /[UBR]/.test(cardColors(n))), triggerName: "God-Pharaoh's Faithful gain 1",
     onResolve: owner => adjustLife(owner, 1) },
+  { name: 'Spider Manifestation', zone: 'battlefield', event: 'spell_cast',
+    // Flush Out is the {1}{R} half of Stormshriek Feral, so go by the mana value of the half that was cast
+    check: (stackItem, caster, cardOwner) => caster === cardOwner && stackItem.isCard && stackItem.cardObj
+      && !getOmen(stackItem) && getManaValue(stackItem.cardObj.name) >= 4,
+    triggerName: 'Spider Manifestation untaps',
+    onResolve: (owner, item) => {
+      const card = findBattlefieldCard(item.sourceCardId);
+      if (card && card.tapped) toggleTapped(card, owner);
+    } },
   { name: 'Aurora Eidolon', zone: 'graveyard', event: 'spell_cast',
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Aurora Eidolon may return to hand' },
   { name: 'Sandstorm Eidolon', zone: 'graveyard', event: 'spell_cast',
@@ -39510,6 +39519,21 @@ const TARGETED_SPELLS = {
 
   // Reanimation
   'Dread Return':   REANIMATE,
+  // Both players choose, starting with the caster, before any creature returns
+  'Exhume': { steps: [], resolve: item => {
+    const picks = [item.player, opponentOf(item.player)].map(player => {
+      const creatures = getZone(player, 'graveyard').filter(c => getCardType(c.name) === 'Creature');
+      const card = creatures.length === 1 ? creatures[0]
+        : pickFromList(`Exhume: ${playerLabel(player)} returns a creature card`, creatures, false);
+      return { card, player };
+    });
+    for (const { card, player } of picks) {
+      if (!card) continue;
+      card.subzone = 'creature';
+      logAction(`${card.name} returns to battlefield`, player);
+      moveCard(card, player, 'graveyard', player, 'battlefield');
+    }
+  } },
   'Late to Dinner': { ...REANIMATE, resolve: item => {
     if (item.target && !targetStillLegal(item.target)) { reanimateTarget(item); return; } // fizzles, no Food
     reanimateTarget(item);
@@ -40061,7 +40085,7 @@ const CARD_MV_LISTS = {
     "Cabal Ritual", "Call Damage Control", "Cast Down", "Cast into the Fire", "Circle of the Land Druid",
     "Cleansing Wildfire", "Clowning Around", "Contentious Plan", "Counterspell", "Cryogen Relic",
     "Desperate Ritual", "Drannith Healer", "Drannith Stinger", "Environmental Sciences",
-    "Eviscerator's Insight", "Experimental Augury", "Explore", "Extract a Confession", "Fallaji Archaeologist",
+    "Eviscerator's Insight", "Exhume", "Experimental Augury", "Explore", "Extract a Confession", "Fallaji Archaeologist",
     "Fanatical Offering", "Fertile Ground", "First Day of Class", "Flaring Pain", "Gatecreeper Vine",
     "Gixian Infiltrator", "Goblin Anarchomancer", "Grab the Prize", "Heritage Reclamation", "Highway Robbery",
     "HYDRA Assault Robot", "Ichor Wellspring", "It'll Quench Ya!", "Journey to Nowhere", "Kor Skyfisher", "Land Grant", "Lembas",
@@ -40073,7 +40097,7 @@ const CARD_MV_LISTS = {
     "Rally at the Hornburg", "Ram Through", "Reckless Impulse", "Reckoner's Bargain", "Remove Soul", "Respite",
     "Rite of Consumption",
     "Satyr Wayfinder", "Scrapwork Mutt", "Searing Blaze", "Siege Smash", "Silhana Ledgewalker",
-    "Skyward Spider", "Smash to Smithereens", "Snap", "Sneaky Snacker", "Spellstutter Sprite",
+    "Skyward Spider", "Smash to Smithereens", "Snap", "Sneaky Snacker", "Spellstutter Sprite", "Spider Manifestation",
     "Standard Bearer", "Sunscape Familiar", "Suplex", "Tangle", "Temur Battle Rage", "Thornscape Familiar",
     "Thraben Charm", "Tithing Blade", "Town Greeter", "Troublemaker Ouphe", "Twinned Vision",
     "Undergrowth Leopard", "Unexpected Fangs", "Vitu-Ghazi Inspector", "Wall of Roots", "Weather the Storm",
@@ -40132,10 +40156,10 @@ const ISLAND_LANDS = new Set([
   "Rimewood Falls", "Snow-Covered Island", "Tangled Islet", "Volatile Fjord",
 ]);
 const MOUNTAIN_LANDS = new Set([
-  "Molten Tributary", "Mountain", "Snow-Covered Mountain", "Volatile Fjord", "Wooded Ridgeline",
+  "Geothermal Bog", "Molten Tributary", "Mountain", "Snow-Covered Mountain", "Volatile Fjord", "Wooded Ridgeline",
 ]);
 const SWAMP_LANDS = new Set([
-  "Contaminated Aquifer", "Haunted Mire", "Ice Tunnel", "Snow-Covered Swamp", "Swamp", "Witch's Cottage",
+  "Contaminated Aquifer", "Geothermal Bog", "Haunted Mire", "Ice Tunnel", "Snow-Covered Swamp", "Swamp", "Witch's Cottage",
 ]);
 const LANDS_BY_TYPE = { Forest: FOREST_LANDS, Island: ISLAND_LANDS, Mountain: MOUNTAIN_LANDS, Swamp: SWAMP_LANDS };
 const isLandOfType = type => name => LANDS_BY_TYPE[type].has(normalizeCardName(name));
