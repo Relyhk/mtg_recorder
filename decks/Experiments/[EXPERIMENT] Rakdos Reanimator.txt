@@ -14,3 +14,9 @@
 4 Great Furnace
 5 Swamp
 4 Mountain
+
+Sideboard:
+
+TOKENS
+CT:
+NCT:
