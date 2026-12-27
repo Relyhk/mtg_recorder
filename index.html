@@ -12476,7 +12476,7 @@ const CARD_TYPES = {
   "Geometric Nexus": "Artifact|",
   "Geometric Weird": "Creature|R",
   "Geosurge": "Sorcery|R",
-  "Geothermal Bog": "Land|",
+  "Geothermal Bog": "Land||T",
   "Geothermal Crevice": "Land||T",
   "Geothermal Kami": "Creature|G",
   "Geralf's Masterpiece": "Creature|U",
@@ -37380,6 +37380,10 @@ const SPECIFIC_TRIGGERS = [
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Aurora Eidolon may return to hand' },
   { name: 'Sandstorm Eidolon', zone: 'graveyard', event: 'spell_cast',
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Sandstorm Eidolon may return to hand' },
+  { name: 'Spider Manifestation', zone: 'battlefield', event: 'spell_cast',
+    check: (stackItem, caster, cardOwner) => caster === cardOwner && spellManaValue(stackItem) >= 4,
+    triggerName: 'Spider Manifestation untaps',
+    onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c && c.tapped) toggleTapped(c, owner); } },
   // "When you cast this spell" — the card itself is on the stack
   { name: 'Writhing Chrysalis', zone: 'stack', event: 'spell_cast',
     check: youCast(() => true), checkPerCopy: (copy, stackItem) => copy.id === stackItem.cardObj.id,
@@ -39299,7 +39303,7 @@ const TARGETED_SPELLS = {
   } },
 
   // These need no target, so casting them doesn't ask for one
-  ...Object.fromEntries(['Crossover Collaboration', 'First Day of Class', 'Glimpse the Impossible', 'Rally at the Hornburg',
+  ...Object.fromEntries(['Crossover Collaboration', 'Faithless Looting', 'First Day of Class', 'Glimpse the Impossible', 'Rally at the Hornburg',
     'Reckless Impulse', 'Winding Way', "Wrenn's Resolve", 'Flaring Pain', 'Weather the Storm']
     .map(name => [name, { steps: [], resolve: () => {} }])),
 
@@ -39515,6 +39519,15 @@ const TARGETED_SPELLS = {
     reanimateTarget(item);
     createToken('Food', item.player);
     logAction('Late to Dinner creates a Food token', item.player);
+  } },
+
+  'Exhume': { steps: [], resolve: item => { // both creatures were picked by resolveCard
+    for (const pick of item.picks || []) {
+      if (!pick) continue;
+      pick.card.subzone = 'creature';
+      logAction(`${pick.card.name} returns to battlefield`, pick.player);
+      moveCard(pick.card, pick.player, 'graveyard', pick.player, 'battlefield');
+    }
   } },
 
   // Auras
@@ -40061,7 +40074,7 @@ const CARD_MV_LISTS = {
     "Cabal Ritual", "Call Damage Control", "Cast Down", "Cast into the Fire", "Circle of the Land Druid",
     "Cleansing Wildfire", "Clowning Around", "Contentious Plan", "Counterspell", "Cryogen Relic",
     "Desperate Ritual", "Drannith Healer", "Drannith Stinger", "Environmental Sciences",
-    "Eviscerator's Insight", "Experimental Augury", "Explore", "Extract a Confession", "Fallaji Archaeologist",
+    "Eviscerator's Insight", "Exhume", "Experimental Augury", "Explore", "Extract a Confession", "Fallaji Archaeologist",
     "Fanatical Offering", "Fertile Ground", "First Day of Class", "Flaring Pain", "Gatecreeper Vine",
     "Gixian Infiltrator", "Goblin Anarchomancer", "Grab the Prize", "Heritage Reclamation", "Highway Robbery",
     "HYDRA Assault Robot", "Ichor Wellspring", "It'll Quench Ya!", "Journey to Nowhere", "Kor Skyfisher", "Land Grant", "Lembas",
@@ -40073,7 +40086,7 @@ const CARD_MV_LISTS = {
     "Rally at the Hornburg", "Ram Through", "Reckless Impulse", "Reckoner's Bargain", "Remove Soul", "Respite",
     "Rite of Consumption",
     "Satyr Wayfinder", "Scrapwork Mutt", "Searing Blaze", "Siege Smash", "Silhana Ledgewalker",
-    "Skyward Spider", "Smash to Smithereens", "Snap", "Sneaky Snacker", "Spellstutter Sprite",
+    "Skyward Spider", "Smash to Smithereens", "Snap", "Sneaky Snacker", "Spellstutter Sprite", "Spider Manifestation",
     "Standard Bearer", "Sunscape Familiar", "Suplex", "Tangle", "Temur Battle Rage", "Thornscape Familiar",
     "Thraben Charm", "Tithing Blade", "Town Greeter", "Troublemaker Ouphe", "Twinned Vision",
     "Undergrowth Leopard", "Unexpected Fangs", "Vitu-Ghazi Inspector", "Wall of Roots", "Weather the Storm",
@@ -40132,10 +40145,10 @@ const ISLAND_LANDS = new Set([
   "Rimewood Falls", "Snow-Covered Island", "Tangled Islet", "Volatile Fjord",
 ]);
 const MOUNTAIN_LANDS = new Set([
-  "Molten Tributary", "Mountain", "Snow-Covered Mountain", "Volatile Fjord", "Wooded Ridgeline",
+  "Geothermal Bog", "Molten Tributary", "Mountain", "Snow-Covered Mountain", "Volatile Fjord", "Wooded Ridgeline",
 ]);
 const SWAMP_LANDS = new Set([
-  "Contaminated Aquifer", "Haunted Mire", "Ice Tunnel", "Snow-Covered Swamp", "Swamp", "Witch's Cottage",
+  "Contaminated Aquifer", "Geothermal Bog", "Haunted Mire", "Ice Tunnel", "Snow-Covered Swamp", "Swamp", "Witch's Cottage",
 ]);
 const LANDS_BY_TYPE = { Forest: FOREST_LANDS, Island: ISLAND_LANDS, Mountain: MOUNTAIN_LANDS, Swamp: SWAMP_LANDS };
 const isLandOfType = type => name => LANDS_BY_TYPE[type].has(normalizeCardName(name));
@@ -40165,6 +40178,16 @@ function getManaValue(name) {
   if (known !== undefined) return known;
   const input = parseInt(prompt(`Mana value of ${name}?`, '0'), 10);
   return isNaN(input) ? 0 : input;
+}
+
+// Mana value of a spell on the stack, which can differ from the card's
+function spellManaValue(item) {
+  const card = item.cardObj;
+  if (!card) return 0;
+  if (card.morphed) return 3;
+  const omen = getOmen(item);
+  if (omen) return omen.mv;
+  return getManaValue(card.name) + (card.enterCounters || 0); // enterCounters is the X paid
 }
 
 const isEnchantmentName = name => getCardType(name) === 'Enchantment' || ALSO_ENCHANTMENT.has(normalizeCardName(name));
@@ -40857,8 +40880,8 @@ function addEnterCounters(card, player) {
 
 // The other half of an Omen card: a sorcery that shuffles the card into its owner's library
 const OMENS = {
-  'Sagu Wildling': { name: 'Roost Seek', resolve: player => tutorToHand(player, 'Roost Seek', 'a basic land', isBasicLandName) },
-  'Stormshriek Feral': { name: 'Flush Out', resolve: player => { if (discardCards(player, 1) > 0) drawCards(player, 2, 'Flush Out'); } },
+  'Sagu Wildling': { name: 'Roost Seek', mv: 1, resolve: player => tutorToHand(player, 'Roost Seek', 'a basic land', isBasicLandName) },
+  'Stormshriek Feral': { name: 'Flush Out', mv: 2, resolve: player => { if (discardCards(player, 1) > 0) drawCards(player, 2, 'Flush Out'); } },
 };
 const getOmen = item => {
   const alt = item.isCard && lookupCard(ALT_CASTS, item.cardObj.name);
@@ -42987,7 +43010,7 @@ function renderStack() {
         const btn = document.createElement('button');
         btn.className = 'lib-btn';
         btn.textContent = `Resolve ${RESOLVE_ZONE_LABELS[defaultDest]}`;
-        btn.onclick = () => resolveAndLog(item.id, defaultDest);
+        btn.onclick = e => { e.stopPropagation(); resolveCard(item.id, defaultDest); }; // may open a picker
         div.appendChild(btn);
         const more = document.createElement('button');
         more.className = 'lib-btn';
@@ -43006,7 +43029,7 @@ function renderStack() {
           const btn = document.createElement('button');
           btn.className = 'lib-btn';
           btn.textContent = label;
-          btn.onclick = () => resolveAndLog(item.id, dest);
+          btn.onclick = e => { e.stopPropagation(); resolveCard(item.id, dest); }; // may open a picker
           div.appendChild(btn);
         }
       }
@@ -43339,6 +43362,28 @@ function autoCastableFlag(card, destZone) {
     const autoZone = getCardCastableZone(card.name);
     if (autoZone === destZone) card.castableFrom = destZone;
   }
+}
+
+// Choices made as a spell resolves, which don't target: steps as for a trigger (see TRIGGERS WITH TARGETS).
+// The picks are in item.picks when the spell's effect runs.
+const RESOLUTION_CHOICES = {
+  // The player whose turn it is chooses first
+  'Exhume': () => [state.activePlayer, opponentOf(state.activePlayer)].map(player => ({
+    label: `Exhume: ${playerLabel(player)} returns a creature`, zones: ['graveyard'],
+    legal: (card, owner) => owner === player && getCardType(card.name) === 'Creature',
+  })),
+};
+
+// Resolve button for cards. Cancelling a choice leaves the spell on the stack.
+function resolveCard(id, destination) {
+  const item = state.stack.find(s => s.id === id);
+  const choices = item && item.isCard && lookupCard(RESOLUTION_CHOICES, item.cardObj.name);
+  if (!choices) { resolveAndLog(id, destination); return; }
+  chooseTriggerPicks(choices(), picks => {
+    if (!state.stack.includes(item)) return;
+    item.picks = picks;
+    resolveAndLog(id, destination);
+  });
 }
 
 function resolveAndLog(id, destination) {
@@ -44127,6 +44172,7 @@ function countAllCards(player) {
 const TAPS_FOR_MANA = new Set([
   "Bender's Waterskin", "Bonder's Ornament", "Elvish Mystic", "Fyndhorn Elves", "Giant's Boulder", "Llanowar Elves", "Lotus Petal",
   "Overgrown Battlement", "Page, Loose Leaf", "Priest of Titania", "Prophetic Prism",
+  "Spider Manifestation",
 ]);
 const isTappedForMana = card => isLandCard(card) || (!card.morphed && TAPS_FOR_MANA.has(card.name));
 
@@ -47303,6 +47349,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
     const cn = morphMatch[1].trim();
     removeFromArray(hand, cn);
     bf.push({ name: cn, subzone: 'creature', tapped: false, counters: {}, morphed: true });
+    return;
+  }
+
+  // "Ceti Eel gets N +1/+1 counters (...)" when its enter trigger resolves: the newest one without counters
+  const getsCountersMatch = a.match(/^(.+?) gets (\d+) \+1\/\+1 counters?(?: \(.*\))?$/);
+  if (getsCountersMatch) {
+    const copies = bf.filter(c => c.name === getsCountersMatch[1]);
+    const card = copies.findLast(c => !(c.counters || {})['+1/+1']) || copies.at(-1);
+    if (card) card.counters = { ...card.counters, '+1/+1': ((card.counters || {})['+1/+1'] || 0) + Number(getsCountersMatch[2]) };
     return;
   }
 

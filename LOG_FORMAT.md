@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 19 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `14a9b4c0b948` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `a1375e20363b` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -491,6 +491,7 @@ ${name}: ${ref.name} is gone
 ${name}: no effect on ${ref.name}
 ${ninjaName} [put into play], ${returnedName} returns to hand
 ${paymentName} returns to hand
+${pick.card.name} returns to battlefield
 ${pick.card.name} returns to hand
 ${pick.card.name} to top of library
 ${picked.name} [tapped] [put into play]
@@ -743,6 +744,7 @@ Sadistic Glee +1/+1 counter
 Sandstorm Eidolon may return to hand
 Seeker of the Way prowess +1/+1 & lifelink
 Sneaky Snacker returns
+Spider Manifestation untaps
 Stinkweed Imp destroys the creature it damaged
 Sylvok Lifestaff gain 3
 Undercity: ${room}
