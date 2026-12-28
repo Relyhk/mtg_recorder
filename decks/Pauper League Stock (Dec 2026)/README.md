@@ -54,3 +54,12 @@ Notes:
 - Never seen: Reaping the Graves (2, from the published lists) and the whole sideboard (copied from Sodeq, [Challenge 2026-12-20](https://www.mtgo.com/decklist/pauper-challenge-32-2026-12-2012862660), and rerere, [League 2026-12-22](https://www.mtgo.com/decklist/pauper-league-2026-12-2211345), who share the same 15).
 - Left out on purpose: Land Grant, Deep Analysis, Overgrowth and Candy Trail, which those lists run but Daydrum never showed. Extra dual lands replace Land Grant.
 - Token: Officer (Make It So).
+
+## Added after the 5-0 sample
+
+**[Added] Boros Tireless Tribe.txt**, added 2026-12-28. Too few 5-0s to make the original cut (fewer than 3 in the sample), so it has no meta share.
+
+- Exact list from Lee_Sang's 5-0, [League 2026-12-18](https://www.mtgo.com/decklist/pauper-league-2026-12-1811345). metagame.info shows the same 75 from this pilot in the Dec 13 and Dec 17 leagues. Picked as a frequent pilot's settled list, not by the typicality score.
+- This is the Sneaky Snacker / Twinned Vision build. PNascimento's Challenge lists are a different build (Battle Screech, Squadron Hawk, Spirit Mascot).
+- Thraben Charm is only in the sideboard, so this list has no graveyard hate in game 1.
+- Tokens: none (checked main deck and sideboard on Scryfall).

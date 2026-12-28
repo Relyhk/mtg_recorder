@@ -1,0 +1,27 @@
+4 Aurora Eidolon
+4 Escape Tunnel
+4 Inside Out
+4 Lightning Bolt
+4 Mountain
+4 Plains
+4 Pursue the Past
+4 Sneaky Snacker
+4 Thrilling Discovery
+4 Tireless Tribe
+4 Twinned Vision
+4 Wind-Scarred Crag
+3 Magmakin Artillerist
+2 Boros Garrison
+2 Fling
+2 Loran's Escape
+2 Sandstorm Eidolon
+1 Dimension X
+
+Sideboard:
+4 Red Elemental Blast
+3 Thraben Charm
+2 Breath Weapon
+2 Shenanigans
+2 Siege Smash
+1 Flaring Pain
+1 Loran's Escape
