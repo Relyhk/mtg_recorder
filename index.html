@@ -35697,44 +35697,115 @@ function applyDeckText(side, text, filename) {
   const status = document.getElementById(side + '-deck-status');
   status.textContent = `Loaded: ${total} cards, ${list.length} unique, ${sideTotal || 'no'} sideboard${tkInfo}`;
   status.className = 'deck-status loaded';
-  if (!document.getElementById(side + '-deck-name').value) {
-    document.getElementById(side + '-deck-name').value = cleanDeckName(filename);
-  }
+  // The name follows the deck. Only a name typed since the last deck was loaded is kept.
+  const nameInput = document.getElementById(side + '-deck-name');
+  if (!nameInput.value.trim() || !nameInput.dataset.typed) nameInput.value = cleanDeckName(filename);
+  delete nameInput.dataset.typed;
   checkReady();
 }
 
 ['hero', 'opp'].forEach(side => {
+  document.getElementById(side + '-deck-name').addEventListener('input', e => { e.target.dataset.typed = 'true'; });
   document.getElementById(side + '-deck-file').addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
+    latestDeckPick[side] = file.name;
     reader.onload = (ev) => applyDeckText(side, ev.target.result, file.name);
     reader.readAsText(file);
+    e.target.value = ''; // so that the same file can be picked again after another deck
   });
 });
 
 // ---- Deck library: decks/index.json lists decklists hosted next to the app ----
+const latestDeckPick = {}; // side → path picked last, in case an earlier one arrives after it
 async function loadLibraryDeck(side, sel) {
   const path = sel.value;
   if (!path) return;
+  latestDeckPick[side] = path;
   const status = document.getElementById(side + '-deck-status');
   try {
     const resp = await fetch('decks/' + path.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    applyDeckText(side, await resp.text(), path.split('/').pop());
+    const text = await resp.text();
+    if (latestDeckPick[side] !== path) return;
+    applyDeckText(side, text, path.split('/').pop());
   } catch (err) {
+    if (latestDeckPick[side] !== path) return;
     status.textContent = 'Could not load deck: ' + err.message;
     status.className = 'deck-status';
   }
   sel.value = '';
 }
 
+async function fetchDeckPaths() {
+  const resp = await fetch('decks/index.json', { cache: 'no-cache', signal: AbortSignal.timeout(DECK_CHECK_TIMEOUT) });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  return resp.json();
+}
+
+const getDeckNameFromPath = path => cleanDeckName(path.split('/').pop());
+
+// A deck from the library and how many of the given cards aren't in its main deck or sideboard
+async function compareWithDeck(path, cards) {
+  const resp = await fetch('decks/' + path.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache', signal: AbortSignal.timeout(DECK_CHECK_TIMEOUT) });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const main = parseDeckList(await resp.text());
+  const pool = [...main, ...main._sideboard].flatMap(c => Array(c.count).fill(c.name));
+  return { name: getDeckNameFromPath(path), main, side: main._sideboard, missing: cards.filter(name => !removeFromArray(pool, name)).length };
+}
+
+const DECK_CHECK_TIMEOUT = 10000; // ms
+const DECK_MISMATCH = 0.1; // a deck lacking more than this share of the cards is a different deck
+
+// Games saved before the name followed the deck can have the name of one library deck and the cards
+// of another. Returns the name that belongs to the cards, or the given name when it fits, isn't the
+// name of a library deck, or no other deck clearly fits better.
+async function getNameForCards(name, cards) {
+  if (cards.length < 40) return name;
+  try {
+    const paths = await fetchDeckPaths();
+    const named = paths.filter(path => toMatchupKey(getDeckNameFromPath(path)) === toMatchupKey(name));
+    const isOther = deck => deck.missing > cards.length * DECK_MISMATCH;
+    if (!named.length || !(await Promise.all(named.map(path => compareWithDeck(path, cards)))).every(isOther)) return name;
+    const others = await Promise.all(paths.filter(path => !named.includes(path)).map(path => compareWithDeck(path, cards)));
+    const [best, second] = others.sort((a, b) => a.missing - b.missing);
+    return best && !isOther(best) && best.missing < (second?.missing ?? Infinity) ? best.name : name;
+  } catch (e) {
+    console.warn('Deck name not checked:', e); // offline, or opened as a local file
+    return name;
+  }
+}
+
+// Correct the deck names of a saved game before it is opened, in its log too. Returns what to tell the player.
+async function fixSavedDeckNames(saved, savedSessionLog = []) {
+  const notices = await Promise.all(['hero', 'opp'].map(async player => {
+    const field = player + 'DeckName';
+    const lists = [saved[player + 'MainList'], saved[player + 'DeckList']];
+    const cards = (lists.find(list => list?.length) || []).flatMap(c => Array(c.count).fill(c.name));
+    const oldName = saved[field];
+    if (!oldName) return '';
+    const name = await getNameForCards(oldName, cards);
+    if (name === oldName) return '';
+    saved[field] = name;
+    if (player === 'opp') {
+      const fixHeader = line => line.replace(/^([GM]\d+ \| vs )(.+?)( \| )/, (all, start, logged, end) => logged === oldName ? start + name + end : all);
+      saved.log = (saved.log || []).map(fixHeader);
+      // Earlier games of the same match were against the same deck
+      const matchStart = savedSessionLog.findIndex(line => line.startsWith(`M${saved.match?.number} | vs `));
+      if (saved.match?.format === 'bo3' && matchStart >= 0) {
+        for (let i = matchStart; i < savedSessionLog.length; i++) savedSessionLog[i] = fixHeader(savedSessionLog[i]);
+      }
+    }
+    return `${player === 'hero' ? 'Hero' : 'The opponent'} was saved as "${oldName}", but the cards are "${name}". The name has been corrected.`;
+  }));
+  return notices.filter(Boolean).join('\n');
+}
+
 async function initDeckLibrary() {
   let paths;
   try {
-    const resp = await fetch('decks/index.json', { cache: 'no-cache' });
-    if (!resp.ok) return;
-    paths = await resp.json();
+    paths = await fetchDeckPaths();
   } catch (e) { return; }   // no library (e.g. opened as a local file): keep file picker only
   if (!Array.isArray(paths) || !paths.length) return;
   ['hero', 'opp'].forEach(side => {
@@ -45393,14 +45464,9 @@ async function findDredgeDeck() {
   const cards = [...state.heroLibrary, ...state.stack.filter(i => i.isCard && i.player === 'hero').map(i => i.cardObj.name),
     ...['hand', 'battlefield', 'graveyard', 'exile'].flatMap(zone => getZone('hero', zone)).filter(c => !c.isToken).map(c => c.name)]
     .map(getFrontFace).filter(name => name !== 'Unknown');
-  const load = async path => (await fetch(path, { cache: 'no-cache', signal: AbortSignal.timeout(ADVISOR_TIMEOUT) }));
-  const paths = (await (await load('decks/index.json')).json()).filter(path => /dredge|\[EXPERIMENT\]/i.test(path));
-  const decks = await Promise.all(paths.map(async path => {
-    const main = parseDeckList(await (await load('decks/' + path.split('/').map(encodeURIComponent).join('/'))).text());
-    const pool = [...main, ...main._sideboard].flatMap(c => Array(c.count).fill(c.name));
-    const missing = cards.filter(name => !removeFromArray(pool, name)).length;
-    return { name: getMatchupName(cleanDeckName(path.split('/').pop())), main, side: main._sideboard, missing };
-  }));
+  const paths = (await fetchDeckPaths()).filter(path => /dredge|\[EXPERIMENT\]/i.test(path));
+  const decks = (await Promise.all(paths.map(path => compareWithDeck(path, cards))))
+    .map(deck => ({ ...deck, name: getMatchupName(deck.name) }));
   const [best, second] = decks.filter(d => d.main.some(c => getDredgeNumber(c.name) > 0)).sort((a, b) => a.missing - b.missing);
   return best && best.missing <= cards.length * 0.1 && best.missing < (second?.missing ?? Infinity) ? best : null;
 }
@@ -46011,11 +46077,14 @@ async function openSavedTurn(id, isReplay) {
   } catch (e) { /* reported below */ }
   if (!saved) { alert('This turn could not be opened.'); return; }
 
+  const opened = JSON.parse(saved.state);
+  const notice = await fixSavedDeckNames(opened, saved.sessionLog);
+
   // Keep the position being left, so that opening a turn never loses anything
   if (state.gameStarted && currentScreen === 'game') await saveTurn(true);
   resetGameState();
   beforeLastResult = null;
-  Object.assign(state, JSON.parse(saved.state));
+  Object.assign(state, opened);
   state.gameId = null; // playing on from here is saved as a new game, next to the original
   if (isReplay && !isGameOver()) logEvent(`[rewind to T${getTurnNumber()}-${state.activePlayer === 'hero' ? 'H' : 'O'}]`);
   if (sessionLog.length === 0) sessionLog = saved.sessionLog;
@@ -46025,6 +46094,7 @@ async function openSavedTurn(id, isReplay) {
   initMobileToggle();
   renderGame();
   prefetchDeckPT().then(() => renderGame()).catch(() => {});
+  if (notice) alert(notice);
 }
 
 function loadSavedGame() {
@@ -46033,15 +46103,17 @@ function loadSavedGame() {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const loaded = JSON.parse(ev.target.result);
+        const notice = await fixSavedDeckNames(loaded);
         Object.assign(state, { drewFromEmpty: { hero: false, opp: false }, tappedMana: { hero: [], opp: [] }, payment: null }, loaded);
         state.gameId = null;
         saveTurn();
         showScreen('game');
         initMobileToggle();
         renderGame();
+        if (notice) alert(notice);
       } catch (e) {
         alert('Error loading save file: ' + e.message);
       }
@@ -46237,16 +46309,19 @@ function renderResumePreview(rs) {
   `;
 }
 
-function loadResumedState() {
+async function loadResumedState() {
   const rs = resumeReconstructedState;
   if (!rs) return;
+  const oppCards = resumeOppDeckList.length ? resumeOppDeckList.flatMap(c => Array(c.count).fill(c.name)) : rs.oppSeedOrder || [];
+  const oppDeckName = await getNameForCards(rs.oppDeckName || 'Opponent', oppCards);
+  if (resumeReconstructedState !== rs) return; // another turn or log was picked meanwhile
 
   resetGameState(); // nothing from a game played before this may stay
   let nextId = 1;
   const mc = (name) => ({ id: nextId++, name, tapped: false, morphed: false, counters: {}, subzone: 'other', revealed: false, attachedTo: null, castableFrom: null });
 
   state.heroDeckName = rs.heroDeckName || 'Hero';
-  state.oppDeckName = rs.oppDeckName || 'Opponent';
+  state.oppDeckName = oppDeckName;
   state.heroDeckList = resumeHeroDeckList.length ? resumeHeroDeckList : [];
   state.oppDeckList = resumeOppDeckList.length ? resumeOppDeckList : [];
   state.heroTokens = resumeHeroDeckList._tokens || [];
