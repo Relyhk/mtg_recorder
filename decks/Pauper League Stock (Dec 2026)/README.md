@@ -63,3 +63,10 @@ Notes:
 - This is the Sneaky Snacker / Twinned Vision build. PNascimento's Challenge lists are a different build (Battle Screech, Squadron Hawk, Spirit Mascot).
 - Thraben Charm is only in the sideboard, so this list has no graveyard hate in game 1.
 - Tokens: none (checked main deck and sideboard on Scryfall).
+
+**[Added] Dimir Snacker Faeries.txt**, added 2026-12-29 at Jeff's request (the "Snacker Hacker" version of Faeries). It has no meta share, because it wasn't in the 5-0 sample as its own archetype.
+
+- Exact 75 Filip Skórnicki (Skura) played to 9th place at [Paupergeddon](https://paupergeddon.com/Stats/Paupergeddon_1226/Paupergeddon_Eternal2026_Top64.html). Kiki-Gigi played the same 75 in the [Challenge 2026-12-27](https://www.mtgo.com/decklist/pauper-challenge-32-2026-12-2712863285).
+- Skura's own [Challenge 2026-12-11](https://www.mtgo.com/decklist/pauper-challenge-32-2026-12-1112861738) list differs only in lands: 4 Contaminated Aquifer and 2 Ice Tunnel, no Dimir Aqueduct.
+- Against stock Dimir Faeries: 4 Sneaky Snacker, 3 Moon-Circuit Hacker and 3 Abandon Attachments replace Augur of Bolas, Ninja of the Deep Hours, Mukotai Ambusher, Plunder the Trollshaws and Dispel. Game 1 graveyard hate is the same: 2 Bojuka Bog.
+- Tokens: none (checked main deck and sideboard on Scryfall).
