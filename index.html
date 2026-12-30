@@ -35560,6 +35560,8 @@ let state = {
   initiative: null,
   heroDungeonRoom: null, // current Undercity room name
   oppDungeonRoom: null,
+  heroEnergy: 0,
+  oppEnergy: 0,
 };
 
 // Session log — accumulates finished game logs across Play Again resets
@@ -35822,32 +35824,55 @@ async function fixSavedDeckNames(saved, savedSessionLog = []) {
   return notices.filter(Boolean).join('\n');
 }
 
+// Decks to practice in best-of-three, in the order to show them: deck names from decks/best-of-3.json,
+// without the [share] tag. Returns their library paths; a name that isn't in the library is skipped.
+async function fetchPriorityPaths(paths) {
+  try {
+    const resp = await fetch('decks/best-of-3.json', { cache: 'no-cache', signal: AbortSignal.timeout(DECK_CHECK_TIMEOUT) });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const found = (await resp.json()).map(name => {
+      const path = paths.find(p => toMatchupKey(getDeckNameFromPath(p)) === toMatchupKey(name));
+      if (!path) console.warn('Best of 3 testing: no library deck is named', name);
+      return path;
+    });
+    return [...new Set(found.filter(Boolean))];
+  } catch (e) {
+    console.warn('Best of 3 testing list not loaded:', e);
+    return [];
+  }
+}
+
 async function initDeckLibrary() {
   let paths;
   try {
     paths = await fetchDeckPaths();
   } catch (e) { return; }   // no library (e.g. opened as a local file): keep file picker only
   if (!Array.isArray(paths) || !paths.length) return;
+  const priorityPaths = await fetchPriorityPaths(paths);
   ['hero', 'opp'].forEach(side => {
     const sel = document.getElementById(side + '-deck-lib');
     sel.innerHTML = '<option value="">Choose from deck library…</option>';
-    const groups = {};
-    paths.forEach(p => {
-      const i = p.lastIndexOf('/');
-      const g = i < 0 ? 'Decks' : p.slice(0, i);
-      (groups[g] = groups[g] || []).push(p);
-    });
-    Object.keys(groups).sort().forEach(g => {
+    const addGroup = (label, groupPaths) => {
       const og = document.createElement('optgroup');
-      og.label = g;
-      groups[g].sort().forEach(p => {
+      og.label = label;
+      groupPaths.forEach(p => {
         const o = document.createElement('option');
         o.value = p;
         o.textContent = p.split('/').pop().replace(/\.txt$/i, '');
         og.appendChild(o);
       });
       sel.appendChild(og);
+    };
+    // Only opponents have a testing section; its decks move there from their folder's section
+    const testing = side === 'opp' ? priorityPaths : [];
+    if (testing.length) addGroup('Best of 3 testing', testing);
+    const groups = {};
+    paths.filter(p => !testing.includes(p)).forEach(p => {
+      const i = p.lastIndexOf('/');
+      const g = i < 0 ? 'Decks' : p.slice(0, i);
+      (groups[g] = groups[g] || []).push(p);
     });
+    Object.keys(groups).sort().forEach(g => addGroup(g, groups[g].sort()));
     sel.classList.remove('hidden');
   });
 }
@@ -37631,19 +37656,14 @@ const SPECIFIC_TRIGGERS = [
   { name: "God-Pharaoh's Faithful", zone: 'battlefield', event: 'spell_cast',
     check: youCast(n => /[UBR]/.test(cardColors(n))), triggerName: "God-Pharaoh's Faithful gain 1",
     onResolve: owner => adjustLife(owner, 1) },
-  { name: 'Spider Manifestation', zone: 'battlefield', event: 'spell_cast',
-    // Flush Out is the {1}{R} half of Stormshriek Feral, so go by the mana value of the half that was cast
-    check: (stackItem, caster, cardOwner) => caster === cardOwner && stackItem.isCard && stackItem.cardObj
-      && !getOmen(stackItem) && getManaValue(stackItem.cardObj.name) >= 4,
-    triggerName: 'Spider Manifestation untaps',
-    onResolve: (owner, item) => {
-      const card = findBattlefieldCard(item.sourceCardId);
-      if (card && card.tapped) toggleTapped(card, owner);
-    } },
   { name: 'Aurora Eidolon', zone: 'graveyard', event: 'spell_cast',
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Aurora Eidolon may return to hand' },
   { name: 'Sandstorm Eidolon', zone: 'graveyard', event: 'spell_cast',
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Sandstorm Eidolon may return to hand' },
+  { name: 'Spider Manifestation', zone: 'battlefield', event: 'spell_cast',
+    check: (stackItem, caster, cardOwner) => caster === cardOwner && spellManaValue(stackItem) >= 4,
+    triggerName: 'Spider Manifestation untaps',
+    onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c && c.tapped) toggleTapped(c, owner); } },
   // "When you cast this spell" — the card itself is on the stack
   { name: 'Writhing Chrysalis', zone: 'stack', event: 'spell_cast',
     check: youCast(() => true), checkPerCopy: (copy, stackItem) => copy.id === stackItem.cardObj.id,
@@ -38881,6 +38901,8 @@ const TARGET_RULES = {
   land: targetIsPermanentThat('a land', c => isLandCard(c)),
   artifactCreatureOrLand: targetIsPermanentThat('an artifact, creature or land',
     c => faceUpArtifact(c) || isCreatureCard(c) || isLandCard(c)),
+  yourArtifactCreatureOrLand: targetIsPermanentThat('an artifact, creature or land you control',
+    (c, owner, player) => owner === player && (faceUpArtifact(c) || isCreatureCard(c) || isLandCard(c))),
   yourPermanent: targetIsPermanentThat('a permanent you control', (c, owner, player) => owner === player),
   nonlegendaryCreature: targetIsPermanentThat('a nonlegendary creature',
     c => isCreatureCard(c) && !isLegendary(c)),
@@ -38916,32 +38938,56 @@ const TARGET_RULES = {
       ? null : 'must be a creature card in your graveyard',
 };
 
-// Walk through target steps [{ rule, prompt, optional }], then call cb(targetText, refs).
+// "While an opponent is choosing targets as part of casting a spell or activating an ability, that player
+// must choose at least one Flagbearer on the battlefield if able."
+const FLAGBEARERS = new Set(['Coalition Honor Guard', 'Standard Bearer']);
+
+// Why ref can't be chosen for this step because of a Flagbearer, or null if it can. step.otherMode(ref) is for
+// modal cards: true if clicking ref picks a mode that can't target a Flagbearer.
+function flagbearerProblem(step, ref, refs, player) {
+  const opp = opponentOf(player);
+  const bearers = getBattlefield(opp).filter(c => !c.morphed && FLAGBEARERS.has(c.name));
+  const isBearer = r => bearers.some(c => c.id === r.cardId);
+  if (bearers.length === 0 || [...refs, ref].some(isBearer)) return null;
+  if (step.otherMode && step.otherMode(ref)) return null;
+  const able = bearers.find(c => !TARGET_RULES[step.rule](makeTargetRef(opp, c, 'battlefield'), player));
+  return able ? `must target ${able.name}` : null;
+}
+
+// Walk through target steps [{ rule, prompt, optional, otherMode }], then call cb(targetText, refs).
 // "No Target" ends the picking, so it also covers "up to two" and anything handled by hand.
 function chooseTargets(label, steps, player, cb, onCancel) {
-  const refs = [];
-  const next = () => {
+  // Each step gets its own list of refs, because withChoices can run a callback more than once
+  const next = refs => {
     const step = steps[refs.length];
     if (!step) { cb(refs.map(r => r.name).join(' and ') || null, refs); return; }
     enterTargetingMode(`${label} — ${step.prompt || 'click target'}`, (name, ref) => {
       if (!ref) { cb(refs.map(r => r.name).join(' and ') || null, refs); return; }
-      refs.push(ref);
-      next();
+      next([...refs, ref]);
     }, true, {
-      accept: step.rule ? ref => (refs.some(r => r.cardId !== null && r.cardId === ref.cardId) ? 'already chosen' : TARGET_RULES[step.rule](ref, player)) : null,
+      accept: step.rule ? ref => (refs.some(r => r.cardId !== null && r.cardId === ref.cardId) ? 'already chosen' : TARGET_RULES[step.rule](ref, player) || flagbearerProblem(step, ref, refs, player)) : null,
       onCancel,
       keepAnnotation: refs.length > 0,
     });
   };
-  next();
+  next([]);
 }
 
 function chooseSpellTargets(card, player, label, cb, onCancel) {
   const spec = lookupCard(TARGETED_SPELLS, card.name);
-  const steps = altCastOf(card)?.omen ? [] : spec && spec.steps ? spec.steps : [{}]; // no Omen half has a target
+  // No Omen half has a target, and neither do creature and artifact spells (bestow has its own steps)
+  const isUntargeted = altCastOf(card)?.omen || ['Creature', 'Artifact'].includes(getCardType(card.name));
+  const steps = spec && spec.steps && !altCastOf(card)?.omen ? spec.steps : isUntargeted ? [] : [{}];
   // The banner that clears the annotation, and lets castWithMode fill it in, won't open
   if (steps.length === 0) document.getElementById('targeting-annotation').value = altCastOf(card) ? pendingAltCast.alt.mode : '';
-  chooseTargets(spec && spec.hint ? `${label} [${spec.hint}]` : label, steps, player, cb, onCancel);
+  chooseTargets(spec && spec.hint ? `${label} [${spec.hint}]` : label, steps, player, (target, refs) => {
+    // "As long as Kaervek's Torch is on the stack, spells that target it cost {2} more to cast."
+    if (refs.some(ref => ref.zone === 'stack' && ref.name === "Kaervek's Torch")) {
+      const annotation = document.getElementById('targeting-annotation');
+      annotation.value = [annotation.value.trim(), 'costs {2} more'].filter(Boolean).join('; ');
+    }
+    cb(target, refs);
+  }, onCancel);
 }
 
 // Deal damage from one source, all at once, then ask about creatures that took lethal damage.
@@ -39206,6 +39252,12 @@ const isVillain = card => !card.morphed && VILLAINS.has(card.name);
 const SNOW_LANDS = new Set(['Glacial Floodplain', 'Ice Tunnel', 'Volatile Fjord']);
 const isSnow = name => name.startsWith('Snow-Covered ') || SNOW_LANDS.has(name);
 
+function changeEnergy(player, n) {
+  const key = player + 'Energy';
+  state[key] = Math.max(0, (state[key] || 0) + n); // older saves have no energy
+  logAction(`${n > 0 ? 'gets' : 'pays'} ${Math.abs(n)} energy (${state[key]} total)`, player);
+}
+
 // Damage to the first target; amount is a number or a function of the stack item
 const damageTarget = (rule, amount, extra = {}) => ({
   steps: [{ rule }],
@@ -39266,7 +39318,7 @@ const counterUnlessPays = (rule, cost) => ({
 
 // Red/Blue Elemental Blast and friends: counter the spell or destroy the permanent, if it is that color
 const colorBlast = (rule, color) => ({
-  steps: [{ rule, prompt: 'click a spell on the stack or a permanent' }],
+  steps: [{ rule, prompt: 'click a spell on the stack or a permanent', otherMode: ref => ref.zone === 'stack' }],
   resolve: item => {
     const ref = item.target;
     const name = item.cardObj.name;
@@ -39295,7 +39347,7 @@ const actOnTargets = (steps, act, after) => ({
 });
 const destroyTarget = (rule, after) => actOnTargets([rule], (card, player) => destroyPermanent(card, player), after);
 
-const shrinkAll = (n, pred, after) => ({ resolve: item => {
+const shrinkAll = (n, pred, after) => ({ steps: [], resolve: item => {
   shrinkCreatures(item.cardObj.name, eachCreature((c, p) => pred(c, p, item)), n);
   if (after) after(item);
 } });
@@ -39342,6 +39394,27 @@ function chainLightning(player, target) {
   for (const land of lands.slice(0, 2)) land.tapped = true;
   logEvent(`${playerLabel(payer)} pays {R}{R} to copy Chain Lightning`);
   pushTrigger('Chain Lightning copy', payer, { effect: 'chainCopy' });
+}
+
+// Exile every target that is still there, then return them all. They come back as new objects.
+function flickerTargets(item) {
+  const { player } = item;
+  const exiled = [];
+  for (const ref of item.targets) {
+    const card = getTargetCard(ref);
+    if (!card) { logEvent(`${item.cardObj.name}: ${ref.name} is gone`); continue; }
+    state.attackers = state.attackers.filter(a => a.cardId !== card.id);
+    exilePermanent(card, ref.player);
+    if (!card.isToken) exiled.push(card); // tokens cease to exist
+  }
+  for (const card of exiled) {
+    // With a new id, combat and triggers from before don't mistake it for the old one
+    _lastBFSnapshot[player].delete(card.id); // or auditBattlefield reports it as lost
+    card.id = state.nextId++;
+    card.subzone = inferSubzone(card.name);
+    logAction(`${card.name} returns to battlefield from exile${entersTapped(card, player) ? ' [tapped]' : ''}`, player);
+    moveCard(card, player, 'exile', player, 'battlefield');
+  }
 }
 
 // Each opponent sacrifices a creature; with evidence, one with the greatest power
@@ -39441,11 +39514,24 @@ const TARGETED_SPELLS = {
       if (wasBargained(item)) arrangeTop(item.player, 1, 'Torch the Tower', 'scry');
     },
   },
-  'Galvanic Discharge': damageTarget('creature', () => promptAmount('Galvanic Discharge: energy to pay (you get 3)?', 3)),
+  'Galvanic Discharge': { steps: [{ rule: 'creature' }], resolve: item => {
+    if (!item.target) return;
+    const card = getTargetCard(item.target);
+    if (!card) { logEvent(`Galvanic Discharge: ${item.target.name} is gone`); return; } // no energy either
+    changeEnergy(item.player, 3);
+    const energy = state[item.player + 'Energy'];
+    const pt = getEffectivePT(card);
+    const needed = pt ? pt.t - (card.damage || 0) : energy;
+    const paid = Math.min(energy, promptAmount(`Galvanic Discharge on ${item.target.name}: how much energy do you pay? You have ${energy}.`,
+      Math.min(energy, Math.max(needed, 0))));
+    if (paid === 0) return;
+    changeEnergy(item.player, -paid);
+    dealDamage('Galvanic Discharge', item.player, [{ target: item.target, amount: paid }]);
+  } },
   'Skred':              damageTarget('creature', item => getBattlefield(item.player).filter(c => isSnow(c.name)).length),
 
   // Modal: what you click decides the mode
-  'Suplex': { steps: [{ rule: 'artifactOrCreature' }], resolve: item => {
+  'Suplex': { steps: [{ rule: 'artifactOrCreature', otherMode: targetIsCreature }], resolve: item => {
     const card = getTargetCard(item.target);
     if (!card) return;
     if (!isCreatureCard(card) || (faceUpArtifact(card) && askYesNo(`Suplex: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 3 damage`))) {
@@ -39464,7 +39550,7 @@ const TARGETED_SPELLS = {
       if (card && faceUpEnchantment(card)) destroyPermanent(card, item.target.player);
     }
   } },
-  'Cast into the Fire': { steps: [{ rule: 'artifactOrCreature' }, { rule: 'creature', prompt: 'click a second creature, or No Target' }], resolve: item => {
+  'Cast into the Fire': { steps: [{ rule: 'artifactOrCreature', otherMode: targetIsCreature }, { rule: 'creature', prompt: 'click a second creature, or No Target' }], resolve: item => {
     const [first] = item.targets;
     const card = getTargetCard(first);
     if (card && faceUpArtifact(card) && item.targets.length === 1
@@ -39564,7 +39650,7 @@ const TARGETED_SPELLS = {
   } },
 
   // These need no target, so casting them doesn't ask for one
-  ...Object.fromEntries(['Crossover Collaboration', 'First Day of Class', 'Glimpse the Impossible', 'Rally at the Hornburg',
+  ...Object.fromEntries(['Crossover Collaboration', 'Faithless Looting', 'First Day of Class', 'Glimpse the Impossible', 'Rally at the Hornburg',
     'Reckless Impulse', 'Winding Way', "Wrenn's Resolve", 'Flaring Pain', 'Weather the Storm']
     .map(name => [name, { steps: [], resolve: () => {} }])),
 
@@ -39669,8 +39755,8 @@ const TARGETED_SPELLS = {
   } },
   'End the Festivities': { steps: [], resolve: item => dealDamage('End the Festivities', item.player,
     [{ target: makeTargetRef(opponentOf(item.player)), amount: 1 }, ...hitEachCreature(1, (c, p) => p !== item.player)]) },
-  'Breath Weapon':   { resolve: item => dealDamage('Breath Weapon', item.player, hitEachCreature(2, c => !DRAGONS.has(c.name))) },
-  'Fiery Cannonade': { resolve: item => dealDamage('Fiery Cannonade', item.player, hitEachCreature(2, c => !PIRATES.has(c.name))) },
+  'Breath Weapon':   { steps: [], resolve: item => dealDamage('Breath Weapon', item.player, hitEachCreature(2, c => !DRAGONS.has(c.name))) },
+  'Fiery Cannonade': { steps: [], resolve: item => dealDamage('Fiery Cannonade', item.player, hitEachCreature(2, c => !PIRATES.has(c.name))) },
   // Overloaded when cast without a target
   'Electrickery': { steps: [{ rule: 'theirCreature', prompt: 'click a creature, or No Target to overload' }], resolve: item =>
     dealDamage('Electrickery', item.player,
@@ -39679,6 +39765,9 @@ const TARGETED_SPELLS = {
   'Fang Dragon': { resolve: (item, destination) => {
     if (destination === 'exile') dealDamage('Forktail Sweep', item.player, hitEachCreature(1, (c, p) => p !== item.player));
   } },
+
+  // Its Adventure side, Scale Deflection, has a target. Click No Target for the creature.
+  'Dread Linnorm': { steps: [{ prompt: 'Scale Deflection: click target; creature: No Target' }], resolve: () => {} },
 
   // Destroy or exile
   'Cast Down':        destroyTarget('nonlegendaryCreature'),
@@ -39695,6 +39784,21 @@ const TARGETED_SPELLS = {
     else if (!card.tapped) toggleTapped(card, owner);
   }),
   'Extract a Confession': { steps: [], resolve: resolveEdict },
+  'Duress': { steps: [], resolve: item => {
+    const opp = opponentOf(item.player);
+    const hand = getZone(opp, 'hand');
+    if (hand.length === 0) { logEvent('Duress: no cards in hand'); return; }
+    for (const c of hand) c.revealed = true;
+    logAction(`reveals hand: ${listNames(hand)}`, opp);
+    const legal = hand.filter(c => !['Creature', 'Land'].includes(getCardType(c.name)));
+    if (legal.length === 0) { logEvent('Duress: no noncreature, nonland card'); return; }
+    const picked = pickFromList(`Duress: ${playerLabel(opp)} has ${listNames(hand)}. Discard`, legal, false);
+    if (picked) discardToGY(picked, opp);
+  } },
+  'Ghostly Flicker': { steps: [
+    { rule: 'yourArtifactCreatureOrLand', prompt: 'click your first artifact, creature or land' },
+    { rule: 'yourArtifactCreatureOrLand', prompt: 'click your second artifact, creature or land' },
+  ], resolve: flickerTargets },
   'Ancient Grudge':   destroyTarget('artifact'),
   'Vandalblast':      VANDALBLAST,
   'Dust to Dust':     actOnTargets(['artifact', { rule: 'artifact', prompt: 'click a second artifact' }], exilePermanent),
@@ -39712,7 +39816,7 @@ const TARGETED_SPELLS = {
       addTempKeyword(card, 'indestructible');
     } else destroyPermanent(card, owner);
   }),
-  'Siege Smash': actOnTargets(['artifactOrCreature'], (card, owner) => {
+  'Siege Smash': actOnTargets([{ rule: 'artifactOrCreature', otherMode: targetIsCreature }], (card, owner) => {
     if (faceUpArtifact(card) && (!isCreatureCard(card) || askYesNo(`Siege Smash: destroy ${card.name}?\n\nOK = destroy\nCancel = +3/+2 and trample`))) {
       destroyPermanent(card, owner);
     } else {
@@ -39775,26 +39879,20 @@ const TARGETED_SPELLS = {
 
   // Reanimation
   'Dread Return':   REANIMATE,
-  // Both players choose, starting with the caster, before any creature returns
-  'Exhume': { steps: [], resolve: item => {
-    const picks = [item.player, opponentOf(item.player)].map(player => {
-      const creatures = getZone(player, 'graveyard').filter(c => getCardType(c.name) === 'Creature');
-      const card = creatures.length === 1 ? creatures[0]
-        : pickFromList(`Exhume: ${playerLabel(player)} returns a creature card`, creatures, false, player);
-      return { card, player };
-    });
-    for (const { card, player } of picks) {
-      if (!card) continue;
-      card.subzone = 'creature';
-      logAction(`${card.name} returns to battlefield`, player);
-      moveCard(card, player, 'graveyard', player, 'battlefield');
-    }
-  } },
   'Late to Dinner': { ...REANIMATE, resolve: item => {
     if (item.target && !targetStillLegal(item.target)) { reanimateTarget(item); return; } // fizzles, no Food
     reanimateTarget(item);
     createToken('Food', item.player);
     logAction('Late to Dinner creates a Food token', item.player);
+  } },
+
+  'Exhume': { steps: [], resolve: item => { // both creatures were picked by resolveCard
+    for (const pick of item.picks || []) {
+      if (!pick) continue;
+      pick.card.subzone = 'creature';
+      logAction(`${pick.card.name} returns to battlefield`, pick.player);
+      moveCard(pick.card, pick.player, 'graveyard', pick.player, 'battlefield');
+    }
   } },
 
   // Auras
@@ -40144,6 +40242,15 @@ const ACTIVATED_ABILITIES = {
   'Gorilla Shaman': { label: '{X}{X}{1}: destroy artifact', steps: [{ rule: 'noncreatureArtifact' }], resolve: abilityDestroy },
 };
 
+// The Tron lands: {C} each, and more with all three
+const URZA_LANDS = { "Urza's Mine": 2, "Urza's Power Plant": 2, "Urza's Tower": 3 };
+for (const [name, full] of Object.entries(URZA_LANDS)) {
+  ACTIVATED_ABILITIES[name] = { label: 'Tap: {C}, or more with all three Urza lands', tap: true, mana: (card, player) => {
+    const hasAll = Object.keys(URZA_LANDS).every(land => countPermanents([player], c => !c.morphed && c.name === land) > 0);
+    return '{C}'.repeat(hasAll ? full : 1);
+  } };
+}
+
 // Lands that enter with two depletion counters, and the mana each counter is worth
 const DEPLETION_LANDS = {
   'Hickory Woodlot': '{G}{G}', 'Peat Bog': '{B}{B}', 'Sandstone Needle': '{R}{R}', 'Saprazzan Skerry': '{U}{U}',
@@ -40445,6 +40552,16 @@ function getManaValue(name) {
   if (known !== undefined) return known;
   const input = parseInt(askText(`Mana value of ${name}?`, '0'), 10);
   return isNaN(input) ? 0 : input;
+}
+
+// Mana value of a spell on the stack, which can differ from the card's
+function spellManaValue(item) {
+  const card = item.cardObj;
+  if (!card) return 0;
+  if (card.morphed) return 3;
+  const omen = getOmen(item);
+  if (omen) return omen.mv;
+  return getManaValue(card.name) + (card.enterCounters || 0); // enterCounters is the X paid
 }
 
 const isEnchantmentName = name => getCardType(name) === 'Enchantment' || ALSO_ENCHANTMENT.has(normalizeCardName(name));
@@ -41137,8 +41254,8 @@ function addEnterCounters(card, player) {
 
 // The other half of an Omen card: a sorcery that shuffles the card into its owner's library
 const OMENS = {
-  'Sagu Wildling': { name: 'Roost Seek', resolve: player => tutorToHand(player, 'Roost Seek', 'a basic land', isBasicLandName) },
-  'Stormshriek Feral': { name: 'Flush Out', resolve: player => { if (discardCards(player, 1) > 0) drawCards(player, 2, 'Flush Out'); } },
+  'Sagu Wildling': { name: 'Roost Seek', mv: 1, resolve: player => tutorToHand(player, 'Roost Seek', 'a basic land', isBasicLandName) },
+  'Stormshriek Feral': { name: 'Flush Out', mv: 2, resolve: player => { if (discardCards(player, 1) > 0) drawCards(player, 2, 'Flush Out'); } },
 };
 const getOmen = item => {
   const alt = item.isCard && lookupCard(ALT_CASTS, item.cardObj.name);
@@ -41318,9 +41435,22 @@ const TRIGGER_EFFECTS = {
     moveCard(card, player, 'graveyard', player, 'battlefield');
   } },
   initiative: { onResolve: player => takeInitiative(player) },
-  copies: { onResolve: (player, item) => {
+  copies: { targets: (player, item) => {
+    if (item.spell !== 'Lose Focus') return [];
+    // Each copy may get a new target. The original is left out, since nobody counters their own Lose Focus.
+    const isOriginal = s => s.player === player && s.isCard && s.cardObj.name === 'Lose Focus';
+    return Array.from({ length: item.copies }, (_, i) => ({ label: `Lose Focus copy ${i + 1}: counter a spell unless its controller pays {2}`,
+      zones: ['stack'], legal: card => state.stack.some(s => s.cardObj === card && isSpellItem(s) && !isOriginal(s)) }));
+  }, onResolve: (player, item, picks) => {
     const effect = getSpellResolveEffect(item.spell);
     logAction(`copies: ${item.copies} (${item.spell})`, player);
+    if (item.spell === 'Lose Focus') {
+      for (const pick of picks) {
+        const spell = pick && state.stack.find(s => s.cardObj === pick.card);
+        if (spell) TARGETED_SPELLS['Lose Focus'].resolve({ cardObj: { name: 'Lose Focus' }, player, target: makeStackRef(spell) });
+      }
+      return;
+    }
     if (!effect) return; // the targets of the copies are resolved by hand
     for (let i = 0; i < item.copies; i++) effect(player);
   } },
@@ -42816,13 +42946,19 @@ function finishCleanup(player, picked) {
 
 function nextPhase() {
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
+  const illegalBlocks = checkBlockCounts();
+  if (!illegalBlocks) return;
   saveSnapshot();
+  removeBlocks(illegalBlocks);
   advancePhase();
 }
 
 function nextTurn() {
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
+  const illegalBlocks = checkBlockCounts();
+  if (!illegalBlocks) return;
   saveSnapshot();
+  removeBlocks(illegalBlocks);
   const startTurn = state.turn;
   const startPlayer = state.activePlayer;
   // Advance phases until we land on UK of the next active player/turn, or until something
@@ -42917,6 +43053,30 @@ function noteUnblockedLifelink(unblocked, dmg, expected, anyBlocked, gains) {
 
 // Combat damage, then the creatures that die. Triggers from both go on the stack,
 // to be resolved while it is still combat.
+// Creatures that can't be blocked except by this many creatures
+const MIN_BLOCKERS = { 'Troll of Khazad-dûm': 3 };
+const minBlockers = card => (card && !card.morphed && lookupCard(MIN_BLOCKERS, card.name)) || 1;
+
+// Blocks are declared one creature at a time, so they are checked when combat goes on. Returns the attackers
+// with too few blockers, or null to stay in combat and fix the blocks. Blockers that died since still count.
+function checkBlockCounts() {
+  if (state.phase !== 'co') return [];
+  const short = state.attackers.filter(a => {
+    const count = state.blockerAssignments.filter(b => b.attackerCardId === a.cardId).length;
+    return count > 0 && count < minBlockers(findBattlefieldCard(a.cardId));
+  });
+  if (short.length === 0) return short;
+  const list = short.map(a => `${a.name} can't be blocked by fewer than ${minBlockers(findBattlefieldCard(a.cardId))} creatures.`).join('\n');
+  return askYesNo(`${list}\n\nOK = it is unblocked\nCancel = go back and add blockers`, opponentOf(state.activePlayer)) ? short : null;
+}
+
+function removeBlocks(attackers) {
+  for (const { cardId, name } of attackers) {
+    state.blockerAssignments = state.blockerAssignments.filter(b => b.attackerCardId !== cardId);
+    logEvent(`${name}: not enough blockers, so it is unblocked`);
+  }
+}
+
 function dealCombatDamage() {
   const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
   const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
@@ -43271,7 +43431,7 @@ function renderStack() {
         const btn = document.createElement('button');
         btn.className = 'lib-btn';
         btn.textContent = `Resolve ${RESOLVE_ZONE_LABELS[defaultDest]}`;
-        btn.onclick = () => withChoices(() => resolveAndLog(item.id, defaultDest));
+        btn.onclick = e => { e.stopPropagation(); withChoices(() => resolveCard(item.id, defaultDest)); }; // may open a picker
         div.appendChild(btn);
         const more = document.createElement('button');
         more.className = 'lib-btn';
@@ -43290,7 +43450,7 @@ function renderStack() {
           const btn = document.createElement('button');
           btn.className = 'lib-btn';
           btn.textContent = label;
-          btn.onclick = () => withChoices(() => resolveAndLog(item.id, dest));
+          btn.onclick = e => { e.stopPropagation(); withChoices(() => resolveCard(item.id, dest)); }; // may open a picker
           div.appendChild(btn);
         }
       }
@@ -43625,6 +43785,28 @@ function autoCastableFlag(card, destZone) {
   }
 }
 
+// Choices made as a spell resolves, which don't target: steps as for a trigger (see TRIGGERS WITH TARGETS).
+// The picks are in item.picks when the spell's effect runs.
+const RESOLUTION_CHOICES = {
+  // The player whose turn it is chooses first
+  'Exhume': () => [state.activePlayer, opponentOf(state.activePlayer)].map(player => ({
+    label: `Exhume: ${playerLabel(player)} returns a creature`, zones: ['graveyard'],
+    legal: (card, owner) => owner === player && getCardType(card.name) === 'Creature',
+  })),
+};
+
+// Resolve button for cards. Cancelling a choice leaves the spell on the stack.
+function resolveCard(id, destination) {
+  const item = state.stack.find(s => s.id === id);
+  const choices = item && item.isCard && lookupCard(RESOLUTION_CHOICES, item.cardObj.name);
+  if (!choices) { resolveAndLog(id, destination); return; }
+  chooseTriggerPicks(choices(), picks => {
+    if (!state.stack.includes(item)) return;
+    item.picks = picks;
+    resolveAndLog(id, destination);
+  });
+}
+
 function resolveAndLog(id, destination) {
   saveSnapshot();
   const idx = state.stack.findIndex(s => s.id === id);
@@ -43798,6 +43980,10 @@ function renderDesignations() {
   }
   if (state.oppDungeonRoom) {
     initHtml += `<span class="desig-badge active-opp" style="font-size:10px;cursor:pointer;" onclick="showVentureMenu('opp')" title="Opp dungeon room (click to change)">O: ${escHtml(state.oppDungeonRoom)}</span>`;
+  }
+
+  for (const p of ['hero', 'opp']) {
+    if (state[p + 'Energy']) initHtml += `<span class="desig-badge active-${p}" style="cursor:default;" title="${playerLabel(p)}'s energy">${p === 'hero' ? 'H' : 'O'}: ${state[p + 'Energy']} energy</span>`;
   }
 
   el.innerHTML =
@@ -44412,6 +44598,7 @@ function countAllCards(player) {
 const TAPS_FOR_MANA = new Set([
   "Bender's Waterskin", "Bonder's Ornament", "Elvish Mystic", "Fyndhorn Elves", "Giant's Boulder", "Llanowar Elves", "Lotus Petal",
   "Overgrown Battlement", "Page, Loose Leaf", "Priest of Titania", "Prophetic Prism",
+  "Spider Manifestation",
 ]);
 const isTappedForMana = card => isLandCard(card) || (!card.morphed && TAPS_FOR_MANA.has(card.name));
 
@@ -44859,6 +45046,7 @@ function resetGameState() {
     spellsThisTurn: 0, firstDayOfClass: { hero: 0, opp: 0 }, skipCombat: { hero: 0, opp: 0 },
     monarch: null, initiative: null,
     heroDungeonRoom: null, oppDungeonRoom: null,
+    heroEnergy: 0, oppEnergy: 0,
     tappedMana: { hero: [], opp: [] }, payment: null,
     drewFromEmpty: { hero: false, opp: false },
     log: [], nextId: 1,
@@ -44988,6 +45176,7 @@ function buildShareView(viewer, showHiddenDeck, { showHand = false, showFaceDown
     const badges = [];
     if (state.monarch === player) badges.push('Monarch');
     if (state.initiative === player) badges.push('Initiative');
+    if (state[player + 'Energy']) badges.push(`${state[player + 'Energy']} energy`);
     if (state[player + 'DungeonRoom']) badges.push(`Undercity: ${state[player + 'DungeonRoom']}`);
 
     return {
@@ -46565,7 +46754,7 @@ async function loadResumedState() {
   }
   for (const [bf, card] of cardFor) if (bf.host) card.attachedTo = cardFor.get(bf.host).id;
 
-  for (const key of ['monarch', 'initiative', 'heroDungeonRoom', 'oppDungeonRoom']) state[key] = rs[key];
+  for (const key of ['monarch', 'initiative', 'heroDungeonRoom', 'oppDungeonRoom', 'heroEnergy', 'oppEnergy']) state[key] = rs[key];
 
   // Load seed orders from log if available
   state.heroSeedOrder = rs.heroSeedOrder || [];
@@ -46799,6 +46988,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     rebounds: [],                     // { player, name, turnIndex } of spells exiled with rebound
     createdTokens: new Set(),
     monarch: null, initiative: null, heroDungeonRoom: null, oppDungeonRoom: null,
+    heroEnergy: 0, oppEnergy: 0,
     turn: targetTurn,
     heroMulls: game.heroMulls, oppMulls: game.oppMulls,
     playDraw: game.playDraw, gameNumber: game.gameNumber,
@@ -47159,6 +47349,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a === 'takes the initiative' || a === 'takes Initiative') { rs.initiative = player; return; }
   const roomMatch = a.match(/^ventures → (.+)$/);
   if (roomMatch) { rs[player + 'DungeonRoom'] = roomMatch[1]; return; }
+  const energyMatch = a.match(/^(?:gets|pays) \d+ energy \((\d+) total\)$/);
+  if (energyMatch) { rs[player + 'Energy'] = Number(energyMatch[1]); return; }
 
   // Skip pure annotations and informational events
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
@@ -47507,11 +47699,11 @@ function processResumeAction(action, player, phase, rs, isToken) {
   }
 
   // CARDNAME returns to battlefield from exile
-  const returnBfExileMatch = a.match(/^(.+?) returns to battlefield from exile$/i);
+  const returnBfExileMatch = a.match(/^(.+?) returns to battlefield from exile( \[tapped\])?$/i);
   if (returnBfExileMatch) {
     const cn = returnBfExileMatch[1].trim();
     removeFromArray(ex, cn);
-    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: false, counters: {} });
+    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: !!returnBfExileMatch[2], counters: {} });
     return;
   }
 
@@ -47597,6 +47789,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
     const cn = morphMatch[1].trim();
     removeFromArray(hand, cn);
     bf.push({ name: cn, subzone: 'creature', tapped: false, counters: {}, morphed: true });
+    return;
+  }
+
+  // "Ceti Eel gets N +1/+1 counters (...)" when its enter trigger resolves: the newest one without counters
+  const getsCountersMatch = a.match(/^(.+?) gets (\d+) \+1\/\+1 counters?(?: \(.*\))?$/);
+  if (getsCountersMatch) {
+    const copies = bf.filter(c => c.name === getsCountersMatch[1]);
+    const card = copies.findLast(c => !(c.counters || {})['+1/+1']) || copies.at(-1);
+    if (card) card.counters = { ...card.counters, '+1/+1': ((card.counters || {})['+1/+1'] || 0) + Number(getsCountersMatch[2]) };
     return;
   }
 

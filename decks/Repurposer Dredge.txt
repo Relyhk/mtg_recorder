@@ -5,11 +5,11 @@
 4 Molten Gatekeeper
 4 Town Greeter
 4 Generous Ent
-2 Eldrazi Repurposer
+3 Eldrazi Repurposer
 2 Gnaw to the Bone
 4 Dread Return
 4 Malevolent Rumble
-3 Winding Way
+2 Winding Way
 3 Holdout Settlement
 3 Survivors' Encampment
 1 Haunted Mire
@@ -18,20 +18,21 @@
 4 Khalni Garden
 
 Sideboard:
-2 Avenging Hunter
-1 Eldrazi Repurposer
-3 Fang Dragon
+2 Mesmeric Fiend
 2 Rotten Reunion
 1 Faerie Macabre
-2 Ancient Grudge
+3 Ancient Grudge
+1 Gnaw to the Bone
+2 Fang Dragon
 2 Masked Vandal
-2 Gnaw to the Bone
+2 Avenging Hunter
 
 TOKENS
 CT:
 Plant
 Eldrazi Spawn
 Skeleton
+Zombie
 NCT:
 Food
 Treasure
