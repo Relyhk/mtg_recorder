@@ -35540,6 +35540,8 @@ let state = {
   initiative: null,
   heroDungeonRoom: null, // current Undercity room name
   oppDungeonRoom: null,
+  heroEnergy: 0,
+  oppEnergy: 0,
 };
 
 // Session log — accumulates finished game logs across Play Again resets
@@ -38719,6 +38721,8 @@ const TARGET_RULES = {
   land: targetIsPermanentThat('a land', c => isLandCard(c)),
   artifactCreatureOrLand: targetIsPermanentThat('an artifact, creature or land',
     c => faceUpArtifact(c) || isCreatureCard(c) || isLandCard(c)),
+  yourArtifactCreatureOrLand: targetIsPermanentThat('an artifact, creature or land you control',
+    (c, owner, player) => owner === player && (faceUpArtifact(c) || isCreatureCard(c) || isLandCard(c))),
   yourPermanent: targetIsPermanentThat('a permanent you control', (c, owner, player) => owner === player),
   nonlegendaryCreature: targetIsPermanentThat('a nonlegendary creature',
     c => isCreatureCard(c) && !isLegendary(c)),
@@ -38754,7 +38758,23 @@ const TARGET_RULES = {
       ? null : 'must be a creature card in your graveyard',
 };
 
-// Walk through target steps [{ rule, prompt, optional }], then call cb(targetText, refs).
+// "While an opponent is choosing targets as part of casting a spell or activating an ability, that player
+// must choose at least one Flagbearer on the battlefield if able."
+const FLAGBEARERS = new Set(['Coalition Honor Guard', 'Standard Bearer']);
+
+// Why ref can't be chosen for this step because of a Flagbearer, or null if it can. step.otherMode(ref) is for
+// modal cards: true if clicking ref picks a mode that can't target a Flagbearer.
+function flagbearerProblem(step, ref, refs, player) {
+  const opp = opponentOf(player);
+  const bearers = getBattlefield(opp).filter(c => !c.morphed && FLAGBEARERS.has(c.name));
+  const isBearer = r => bearers.some(c => c.id === r.cardId);
+  if (bearers.length === 0 || [...refs, ref].some(isBearer)) return null;
+  if (step.otherMode && step.otherMode(ref)) return null;
+  const able = bearers.find(c => !TARGET_RULES[step.rule](makeTargetRef(opp, c, 'battlefield'), player));
+  return able ? `must target ${able.name}` : null;
+}
+
+// Walk through target steps [{ rule, prompt, optional, otherMode }], then call cb(targetText, refs).
 // "No Target" ends the picking, so it also covers "up to two" and anything handled by hand.
 function chooseTargets(label, steps, player, cb, onCancel) {
   const refs = [];
@@ -38766,7 +38786,7 @@ function chooseTargets(label, steps, player, cb, onCancel) {
       refs.push(ref);
       next();
     }, true, {
-      accept: step.rule ? ref => (refs.some(r => r.cardId !== null && r.cardId === ref.cardId) ? 'already chosen' : TARGET_RULES[step.rule](ref, player)) : null,
+      accept: step.rule ? ref => (refs.some(r => r.cardId !== null && r.cardId === ref.cardId) ? 'already chosen' : TARGET_RULES[step.rule](ref, player) || flagbearerProblem(step, ref, refs, player)) : null,
       onCancel,
       keepAnnotation: refs.length > 0,
     });
@@ -38779,7 +38799,14 @@ function chooseSpellTargets(card, player, label, cb, onCancel) {
   const steps = altCastOf(card)?.omen ? [] : spec && spec.steps ? spec.steps : [{}]; // no Omen half has a target
   // The banner that clears the annotation, and lets castWithMode fill it in, won't open
   if (steps.length === 0) document.getElementById('targeting-annotation').value = altCastOf(card) ? pendingAltCast.alt.mode : '';
-  chooseTargets(spec && spec.hint ? `${label} [${spec.hint}]` : label, steps, player, cb, onCancel);
+  chooseTargets(spec && spec.hint ? `${label} [${spec.hint}]` : label, steps, player, (target, refs) => {
+    // "As long as Kaervek's Torch is on the stack, spells that target it cost {2} more to cast."
+    if (refs.some(ref => ref.zone === 'stack' && ref.name === "Kaervek's Torch")) {
+      const annotation = document.getElementById('targeting-annotation');
+      annotation.value = [annotation.value.trim(), 'costs {2} more'].filter(Boolean).join('; ');
+    }
+    cb(target, refs);
+  }, onCancel);
 }
 
 // Deal damage from one source, all at once, then ask about creatures that took lethal damage.
@@ -39044,6 +39071,12 @@ const isVillain = card => !card.morphed && VILLAINS.has(card.name);
 const SNOW_LANDS = new Set(['Glacial Floodplain', 'Ice Tunnel', 'Volatile Fjord']);
 const isSnow = name => name.startsWith('Snow-Covered ') || SNOW_LANDS.has(name);
 
+function changeEnergy(player, n) {
+  const key = player + 'Energy';
+  state[key] = Math.max(0, (state[key] || 0) + n); // older saves have no energy
+  logAction(`${n > 0 ? 'gets' : 'pays'} ${Math.abs(n)} energy (${state[key]} total)`, player);
+}
+
 // Damage to the first target; amount is a number or a function of the stack item
 const damageTarget = (rule, amount, extra = {}) => ({
   steps: [{ rule }],
@@ -39104,7 +39137,7 @@ const counterUnlessPays = (rule, cost) => ({
 
 // Red/Blue Elemental Blast and friends: counter the spell or destroy the permanent, if it is that color
 const colorBlast = (rule, color) => ({
-  steps: [{ rule, prompt: 'click a spell on the stack or a permanent' }],
+  steps: [{ rule, prompt: 'click a spell on the stack or a permanent', otherMode: ref => ref.zone === 'stack' }],
   resolve: item => {
     const ref = item.target;
     const name = item.cardObj.name;
@@ -39133,7 +39166,7 @@ const actOnTargets = (steps, act, after) => ({
 });
 const destroyTarget = (rule, after) => actOnTargets([rule], (card, player) => destroyPermanent(card, player), after);
 
-const shrinkAll = (n, pred, after) => ({ resolve: item => {
+const shrinkAll = (n, pred, after) => ({ steps: [], resolve: item => {
   shrinkCreatures(item.cardObj.name, eachCreature((c, p) => pred(c, p, item)), n);
   if (after) after(item);
 } });
@@ -39180,6 +39213,27 @@ function chainLightning(player, target) {
   for (const land of lands.slice(0, 2)) land.tapped = true;
   logEvent(`${playerLabel(payer)} pays {R}{R} to copy Chain Lightning`);
   pushTrigger('Chain Lightning copy', payer, { effect: 'chainCopy' });
+}
+
+// Exile every target that is still there, then return them all. They come back as new objects.
+function flickerTargets(item) {
+  const { player } = item;
+  const exiled = [];
+  for (const ref of item.targets) {
+    const card = getTargetCard(ref);
+    if (!card) { logEvent(`${item.cardObj.name}: ${ref.name} is gone`); continue; }
+    state.attackers = state.attackers.filter(a => a.cardId !== card.id);
+    exilePermanent(card, ref.player);
+    if (!card.isToken) exiled.push(card); // tokens cease to exist
+  }
+  for (const card of exiled) {
+    // With a new id, combat and triggers from before don't mistake it for the old one
+    _lastBFSnapshot[player].delete(card.id); // or auditBattlefield reports it as lost
+    card.id = state.nextId++;
+    card.subzone = inferSubzone(card.name);
+    logAction(`${card.name} returns to battlefield from exile${entersTapped(card, player) ? ' [tapped]' : ''}`, player);
+    moveCard(card, player, 'exile', player, 'battlefield');
+  }
 }
 
 // Each opponent sacrifices a creature; with evidence, one with the greatest power
@@ -39279,11 +39333,24 @@ const TARGETED_SPELLS = {
       if (wasBargained(item)) arrangeTop(item.player, 1, 'Torch the Tower', 'scry');
     },
   },
-  'Galvanic Discharge': damageTarget('creature', () => promptAmount('Galvanic Discharge: energy to pay (you get 3)?', 3)),
+  'Galvanic Discharge': { steps: [{ rule: 'creature' }], resolve: item => {
+    if (!item.target) return;
+    const card = getTargetCard(item.target);
+    if (!card) { logEvent(`Galvanic Discharge: ${item.target.name} is gone`); return; } // no energy either
+    changeEnergy(item.player, 3);
+    const energy = state[item.player + 'Energy'];
+    const pt = getEffectivePT(card);
+    const needed = pt ? pt.t - (card.damage || 0) : energy;
+    const paid = Math.min(energy, promptAmount(`Galvanic Discharge on ${item.target.name}: how much energy do you pay? You have ${energy}.`,
+      Math.min(energy, Math.max(needed, 0))));
+    if (paid === 0) return;
+    changeEnergy(item.player, -paid);
+    dealDamage('Galvanic Discharge', item.player, [{ target: item.target, amount: paid }]);
+  } },
   'Skred':              damageTarget('creature', item => getBattlefield(item.player).filter(c => isSnow(c.name)).length),
 
   // Modal: what you click decides the mode
-  'Suplex': { steps: [{ rule: 'artifactOrCreature' }], resolve: item => {
+  'Suplex': { steps: [{ rule: 'artifactOrCreature', otherMode: targetIsCreature }], resolve: item => {
     const card = getTargetCard(item.target);
     if (!card) return;
     if (!isCreatureCard(card) || (faceUpArtifact(card) && confirm(`Suplex: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 3 damage`))) {
@@ -39302,7 +39369,7 @@ const TARGETED_SPELLS = {
       if (card && faceUpEnchantment(card)) destroyPermanent(card, item.target.player);
     }
   } },
-  'Cast into the Fire': { steps: [{ rule: 'artifactOrCreature' }, { rule: 'creature', prompt: 'click a second creature, or No Target' }], resolve: item => {
+  'Cast into the Fire': { steps: [{ rule: 'artifactOrCreature', otherMode: targetIsCreature }, { rule: 'creature', prompt: 'click a second creature, or No Target' }], resolve: item => {
     const [first] = item.targets;
     const card = getTargetCard(first);
     if (card && faceUpArtifact(card) && item.targets.length === 1
@@ -39507,8 +39574,8 @@ const TARGETED_SPELLS = {
   } },
   'End the Festivities': { steps: [], resolve: item => dealDamage('End the Festivities', item.player,
     [{ target: makeTargetRef(opponentOf(item.player)), amount: 1 }, ...hitEachCreature(1, (c, p) => p !== item.player)]) },
-  'Breath Weapon':   { resolve: item => dealDamage('Breath Weapon', item.player, hitEachCreature(2, c => !DRAGONS.has(c.name))) },
-  'Fiery Cannonade': { resolve: item => dealDamage('Fiery Cannonade', item.player, hitEachCreature(2, c => !PIRATES.has(c.name))) },
+  'Breath Weapon':   { steps: [], resolve: item => dealDamage('Breath Weapon', item.player, hitEachCreature(2, c => !DRAGONS.has(c.name))) },
+  'Fiery Cannonade': { steps: [], resolve: item => dealDamage('Fiery Cannonade', item.player, hitEachCreature(2, c => !PIRATES.has(c.name))) },
   // Overloaded when cast without a target
   'Electrickery': { steps: [{ rule: 'theirCreature', prompt: 'click a creature, or No Target to overload' }], resolve: item =>
     dealDamage('Electrickery', item.player,
@@ -39533,6 +39600,21 @@ const TARGETED_SPELLS = {
     else if (!card.tapped) toggleTapped(card, owner);
   }),
   'Extract a Confession': { steps: [], resolve: resolveEdict },
+  'Duress': { steps: [], resolve: item => {
+    const opp = opponentOf(item.player);
+    const hand = getZone(opp, 'hand');
+    if (hand.length === 0) { logEvent('Duress: no cards in hand'); return; }
+    for (const c of hand) c.revealed = true;
+    logAction(`reveals hand: ${listNames(hand)}`, opp);
+    const legal = hand.filter(c => !['Creature', 'Land'].includes(getCardType(c.name)));
+    if (legal.length === 0) { logEvent('Duress: no noncreature, nonland card'); return; }
+    const picked = pickFromList(`Duress: ${playerLabel(opp)} has ${listNames(hand)}. Discard`, legal, false);
+    if (picked) discardToGY(picked, opp);
+  } },
+  'Ghostly Flicker': { steps: [
+    { rule: 'yourArtifactCreatureOrLand', prompt: 'click your first artifact, creature or land' },
+    { rule: 'yourArtifactCreatureOrLand', prompt: 'click your second artifact, creature or land' },
+  ], resolve: flickerTargets },
   'Ancient Grudge':   destroyTarget('artifact'),
   'Vandalblast':      VANDALBLAST,
   'Dust to Dust':     actOnTargets(['artifact', { rule: 'artifact', prompt: 'click a second artifact' }], exilePermanent),
@@ -39550,7 +39632,7 @@ const TARGETED_SPELLS = {
       addTempKeyword(card, 'indestructible');
     } else destroyPermanent(card, owner);
   }),
-  'Siege Smash': actOnTargets(['artifactOrCreature'], (card, owner) => {
+  'Siege Smash': actOnTargets([{ rule: 'artifactOrCreature', otherMode: targetIsCreature }], (card, owner) => {
     if (faceUpArtifact(card) && (!isCreatureCard(card) || confirm(`Siege Smash: destroy ${card.name}?\n\nOK = destroy\nCancel = +3/+2 and trample`))) {
       destroyPermanent(card, owner);
     } else {
@@ -39981,6 +40063,15 @@ const ACTIVATED_ABILITIES = {
     sacrificeSelf: true, resolve: abilityDestroy },
   'Gorilla Shaman': { label: '{X}{X}{1}: destroy artifact', steps: [{ rule: 'noncreatureArtifact' }], resolve: abilityDestroy },
 };
+
+// The Tron lands: {C} each, and more with all three
+const URZA_LANDS = { "Urza's Mine": 2, "Urza's Power Plant": 2, "Urza's Tower": 3 };
+for (const [name, full] of Object.entries(URZA_LANDS)) {
+  ACTIVATED_ABILITIES[name] = { label: 'Tap: {C}, or more with all three Urza lands', tap: true, mana: (card, player) => {
+    const hasAll = Object.keys(URZA_LANDS).every(land => countPermanents([player], c => !c.morphed && c.name === land) > 0);
+    return '{C}'.repeat(hasAll ? full : 1);
+  } };
+}
 
 // Lands that enter with two depletion counters, and the mana each counter is worth
 const DEPLETION_LANDS = {
@@ -41156,9 +41247,22 @@ const TRIGGER_EFFECTS = {
     moveCard(card, player, 'graveyard', player, 'battlefield');
   } },
   initiative: { onResolve: player => takeInitiative(player) },
-  copies: { onResolve: (player, item) => {
+  copies: { targets: (player, item) => {
+    if (item.spell !== 'Lose Focus') return [];
+    // Each copy may get a new target. The original is left out, since nobody counters their own Lose Focus.
+    const isOriginal = s => s.player === player && s.isCard && s.cardObj.name === 'Lose Focus';
+    return Array.from({ length: item.copies }, (_, i) => ({ label: `Lose Focus copy ${i + 1}: counter a spell unless its controller pays {2}`,
+      zones: ['stack'], legal: card => state.stack.some(s => s.cardObj === card && isSpellItem(s) && !isOriginal(s)) }));
+  }, onResolve: (player, item, picks) => {
     const effect = getSpellResolveEffect(item.spell);
     logAction(`copies: ${item.copies} (${item.spell})`, player);
+    if (item.spell === 'Lose Focus') {
+      for (const pick of picks) {
+        const spell = pick && state.stack.find(s => s.cardObj === pick.card);
+        if (spell) TARGETED_SPELLS['Lose Focus'].resolve({ cardObj: { name: 'Lose Focus' }, player, target: makeStackRef(spell) });
+      }
+      return;
+    }
     if (!effect) return; // the targets of the copies are resolved by hand
     for (let i = 0; i < item.copies; i++) effect(player);
   } },
@@ -42654,13 +42758,19 @@ function finishCleanup(player, picked) {
 
 function nextPhase() {
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
+  const illegalBlocks = checkBlockCounts();
+  if (!illegalBlocks) return;
   saveSnapshot();
+  removeBlocks(illegalBlocks);
   advancePhase();
 }
 
 function nextTurn() {
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
+  const illegalBlocks = checkBlockCounts();
+  if (!illegalBlocks) return;
   saveSnapshot();
+  removeBlocks(illegalBlocks);
   const startTurn = state.turn;
   const startPlayer = state.activePlayer;
   // Advance phases until we land on UK of the next active player/turn, or until something
@@ -42751,6 +42861,30 @@ function noteUnblockedLifelink(unblocked, dmg, expected, anyBlocked, gains) {
 
 // Combat damage, then the creatures that die. Triggers from both go on the stack,
 // to be resolved while it is still combat.
+// Creatures that can't be blocked except by this many creatures
+const MIN_BLOCKERS = { 'Troll of Khazad-dûm': 3 };
+const minBlockers = card => (card && !card.morphed && lookupCard(MIN_BLOCKERS, card.name)) || 1;
+
+// Blocks are declared one creature at a time, so they are checked when combat goes on. Returns the attackers
+// with too few blockers, or null to stay in combat and fix the blocks. Blockers that died since still count.
+function checkBlockCounts() {
+  if (state.phase !== 'co') return [];
+  const short = state.attackers.filter(a => {
+    const count = state.blockerAssignments.filter(b => b.attackerCardId === a.cardId).length;
+    return count > 0 && count < minBlockers(findBattlefieldCard(a.cardId));
+  });
+  if (short.length === 0) return short;
+  const list = short.map(a => `${a.name} can't be blocked by fewer than ${minBlockers(findBattlefieldCard(a.cardId))} creatures.`).join('\n');
+  return confirm(`${list}\n\nOK = it is unblocked\nCancel = go back and add blockers`) ? short : null;
+}
+
+function removeBlocks(attackers) {
+  for (const { cardId, name } of attackers) {
+    state.blockerAssignments = state.blockerAssignments.filter(b => b.attackerCardId !== cardId);
+    logEvent(`${name}: not enough blockers, so it is unblocked`);
+  }
+}
+
 function dealCombatDamage() {
   const defendingPlayer = state.activePlayer === 'hero' ? 'opp' : 'hero';
   const defLabel = defendingPlayer === 'hero' ? 'Hero' : 'Opp';
@@ -43631,6 +43765,10 @@ function renderDesignations() {
   }
   if (state.oppDungeonRoom) {
     initHtml += `<span class="desig-badge active-opp" style="font-size:10px;cursor:pointer;" onclick="showVentureMenu('opp')" title="Opp dungeon room (click to change)">O: ${escHtml(state.oppDungeonRoom)}</span>`;
+  }
+
+  for (const p of ['hero', 'opp']) {
+    if (state[p + 'Energy']) initHtml += `<span class="desig-badge active-${p}" style="cursor:default;" title="${playerLabel(p)}'s energy">${p === 'hero' ? 'H' : 'O'}: ${state[p + 'Energy']} energy</span>`;
   }
 
   el.innerHTML =
@@ -44692,6 +44830,7 @@ function resetGameState() {
     spellsThisTurn: 0, firstDayOfClass: { hero: 0, opp: 0 }, skipCombat: { hero: 0, opp: 0 },
     monarch: null, initiative: null,
     heroDungeonRoom: null, oppDungeonRoom: null,
+    heroEnergy: 0, oppEnergy: 0,
     tappedMana: { hero: [], opp: [] }, payment: null,
     drewFromEmpty: { hero: false, opp: false },
     log: [], nextId: 1,
@@ -44821,6 +44960,7 @@ function buildShareView(viewer, showHiddenDeck, { showHand = false, showFaceDown
     const badges = [];
     if (state.monarch === player) badges.push('Monarch');
     if (state.initiative === player) badges.push('Initiative');
+    if (state[player + 'Energy']) badges.push(`${state[player + 'Energy']} energy`);
     if (state[player + 'DungeonRoom']) badges.push(`Undercity: ${state[player + 'DungeonRoom']}`);
 
     return {
@@ -46393,7 +46533,7 @@ async function loadResumedState() {
   }
   for (const [bf, card] of cardFor) if (bf.host) card.attachedTo = cardFor.get(bf.host).id;
 
-  for (const key of ['monarch', 'initiative', 'heroDungeonRoom', 'oppDungeonRoom']) state[key] = rs[key];
+  for (const key of ['monarch', 'initiative', 'heroDungeonRoom', 'oppDungeonRoom', 'heroEnergy', 'oppEnergy']) state[key] = rs[key];
 
   // Load seed orders from log if available
   state.heroSeedOrder = rs.heroSeedOrder || [];
@@ -46627,6 +46767,7 @@ function reconstructStateAtTurn(game, targetTurn) {
     rebounds: [],                     // { player, name, turnIndex } of spells exiled with rebound
     createdTokens: new Set(),
     monarch: null, initiative: null, heroDungeonRoom: null, oppDungeonRoom: null,
+    heroEnergy: 0, oppEnergy: 0,
     turn: targetTurn,
     heroMulls: game.heroMulls, oppMulls: game.oppMulls,
     playDraw: game.playDraw, gameNumber: game.gameNumber,
@@ -46987,6 +47128,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   if (a === 'takes the initiative' || a === 'takes Initiative') { rs.initiative = player; return; }
   const roomMatch = a.match(/^ventures → (.+)$/);
   if (roomMatch) { rs[player + 'DungeonRoom'] = roomMatch[1]; return; }
+  const energyMatch = a.match(/^(?:gets|pays) \d+ energy \((\d+) total\)$/);
+  if (energyMatch) { rs[player + 'Energy'] = Number(energyMatch[1]); return; }
 
   // Skip pure annotations and informational events
   if (a.match(/^\(HL[+-]\d+\)$/) || a.match(/^\(OL[+-]\d+\)$/)) return;
@@ -47335,11 +47478,11 @@ function processResumeAction(action, player, phase, rs, isToken) {
   }
 
   // CARDNAME returns to battlefield from exile
-  const returnBfExileMatch = a.match(/^(.+?) returns to battlefield from exile$/i);
+  const returnBfExileMatch = a.match(/^(.+?) returns to battlefield from exile( \[tapped\])?$/i);
   if (returnBfExileMatch) {
     const cn = returnBfExileMatch[1].trim();
     removeFromArray(ex, cn);
-    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: false, counters: {} });
+    bf.push({ name: cn, subzone: resumeInferSubzone(cn), tapped: !!returnBfExileMatch[2], counters: {} });
     return;
   }
 

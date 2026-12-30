@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 19 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `e38d2f5ee7e5` (changes when any log phrase in `index.html` changes)
+- **Format version:** 20 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `0a70e36347b7` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -270,7 +270,7 @@ Every draw and every dredge ends with ` [hand <n> / lib <n>]`: the cards that pl
 | Graveyard to hand | `Return <card> to hand` |
 | Exile to hand | `Return <card> to hand from exile` |
 | Graveyard to battlefield | `<card> returns to battlefield` |
-| Exile to battlefield | `<card> returns to battlefield from exile` |
+| Exile to battlefield | `<card> returns to battlefield from exile`, with ` [tapped]` on the end if it entered tapped |
 | To library | `<card> to top of library`, `<card> to bottom of library` |
 | Mill | ` // <source> mills <n>: <card>, <card>`, or ` // <source>: library empty, nothing milled` |
 | Winding Way | ` // Winding Way (<creature or land>): reveals <n>: <card> \| <card> → hand: <card>; GY: <card> \| <card>`, see below |
@@ -304,6 +304,7 @@ A dredge that replaces the draw step's draw goes on the `dr` line in place of th
 | Attack | `<card> attacks`; attacking with everything at once is `<card>, <card> attack` (also `attack` for one) |
 | Block | `Block <attacker> with <blocker>` |
 | Several blockers | `<blocker> and <blocker> block <attacker>` |
+| Too few blockers for a creature that needs several | ` // <attacker>: not enough blockers, so it is unblocked`, after the block. The block doesn't count |
 | Damage to a player | `Combat damage: <n> to Opp (<attacker>, <attacker>)`, one total for all unblocked attackers and blocked ones that trample over |
 | Lifelink | `<card> lifelink (HL+<n>)`, once per creature; several attackers can be joined as `<card> and <card> lifelink (HL+<n>)` |
 
@@ -327,6 +328,7 @@ Combat damage, lifelink, `dies in combat`, and the triggers they cause (such as 
 | Mana from a spell or trigger | `<card> adds <mana>`, for example `Seething Song adds {R}{R}{R}{R}{R}` |
 | Depletion lands | They enter with 2 depletion counters, which is not logged. Each use writes `<card> -1 depletion (<n> remaining)`, and `Sac <card>` after the last one |
 | Monarch, initiative | `becomes the monarch`, `takes the initiative`; set by hand, `takes Monarch`, `takes Initiative` |
+| Energy | `gets <n> energy (<n> total)`, `pays <n> energy (<n> total)`; the total is what that player has afterwards |
 | Dungeon | `ventures → <room>` |
 | Die roll | ` // Roll 1-<max>: <result>` |
 | Note | `[<any text>]` |
@@ -393,6 +395,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 20 | 2026-12-30 | Added energy, ` [tapped]` after `returns to battlefield from exile`, and the line that undoes a block with too few blockers (Troll of Khazad-dûm). A spell that targets Kaervek's Torch has the detail `(costs {2} more)` |
 | 19 | 2026-12-26 | Added `[paid <cards> / <n> lands left]` after spells and abilities, and `tap <card> + <card>` for lands tapped without using them |
 | 18 | 2026-12-26 | Turns start with `--T<n>-H--` and `--T<n>-O--`. Added `[hand <n> / lib <n>]` after every draw and dredge, the `[Cards ...]` line after `[Life ...]`, and the marks `[rewind <n>]` and `[rewind to T<n>-H]`. Sorcery-speed plays after combat are on the `m2` line. Life paid for Gut Shot, for cycling Street Wraith and for flashing back Deep Analysis is written after the card. The turn in the end line is now that player's own turn |
 | 17 | 2026-12-26 | Added alternative costs as cast details (Fireblast, Snuff Out, Land Grant, Splice), Omen halves (`Sagu Wildling (Roost Seek)`), what cycling draws or finds, `(adds <mana>)` on mana abilities, mana from rituals, and depletion counters |
@@ -443,6 +446,7 @@ ${card.name} mana ability${extra.length ? ` (${extra.join(', ')})` : ''}
 ${card.name} removed from combat
 ${card.name} returns to battlefield
 ${card.name} returns to battlefield from exile
+${card.name} returns to battlefield from exile${entersTapped(card, player) ? ' [tapped]' : ''}
 ${card.name} returns to hand
 ${card.name} to ${position} of library
 ${card.name} to bottom of library
@@ -481,6 +485,7 @@ ${item.sourceCardName} is gone
 ${item.sourceCardName}: ${item.target.name} is gone
 ${item.sourceCardName}: ${ref.name} is gone
 ${item.sourceCardName}: no exiled card to return
+${n > 0 ? 'gets' : 'pays'} ${Math.abs(n)} energy (${state[key]} total)
 ${names.join(', ')} attack
 ${name} -1 depletion (${left || 'none'} remaining)
 ${name} is indestructible
@@ -489,6 +494,7 @@ ${name} to GY
 ${name} to hand
 ${name}: ${ref.name} is gone
 ${name}: no effect on ${ref.name}
+${name}: not enough blockers, so it is unblocked
 ${ninjaName} [put into play], ${returnedName} returns to hand
 ${paymentName} returns to hand
 ${pick.card.name} returns to hand
@@ -561,6 +567,8 @@ discard ${card.name}
 draw ${card.name} (${source})${cardCounts(player)}
 draw ${card.name}${cardCounts(player)}
 Dredge ${result.dredgeCard.name} (mill ${result.milled.length}: ${milledNames})${cardCounts(player)}
+Duress: no cards in hand
+Duress: no noncreature, nonland card
 Exile ${card.name}
 Exile ${card.name} from graveyard
 Exile ${card.name} from library (${source})
@@ -570,6 +578,7 @@ Exile ${target.card.name}
 explore (reveals ${top})
 Flip ${card.name}
 G${state.gameNumber} | vs ${state.oppDeckName} | ${today} | ${state.playDraw} | W/L
+Galvanic Discharge: ${item.target.name} is gone
 Generous Ent creates a Food token
 Gnaw to the Bone: gain ${lifeGain} life (${creatureCount} creatures in GY)
 goad ${pick.card.name}
