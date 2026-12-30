@@ -35802,32 +35802,55 @@ async function fixSavedDeckNames(saved, savedSessionLog = []) {
   return notices.filter(Boolean).join('\n');
 }
 
+// Decks to practice in best-of-three, in the order to show them: deck names from decks/best-of-3.json,
+// without the [share] tag. Returns their library paths; a name that isn't in the library is skipped.
+async function fetchPriorityPaths(paths) {
+  try {
+    const resp = await fetch('decks/best-of-3.json', { cache: 'no-cache', signal: AbortSignal.timeout(DECK_CHECK_TIMEOUT) });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const found = (await resp.json()).map(name => {
+      const path = paths.find(p => toMatchupKey(getDeckNameFromPath(p)) === toMatchupKey(name));
+      if (!path) console.warn('Best of 3 testing: no library deck is named', name);
+      return path;
+    });
+    return [...new Set(found.filter(Boolean))];
+  } catch (e) {
+    console.warn('Best of 3 testing list not loaded:', e);
+    return [];
+  }
+}
+
 async function initDeckLibrary() {
   let paths;
   try {
     paths = await fetchDeckPaths();
   } catch (e) { return; }   // no library (e.g. opened as a local file): keep file picker only
   if (!Array.isArray(paths) || !paths.length) return;
+  const priorityPaths = await fetchPriorityPaths(paths);
   ['hero', 'opp'].forEach(side => {
     const sel = document.getElementById(side + '-deck-lib');
     sel.innerHTML = '<option value="">Choose from deck library…</option>';
-    const groups = {};
-    paths.forEach(p => {
-      const i = p.lastIndexOf('/');
-      const g = i < 0 ? 'Decks' : p.slice(0, i);
-      (groups[g] = groups[g] || []).push(p);
-    });
-    Object.keys(groups).sort().forEach(g => {
+    const addGroup = (label, groupPaths) => {
       const og = document.createElement('optgroup');
-      og.label = g;
-      groups[g].sort().forEach(p => {
+      og.label = label;
+      groupPaths.forEach(p => {
         const o = document.createElement('option');
         o.value = p;
         o.textContent = p.split('/').pop().replace(/\.txt$/i, '');
         og.appendChild(o);
       });
       sel.appendChild(og);
+    };
+    // Only opponents have a testing section; its decks move there from their folder's section
+    const testing = side === 'opp' ? priorityPaths : [];
+    if (testing.length) addGroup('Best of 3 testing', testing);
+    const groups = {};
+    paths.filter(p => !testing.includes(p)).forEach(p => {
+      const i = p.lastIndexOf('/');
+      const g = i < 0 ? 'Decks' : p.slice(0, i);
+      (groups[g] = groups[g] || []).push(p);
     });
+    Object.keys(groups).sort().forEach(g => addGroup(g, groups[g].sort()));
     sel.classList.remove('hidden');
   });
 }
