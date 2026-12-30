@@ -954,6 +954,12 @@ body.targeting-hand .targeting-banner .target-other { display: none; }
   justify-content: flex-end;
 }
 
+/* Choices made while something resolves. The board stays readable behind them. */
+#choice-modal { background: rgba(0,0,0,0.45); }
+#choice-modal .modal { width: 94vw; max-height: 94vh; overflow-y: auto; }
+#choice-message { margin-bottom: 12px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; user-select: text; }
+#choice-modal .modal-btns { flex-wrap: wrap; }
+
 .hidden { display: none !important; }
 
 /* Zone header draw/search buttons */
@@ -35176,7 +35182,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <span class="zone-label opp">Opponent</span>
       <div style="display:flex;gap:6px;align-items:center;">
         <span class="lib-count" id="opp-lib-count">Lib: 60</span>
-        <button class="zone-btn" onclick="manualDraw('opp')">Draw</button>
+        <button class="zone-btn" onclick="withChoices(() => manualDraw('opp'))">Draw</button>
         <button class="zone-btn" onclick="shuffleLibrary('opp')">Shuffle</button>
         <button class="zone-btn" onclick="searchLibrary('opp')">Search Lib</button>
         <button class="zone-btn" onclick="lookAtTopX('opp')">Look Top X</button>
@@ -35233,7 +35239,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <span class="zone-label hero">Hero</span>
       <div style="display:flex;gap:6px;align-items:center;">
         <span class="lib-count" id="hero-lib-count">Lib: 60</span>
-        <button class="zone-btn" onclick="manualDraw('hero')">Draw</button>
+        <button class="zone-btn" onclick="withChoices(() => manualDraw('hero'))">Draw</button>
         <button class="zone-btn" onclick="shuffleLibrary('hero')">Shuffle</button>
         <button class="zone-btn" onclick="searchLibrary('hero')">Search Lib</button>
         <button class="zone-btn" onclick="lookAtTopX('hero')">Look Top X</button>
@@ -35272,8 +35278,8 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 
   <!-- Action bar -->
   <div class="action-bar">
-    <button class="action-btn pass" id="btn-next-phase" onclick="nextPhase()">Next Phase [P]</button>
-    <button class="action-btn" id="btn-next-turn" style="background:var(--btn-hover);" onclick="nextTurn()">Next Turn [T]</button>
+    <button class="action-btn pass" id="btn-next-phase" onclick="withChoices(() => nextPhase())">Next Phase [P]</button>
+    <button class="action-btn" id="btn-next-turn" style="background:var(--btn-hover);" onclick="withChoices(() => nextTurn())">Next Turn [T]</button>
     <button class="action-btn undo" onclick="undoAction()">Undo</button>
     <button class="action-btn" id="btn-repeat" onclick="repeatLastAction()" disabled title="Repeat last card action">Repeat [R]</button>
     <button class="action-btn" onclick="rollRandom()">Roll</button>
@@ -35389,6 +35395,20 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <button class="action-btn" onclick="closeShareModal()">Close</button>
     </div>
   </div>
+</div>
+
+<!-- A choice asked for while something resolves (see "CHOICES") -->
+<div id="choice-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="choice-message">
+  <form class="modal" onsubmit="event.preventDefault(); answerChoice(true)">
+    <div id="choice-message"></div>
+    <input type="text" id="choice-input" autocomplete="off" aria-labelledby="choice-message">
+    <div class="modal-btns">
+      <button type="button" class="action-btn" id="choice-advisor" onclick="openAdvisor()" title="This choice stays open while you ask">What would they do?</button>
+      <button type="button" class="action-btn" onclick="takeBackChoice()" title="Go back to before this started, for example to look at the board [Esc]">Not yet</button>
+      <button type="button" class="action-btn" id="choice-cancel" onclick="answerChoice(false)">Cancel</button>
+      <button type="submit" class="action-btn pass" id="choice-ok">OK</button>
+    </div>
+  </form>
 </div>
 
 <!-- "What would they do?" popup -->
@@ -35647,7 +35667,7 @@ function buildLibrary(deckList) {
 
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(gameRandom() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
@@ -36691,9 +36711,9 @@ function resolveTarget(targetName, ref = null) {
     document.getElementById('targeting-label').textContent = `${targetingMode.label} (${problem})`;
     return;
   }
-  const cb = targetingMode.callback;
+  const { callback: cb, onCancel } = targetingMode;
   exitTargetingMode();
-  if (cb) cb(targetName, ref);
+  if (cb) withChoices(() => cb(targetName, ref), onCancel);
 }
 
 function cancelTargeting() {
@@ -36710,6 +36730,170 @@ function saveSnapshot() {
 }
 
 // ============================================================
+//  CHOICES
+// ============================================================
+// The browser's own prompt() closes with the answer "none" as soon as you switch to another tab, so
+// choices are asked in a popup of the page. The code that asks still reads as if the answer came straight
+// back: withChoices(action) runs the action, and at a choice that isn't answered yet it puts the game back
+// as it was before the action and opens the popup. Each answer runs the action again from the start, with
+// the answers so far. So while the popup is open nothing has happened yet, and "Not yet" can simply close it.
+//
+// Every action that can lead to a choice has to be started through withChoices. Anything it changes outside
+// `state` belongs in takeCheckpoint, or in afterChoices if it can't be taken back.
+const CHOICE_PENDING = Symbol('choice pending');
+let choiceRun = null;  // the action running now: { action, onTakeBack, answers, randoms, answersUsed, randomsUsed, effects, decider }
+let openChoice = null; // the choice in the popup: { run, kind, message, fallback, decider }
+
+function withChoices(action, onTakeBack = null) {
+  if (choiceRun) { action(); return; } // part of an action that is already running
+  if (openChoice) return;
+  runWithAnswers({ action, onTakeBack, answers: [], randoms: [] });
+}
+
+function runWithAnswers(run) {
+  const restore = takeCheckpoint();
+  Object.assign(run, { answersUsed: 0, randomsUsed: 0, effects: [], decider: null });
+  choiceRun = run;
+  try {
+    run.action();
+  } catch (e) {
+    if (e !== CHOICE_PENDING) { openChoice = null; throw e; }
+    restore();
+  } finally {
+    choiceRun = null;
+  }
+  if (openChoice) {
+    renderGame({ settle: false }); // the action may have drawn the board already
+    showChoice();
+    return;
+  }
+  run.effects.forEach(effect => effect());
+}
+
+// The same objects get their old contents back, because the action holds on to cards and stack items
+function takeCheckpoint() {
+  const contents = new Map();
+  const visit = value => {
+    if (value === null || typeof value !== 'object' || contents.has(value)) return;
+    contents.set(value, Array.isArray(value) ? [...value] : { ...value });
+    Object.values(value).forEach(visit);
+  };
+  visit(state);
+  const queues = { madness: [...madnessQueue], triggerTargets: [...triggerTargetQueue] };
+  const before = { resolvingCardId, snapshotsPaused, pendingAltCast, targetingMode, snapshotCount: snapshots.length };
+  const annotation = document.getElementById('targeting-annotation');
+  const typed = annotation.value;
+  return () => {
+    for (const [value, content] of contents) {
+      if (Array.isArray(value)) { value.splice(0, value.length, ...content); continue; }
+      for (const key of Object.keys(value)) if (!(key in content)) delete value[key];
+      Object.assign(value, content);
+    }
+    if (targetingMode !== before.targetingMode) exitTargetingMode();
+    madnessQueue = queues.madness;
+    triggerTargetQueue = queues.triggerTargets;
+    ({ resolvingCardId, snapshotsPaused, pendingAltCast } = before);
+    snapshots.length = before.snapshotCount;
+    annotation.value = typed;
+  };
+}
+
+function askChoice(kind, message, fallback, decider) {
+  const run = choiceRun;
+  const answer = run.answers[run.answersUsed];
+  if (answer && answer.message === message) {
+    run.answersUsed++;
+    return answer.value;
+  }
+  run.answers.length = run.answersUsed; // any left are from a different course of events
+  openChoice = { run, kind, message, fallback, decider: decider || run.decider };
+  throw CHOICE_PENDING;
+}
+
+// Like prompt(), confirm() and alert(), which they still are outside withChoices. decider: the player who
+// chooses, if that isn't the controller of what is resolving. Only the opponent's choices are sent to Claude.
+function askText(message, fallback = '', decider = null) {
+  return choiceRun ? askChoice('text', message, fallback, decider) : prompt(message, fallback);
+}
+function askYesNo(message, decider = null) {
+  return choiceRun ? askChoice('yesNo', message, '', decider) : confirm(message);
+}
+function showNotice(message) {
+  if (choiceRun) askChoice('notice', message, '', null);
+  else alert(message);
+}
+
+// Math.random() that comes out the same when the action is run again
+function gameRandom() {
+  if (!choiceRun) return Math.random();
+  const i = choiceRun.randomsUsed++;
+  return choiceRun.randoms[i] ??= Math.random();
+}
+
+// For what can't be taken back: done once the action has all its answers
+function afterChoices(effect) {
+  if (choiceRun) choiceRun.effects.push(effect);
+  else effect();
+}
+
+function showChoice() {
+  const { kind, message, fallback } = openChoice;
+  const input = document.getElementById('choice-input');
+  document.getElementById('choice-message').textContent = message;
+  input.value = fallback;
+  input.classList.toggle('hidden', kind !== 'text');
+  document.getElementById('choice-cancel').classList.toggle('hidden', kind === 'notice');
+  document.getElementById('choice-advisor').classList.toggle('hidden', !isHeroOnDredge());
+  document.getElementById('choice-modal').classList.remove('hidden');
+  if (kind === 'text') { input.focus(); input.select(); }
+  else document.getElementById('choice-ok').focus();
+}
+
+function closeChoice() {
+  const { run } = openChoice;
+  openChoice = null;
+  document.getElementById('choice-modal').classList.add('hidden');
+  return run;
+}
+
+function answerChoice(isOk) {
+  if (!openChoice) return;
+  const { kind, message, decider } = openChoice;
+  const typed = document.getElementById('choice-input').value;
+  const run = closeChoice();
+  run.answers.push({ message, decider, kind, value: kind === 'text' ? (isOk ? typed : null) : isOk });
+  runWithAnswers(run);
+}
+
+// Close the popup without an answer: the action never happened
+function takeBackChoice() {
+  if (!openChoice) return;
+  const { onTakeBack } = closeChoice();
+  if (onTakeBack) onTakeBack();
+  // Pickers that waited for the popup
+  setTimeout(startNextMadnessCast, 0);
+  setTimeout(startNextTriggerTargets, 0);
+}
+
+// The open choice as text for Claude, or null if it isn't the opponent's: Hero's could name hidden cards
+function describeOpenChoice() {
+  if (!openChoice || openChoice.decider !== 'opp') return null;
+  const made = openChoice.run.answers.filter(a => a.decider === 'opp' && a.kind !== 'notice')
+    .map(a => `${a.message}\nYour answer: ${a.kind === 'text' ? a.value || 'none' : a.value ? 'OK' : 'Cancel'}`);
+  return [
+    'You are in the middle of resolving something, and the game waits for this choice. The board shows the moment before it started to resolve.',
+    ...(made.length ? [`Already chosen:\n${made.join('\n\n')}`] : []),
+    `To choose now:\n${openChoice.message}`,
+  ].join('\n\n');
+}
+
+// The cards listed by number in the open choice
+function getOpenChoiceCards() {
+  if (!openChoice || openChoice.decider !== 'opp') return [];
+  return [...openChoice.message.matchAll(/^\d+\. (.+)$/gm)].map(m => m[1]).filter(name => getCardEntry(name) && !isBasicLandName(name));
+}
+
+// ============================================================
 //  CARD ACTIONS
 // ============================================================
 let activeMenu = null;
@@ -36722,7 +36906,7 @@ function cardClick(event, cardId, player, zone) {
       if (targetingMode.cardCallback) {
         const cb = targetingMode.cardCallback;
         exitTargetingMode();
-        cb(card, player, zone);
+        withChoices(() => cb(card, player, zone));
       } else {
         const ref = makeTargetRef(player, card, zone);
         resolveTarget(ref.name, ref);
@@ -36743,7 +36927,7 @@ function cardClick(event, cardId, player, zone) {
     const item = document.createElement('div');
     item.className = 'action-menu-item' + (action.warn ? ' warn' : '');
     item.textContent = action.label;
-    item.onclick = () => { closeMenu(); lastRepeatFn = action.fn; action.fn(); };
+    item.onclick = () => { closeMenu(); lastRepeatFn = action.fn; withChoices(action.fn); };
     menu.appendChild(item);
   }
 
@@ -37504,7 +37688,7 @@ const SPECIFIC_TRIGGERS = [
     onResolve: (owner, item) => {
       const spell = state.stack.find(s => s.id === item.wardedSpellId);
       if (!spell) return;
-      if (confirm(`${name}: pay {${cost}} for ward? Cancel counters ${spell.name}.`)) logAction(`pays ward {${cost}}`, spell.player);
+      if (askYesNo(`${name}: pay {${cost}} for ward? Cancel counters ${spell.name}.`)) logAction(`pays ward {${cost}}`, spell.player);
       else counterStackItem(spell.id);
     } })),
   { name: "Black Mage's Rod", zone: 'battlefield', event: 'spell_cast',
@@ -37621,8 +37805,8 @@ const SPECIFIC_TRIGGERS = [
       const delver = findBattlefieldCard(item.sourceCardId);
       const top = libraryOf(owner)[0];
       if (!delver || !top) return;
-      if (!isInstantOrSorcery(top)) alert(`Delver of Secrets: top card is ${top}. No flip.`);
-      else if (confirm(`Delver of Secrets: top card is ${top}. Reveal it and transform?`)) {
+      if (!isInstantOrSorcery(top)) showNotice(`Delver of Secrets: top card is ${top}. No flip.`);
+      else if (askYesNo(`Delver of Secrets: top card is ${top}. Reveal it and transform?`)) {
         logAction(`reveal ${top}`, owner);
         transformCard(delver, owner);
       }
@@ -37633,7 +37817,7 @@ const SPECIFIC_TRIGGERS = [
     checkPerCopy: (copy, active) => hasCreatureCardAbove(copy, active), triggerName: 'Death Spark — may pay {1} to return to hand',
     onResolve: (owner, item) => {
       const card = getZone(owner, 'graveyard').find(c => c.id === item.sourceCardId);
-      if (card && hasCreatureCardAbove(card, owner) && confirm('Death Spark: pay {1} to return it to your hand?')) graveyardToHand(card, owner);
+      if (card && hasCreatureCardAbove(card, owner) && askYesNo('Death Spark: pay {1} to return it to your hand?')) graveyardToHand(card, owner);
     } },
   { name: 'Consuming Sepulcher', zone: 'battlefield', event: 'upkeep', // back of Tithing Blade
     check: (active, cardOwner) => active === cardOwner, triggerName: 'Consuming Sepulcher drain 1',
@@ -37758,7 +37942,7 @@ function applyTriggerResolveEffect(item) {
     }
     // Optional mill with no pick (Circle of the Land Druid)
     if (millEffect && millEffect.type === 'etb_mill_optional') {
-      const doMill = confirm(`${cardName}: Mill ${millEffect.millCount} cards? (optional)`);
+      const doMill = askYesNo(`${cardName}: Mill ${millEffect.millCount} cards? (optional)`);
       if (doMill) {
         const milled = millCards(item.player, millEffect.millCount);
         if (milled.length > 0) {
@@ -37778,6 +37962,7 @@ function applyTriggerResolveEffect(item) {
       try {
         autoEffect.onResolve(item.player, item, item.picks || []);
       } catch (e) {
+        if (e === CHOICE_PENDING) throw e;
         console.error(`Auto ETB error for ${cardName}:`, e);
         logAction(`${cardName} ETB effect error`, item.player);
       }
@@ -37799,7 +37984,7 @@ function applyTriggerResolveEffect(item) {
     const leave = getTriggerHandler(item);
     if (leave) {
       try { leave.onResolve(item.player, item, item.picks || []); }
-      catch (e) { console.error(`Leave trigger error for ${item.sourceCardName}:`, e); logAction(`${item.name} effect error`, item.player); }
+      catch (e) { if (e === CHOICE_PENDING) throw e; console.error(`Leave trigger error for ${item.sourceCardName}:`, e); logAction(`${item.name} effect error`, item.player); }
     }
     return;
   }
@@ -37900,9 +38085,9 @@ function promptDiscardFromHand(player, count, optional, excludeId) {
   const names = eligible.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
 
   if (optional && count === 1) {
-    const input = prompt(
+    const input = askText(
       `${label}: Discard a card? (0 = none, or pick 1-${eligible.length})\n${names}`,
-      '0'
+      '0', player
     );
     if (input === null) return null; // cancelled
     const num = parseInt(input, 10);
@@ -37912,9 +38097,9 @@ function promptDiscardFromHand(player, count, optional, excludeId) {
   }
 
   if (count === 1) {
-    const input = prompt(
+    const input = askText(
       `${label}: Pick a card to discard (1-${eligible.length}):\n${names}`,
-      '1'
+      '1', player
     );
     if (input === null) return null;
     const num = parseInt(input, 10);
@@ -37929,9 +38114,9 @@ function promptDiscardFromHand(player, count, optional, excludeId) {
     if (remaining.length === 0) break;
     const list = remaining.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
     const optMsg = (optional && pick === 1) ? ' (0 = none)' : '';
-    const input = prompt(
+    const input = askText(
       `${label}: Discard${optMsg} (${pick}/${count}):\n${list}`,
-      (optional && pick === 1) ? '0' : '1'
+      (optional && pick === 1) ? '0' : '1', player
     );
     if (input === null) return null;
     const num = parseInt(input, 10);
@@ -38214,7 +38399,7 @@ function drawWithDredgeOption(player) {
   const options = getDredgeOptions(player);
   if (options.length > 0) {
     const list = options.map((c, i) => `${i + 1}. ${c.name} (dredge ${getDredgeNumber(c.name)})`).join('\n');
-    const input = prompt(`Dredge instead of drawing?\n${list}\n\nEnter number to dredge, or 0 / Cancel for normal draw:`, '0');
+    const input = askText(`Dredge instead of drawing?\n${list}\n\nEnter number to dredge, or 0 / Cancel for normal draw:`, '0', player);
     if (input !== null && input.trim() !== '' && input.trim() !== '0') {
       const choice = parseInt(input, 10) - 1;
       if (!isNaN(choice) && choice >= 0 && choice < options.length) {
@@ -38241,7 +38426,7 @@ function promptDredge(player) {
   if (options.length === 0) return false;
 
   const list = options.map((c, i) => `${i + 1}. ${c.name} (dredge ${getDredgeNumber(c.name)})`).join('\n');
-  const input = prompt(`Dredge instead of drawing?\n${list}\n\nEnter number to dredge, or 0 / Cancel for normal draw:`, '0');
+  const input = askText(`Dredge instead of drawing?\n${list}\n\nEnter number to dredge, or 0 / Cancel for normal draw:`, '0', player);
   if (input === null || input.trim() === '' || input.trim() === '0') return false;
 
   const choice = parseInt(input, 10) - 1;
@@ -38316,7 +38501,7 @@ function executeMillPick(player, effectName) {
   let picked = null;
   if (eligible.length > 0) {
     const list = eligible.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
-    const input = prompt(
+    const input = askText(
       `${effectName} milled: ${describe(milled)}\n\nPick a ${effect.label} to put in hand (0 for none):\n${list}`,
       eligible.length === 1 ? '1' : '0'
     );
@@ -38560,7 +38745,7 @@ const SPELL_RESOLVE_EFFECTS = {
     const gy   = player === 'hero' ? state.heroGraveyard : state.oppGraveyard;
 
     // Choose creature or land BEFORE revealing (per card text)
-    const choice = prompt('Winding Way — choose type before reveal:\n1 = Creature\n2 = Land', '1');
+    const choice = askText('Winding Way — choose type before reveal:\n1 = Creature\n2 = Land', '1');
     let chosenType, chosenLabel;
     if (choice === '2') {
       chosenType = 'Land';
@@ -38772,21 +38957,20 @@ function flagbearerProblem(step, ref, refs, player) {
 // Walk through target steps [{ rule, prompt, optional, otherMode }], then call cb(targetText, refs).
 // "No Target" ends the picking, so it also covers "up to two" and anything handled by hand.
 function chooseTargets(label, steps, player, cb, onCancel) {
-  const refs = [];
-  const next = () => {
+  // Each step gets its own list of refs, because withChoices can run a callback more than once
+  const next = refs => {
     const step = steps[refs.length];
     if (!step) { cb(refs.map(r => r.name).join(' and ') || null, refs); return; }
     enterTargetingMode(`${label} — ${step.prompt || 'click target'}`, (name, ref) => {
       if (!ref) { cb(refs.map(r => r.name).join(' and ') || null, refs); return; }
-      refs.push(ref);
-      next();
+      next([...refs, ref]);
     }, true, {
       accept: step.rule ? ref => (refs.some(r => r.cardId !== null && r.cardId === ref.cardId) ? 'already chosen' : TARGET_RULES[step.rule](ref, player) || flagbearerProblem(step, ref, refs, player)) : null,
       onCancel,
       keepAnnotation: refs.length > 0,
     });
   };
-  next();
+  next([]);
 }
 
 function chooseSpellTargets(card, player, label, cb, onCancel) {
@@ -38877,8 +39061,8 @@ function settleDeaths(sourceName, affected, opts = {}) {
   const verb = opts.exile ? 'Exile' : 'Destroy';
   const describe = d => `${d.name} (${playerLabel(d.player)}): ${d.card.damage ? `${d.card.damage} damage${d.deathtouch ? ' (deathtouch)' : ''}, ` : ''}toughness ${d.toughness === null ? 'unknown' : d.toughness}`;
   let spared = [];
-  if (asked.length > 0 && !confirm(`${sourceName}\n${asked.map(describe).join('\n')}\n\n${verb}${asked.length > 1 ? ' all of them' : ''}?`)) {
-    spared = asked.length > 1 ? asked.filter(d => !confirm(`${describe(d)}\n\n${verb}?`)) : asked;
+  if (asked.length > 0 && !askYesNo(`${sourceName}\n${asked.map(describe).join('\n')}\n\n${verb}${asked.length > 1 ? ' all of them' : ''}?`)) {
+    spared = asked.length > 1 ? asked.filter(d => !askYesNo(`${describe(d)}\n\n${verb}?`)) : asked;
   }
   for (const d of spared) spareCreature(d.card);
   const dying = lethal.filter(d => !spared.includes(d));
@@ -38952,7 +39136,7 @@ function applyLegendRule(player) {
     const labels = copies.map(describePermanent);
     let keep = copies[0];
     if (new Set(labels).size > 1) {
-      const answer = prompt(`Legend rule: ${playerLabel(player)} keeps one ${name}. Which one?\n${labels.map((l, i) => `${i + 1}. ${l}`).join('\n')}`, '1');
+      const answer = askText(`Legend rule: ${playerLabel(player)} keeps one ${name}. Which one?\n${labels.map((l, i) => `${i + 1}. ${l}`).join('\n')}`, '1');
       keep = copies[parseInt(answer, 10) - 1] || keep;
     }
     for (const card of copies.filter(c => c !== keep)) {
@@ -39039,7 +39223,7 @@ function reanimateTarget(item) {
 }
 
 function promptAmount(message, fallback) {
-  const n = parseInt(prompt(message, String(fallback)), 10);
+  const n = parseInt(askText(message, String(fallback)), 10);
   return isNaN(n) || n < 0 ? 0 : n;
 }
 
@@ -39124,7 +39308,7 @@ const counterUnlessPays = (rule, cost) => ({
   resolve: item => {
     if (!getTargetStackItem(item.target)) { counterTarget(item.cardObj.name, item.target); return; }
     const who = item.target.player === 'hero' ? 'Hero' : 'Opp';
-    if (confirm(`${item.cardObj.name}: counter ${item.target.name}?\n\nOK = countered\nCancel = ${who} pays ${cost}`)) {
+    if (askYesNo(`${item.cardObj.name}: counter ${item.target.name}?\n\nOK = countered\nCancel = ${who} pays ${cost}`)) {
       counterTarget(item.cardObj.name, item.target);
     } else {
       logEvent(`${who} pays ${cost} for ${item.target.name}`);
@@ -39182,7 +39366,7 @@ const VANDALBLAST = {
 function searchBasicToBattlefield(player, source, filter = () => true) {
   const lib = libraryOf(player);
   const names = [...new Set(lib.filter(name => isBasicLandName(name) && filter(name)))].sort();
-  const picked = pickFromList(`${source}: ${playerLabel(player)} may search for a basic land`, names.map(name => ({ name })), true);
+  const picked = pickFromList(`${source}: ${playerLabel(player)} may search for a basic land`, names.map(name => ({ name })), true, player);
   if (picked) {
     lib.splice(lib.indexOf(picked.name), 1);
     logAction(`${picked.name} [tapped] [put into play]`, player);
@@ -39206,7 +39390,7 @@ function chainLightning(player, target) {
   const payer = target.player;
   const lands = getBattlefield(payer).filter(c => !c.morphed && !c.tapped && RED_LANDS.has(normalizeCardName(c.name)))
     .sort((a, b) => isBasicLandName(b.name) - isBasicLandName(a.name));
-  if (lands.length < 2 || !confirm(`Chain Lightning: does ${playerLabel(payer)} pay {R}{R} to copy it?`)) return;
+  if (lands.length < 2 || !askYesNo(`Chain Lightning: does ${playerLabel(payer)} pay {R}{R} to copy it?`)) return;
   for (const land of lands.slice(0, 2)) land.tapped = true;
   logEvent(`${playerLabel(payer)} pays {R}{R} to copy Chain Lightning`);
   pushTrigger('Chain Lightning copy', payer, { effect: 'chainCopy' });
@@ -39244,7 +39428,7 @@ function resolveEdict(item) {
   }
   if (choices.length === 0) { logEvent(`${item.cardObj.name}: no creature to sacrifice`); return; }
   const picked = choices.length === 1 ? choices[0]
-    : pickFromList(`${item.cardObj.name}: ${playerLabel(player)} sacrifices`, choices, false);
+    : pickFromList(`${item.cardObj.name}: ${playerLabel(player)} sacrifices`, choices, false, player);
   if (picked) sacrificePermanent(picked, player);
 }
 
@@ -39350,7 +39534,7 @@ const TARGETED_SPELLS = {
   'Suplex': { steps: [{ rule: 'artifactOrCreature', otherMode: targetIsCreature }], resolve: item => {
     const card = getTargetCard(item.target);
     if (!card) return;
-    if (!isCreatureCard(card) || (faceUpArtifact(card) && confirm(`Suplex: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 3 damage`))) {
+    if (!isCreatureCard(card) || (faceUpArtifact(card) && askYesNo(`Suplex: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 3 damage`))) {
       exilePermanent(card, item.target.player);
     } else dealDamage('Suplex', item.player, [{ target: item.target, amount: 3 }], { exile: true });
   } },
@@ -39370,7 +39554,7 @@ const TARGETED_SPELLS = {
     const [first] = item.targets;
     const card = getTargetCard(first);
     if (card && faceUpArtifact(card) && item.targets.length === 1
-      && (!isCreatureCard(card) || confirm(`Cast into the Fire: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 1 damage`))) {
+      && (!isCreatureCard(card) || askYesNo(`Cast into the Fire: exile ${card.name}?\n\nOK = exile the artifact\nCancel = 1 damage`))) {
       exilePermanent(card, first.player);
       return;
     }
@@ -39437,7 +39621,7 @@ const TARGETED_SPELLS = {
     const lib = libraryOf(item.player);
     const top = lib.splice(0, 5);
     const creatures = top.filter(name => getCardType(name) === 'Creature').map(name => ({ name }));
-    if (creatures.length === 0) alert(`Lead the Stampede sees ${top.join(', ')}. No creature.`);
+    if (creatures.length === 0) showNotice(`Lead the Stampede sees ${top.join(', ')}. No creature.`);
     const picked = pickSeveral(`Lead the Stampede sees ${top.join(', ')}. Take`, creatures, 5, true);
     for (const { name } of picked) {
       top.splice(top.indexOf(name), 1);
@@ -39487,7 +39671,7 @@ const TARGETED_SPELLS = {
   } },
   'Ponder': { steps: [], resolve: item => {
     reorderTop(item.player, 3, 'Ponder');
-    if (!confirm('Ponder: keep this order?\n\nOK = keep\nCancel = shuffle')) {
+    if (!askYesNo('Ponder: keep this order?\n\nOK = keep\nCancel = shuffle')) {
       shuffle(libraryOf(item.player));
       logAction('shuffle library', item.player);
     }
@@ -39627,13 +39811,13 @@ const TARGETED_SPELLS = {
   }),
   'Origin of Metalbending': actOnTargets(['artifactEnchantmentOrYourCreature'], (card, owner, item) => {
     const canGrow = isCreatureCard(card) && owner === item.player;
-    if (canGrow && (!isArtifactOrEnchantment(card) || !confirm(`Origin of Metalbending: destroy your ${card.name}?\n\nOK = destroy\nCancel = +1/+1 counter and indestructible`))) {
+    if (canGrow && (!isArtifactOrEnchantment(card) || !askYesNo(`Origin of Metalbending: destroy your ${card.name}?\n\nOK = destroy\nCancel = +1/+1 counter and indestructible`))) {
       growCreature(card, 1, item.player);
       addTempKeyword(card, 'indestructible');
     } else destroyPermanent(card, owner);
   }),
   'Siege Smash': actOnTargets([{ rule: 'artifactOrCreature', otherMode: targetIsCreature }], (card, owner) => {
-    if (faceUpArtifact(card) && (!isCreatureCard(card) || confirm(`Siege Smash: destroy ${card.name}?\n\nOK = destroy\nCancel = +3/+2 and trample`))) {
+    if (faceUpArtifact(card) && (!isCreatureCard(card) || askYesNo(`Siege Smash: destroy ${card.name}?\n\nOK = destroy\nCancel = +3/+2 and trample`))) {
       destroyPermanent(card, owner);
     } else {
       addTempPT(card, 3, 2);
@@ -39857,7 +40041,7 @@ function explore(creature, player, item) {
   }
   if (top) logAction(`explore (reveals ${top})`, player);
   growCreature(creature, 1, player);
-  if (top && confirm(`${item.sourceCardName}: explore reveals ${top}\n\nOK = put it into the graveyard\nCancel = leave it on top`)) {
+  if (top && askYesNo(`${item.sourceCardName}: explore reveals ${top}\n\nOK = put it into the graveyard\nCancel = leave it on top`)) {
     logMill(item.sourceCardName, player, millCards(player, 1));
   }
 }
@@ -39925,7 +40109,7 @@ const ACTIVATED_ABILITIES = {
     resolve: abilityOnTargets(graveyardToHand) },
   'Haunted Fengraf': { label: '{3}, tap, sacrifice: return a random creature', tap: true, sacrificeSelf: true, quick: true, resolve: item => {
     const creatures = getZone(item.player, 'graveyard').filter(c => getCardType(c.name) === 'Creature');
-    if (creatures.length) graveyardToHand(creatures[Math.floor(Math.random() * creatures.length)], item.player);
+    if (creatures.length) graveyardToHand(creatures[Math.floor(gameRandom() * creatures.length)], item.player);
     else logEvent('no creature cards in graveyard to return');
   } },
   'Barkform Harvester': { label: '{2}: graveyard card to bottom of library', quick: true,
@@ -39945,7 +40129,7 @@ const ACTIVATED_ABILITIES = {
         const { player } = item.target;
         const cards = getZone(player, 'graveyard');
         const picked = cards.length === 1 ? cards[0]
-          : pickFromList(`Relic of Progenitus: ${playerLabel(player)} exiles a card`, cards, false);
+          : pickFromList(`Relic of Progenitus: ${playerLabel(player)} exiles a card`, cards, false, player);
         if (picked) graveyardToExile(picked, player);
       } },
     { label: '{1}, exile: exile all graveyards, draw', detail: 'all graveyards', exileSelf: true, resolve: item => {
@@ -40125,7 +40309,7 @@ function activateListedAbility(card, player, ability) {
   if (!card) return;
   const choices = abilityCostChoices(card, player, ability);
   if (choices && legalTriggerPicks(choices).length === 0) {
-    alert(`${card.name}: no ${(ability.costName || 'permanent').replace(/^an? /, '')} to ${PERMANENT_COSTS[choices.cost]}.`);
+    showNotice(`${card.name}: no ${(ability.costName || 'permanent').replace(/^an? /, '')} to ${PERMANENT_COSTS[choices.cost]}.`);
     return;
   }
   chooseTargets(`${card.name}: ${ability.label}`, ability.steps || [], player, (target, targets) => {
@@ -40209,7 +40393,7 @@ const DEATH_TRIGGERS = {
       const lands = gy.filter(c => getCardType(c.name) === 'Land');
       if (lands.length === 0) { logEvent('No land cards in graveyard to return'); return; }
       const list = lands.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
-      const input = prompt(`Circle of the Land Druid — Natural Recovery\nReturn a land from graveyard to hand:\n${list}`, '1');
+      const input = askText(`Circle of the Land Druid — Natural Recovery\nReturn a land from graveyard to hand:\n${list}`, '1');
       if (input === null || input.trim() === '' || input.trim() === '0') return;
       const idx = parseInt(input, 10) - 1;
       if (isNaN(idx) || idx < 0 || idx >= lands.length) return;
@@ -40366,7 +40550,7 @@ function getManaValue(name) {
   if (getCardType(name) === 'Land') return 0;
   const known = lookupCard(CARD_MV, name) ?? lookupCard(MV_CACHE, name);
   if (known !== undefined) return known;
-  const input = parseInt(prompt(`Mana value of ${name}?`, '0'), 10);
+  const input = parseInt(askText(`Mana value of ${name}?`, '0'), 10);
   return isNaN(input) ? 0 : input;
 }
 
@@ -40480,7 +40664,7 @@ function markPlotted(card, turn) {
 function pickCostPermanents(player, count, legal, label, what) {
   const eligible = getBattlefield(player).filter(legal);
   if (eligible.length < count) {
-    alert(`${label}. You need ${count} (${what}) and have ${eligible.length}.`);
+    showNotice(`${label}. You need ${count} (${what}) and have ${eligible.length}.`);
     return null;
   }
   const attachedTo = c => ['hero', 'opp'].some(p => getBattlefield(p).some(a => a.attachedTo === c.id));
@@ -40551,7 +40735,7 @@ const ALT_CASTS = {
       const picked = pickSeveral('Teamwork 2: tap creatures with total power 2 or more',
         untapped.map(card => ({ card, name: `${card.morphed ? 'Morph' : card.name} (power ${power(card)})` })), untapped.length);
       if (picked.reduce((sum, { card }) => sum + power(card), 0) >= 2) return picked.map(({ card }) => card.id);
-      alert('Teamwork needs untapped creatures with total power 2 or more.');
+      showNotice('Teamwork needs untapped creatures with total power 2 or more.');
       return null;
     },
     pay: (player, ids) => { for (const id of ids) toggleTapped(findBattlefieldCard(id), player); } },
@@ -40632,11 +40816,11 @@ function endOfNextTurn(player, from = turnIndex()) {
   return t;
 }
 
-// Pick one card from a list by number. Returns the card, or null for none.
-function pickFromList(label, cards, optional) {
+// Pick one card from a list by number. Returns the card, or null for none. decider: see askText.
+function pickFromList(label, cards, optional, decider) {
   if (cards.length === 0) return null;
   const list = cards.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
-  const input = prompt(`${label}${optional ? ' (0 = none)' : ''}:\n${list}`, '1');
+  const input = askText(`${label}${optional ? ' (0 = none)' : ''}:\n${list}`, '1', decider);
   return cards[parseInt(input, 10) - 1] || null;
 }
 
@@ -40644,7 +40828,7 @@ function pickFromList(label, cards, optional) {
 function pickSeveral(label, cards, max, preselect = false) {
   if (cards.length === 0) return [];
   const list = cards.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
-  const input = prompt(`${label} (numbers, e.g. "1, 3"; blank = none):\n${list}`,
+  const input = askText(`${label} (numbers, e.g. "1, 3"; blank = none):\n${list}`,
     preselect ? cards.map((_, i) => i + 1).join(', ') : '') || '';
   const picks = [...new Set((input.match(/\d+/g) || []).map(Number))];
   return picks.map(n => cards[n - 1]).filter(Boolean).slice(0, max);
@@ -40658,8 +40842,8 @@ function arrangeTop(player, n, source, verb, max = n) {
   if (top.length === 0) return;
   const where = verb === 'scry' ? 'bottom' : 'graveyard';
   const all = top.map((_, i) => i + 1).slice(0, max).join(', ');
-  const input = prompt(`${source}: ${verb} ${n}\n${top.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\n` +
-    `Numbers to keep on top${max < top.length ? ` (up to ${max})` : ''}, first one on top. Any you leave out go to the ${where}:`, all);
+  const input = askText(`${source}: ${verb} ${n}\n${top.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\n` +
+    `Numbers to keep on top${max < top.length ? ` (up to ${max})` : ''}, first one on top. Any you leave out go to the ${where}:`, all, player);
   const keep = (input === null ? top.map((_, i) => i)
     : [...new Set((input.match(/\d+/g) || []).map(x => x - 1))].filter(i => top[i] !== undefined)).slice(0, max);
   const kept = keep.map(i => top[i]);
@@ -40683,8 +40867,8 @@ function reorderTop(player, n, source) {
   const lib = libraryOf(player);
   const top = lib.slice(0, n);
   if (top.length === 0) return;
-  const input = prompt(`${source}: top ${top.length} cards\n${top.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\n` +
-    'New order, first one on top:', top.map((_, i) => i + 1).join(', ')) || '';
+  const input = askText(`${source}: top ${top.length} cards\n${top.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\n` +
+    'New order, first one on top:', top.map((_, i) => i + 1).join(', '), player) || '';
   const order = [...new Set([...(input.match(/\d+/g) || []).map(x => x - 1), ...top.keys()])].filter(i => top[i] !== undefined);
   const sorted = order.map(i => top[i]);
   lib.splice(0, top.length, ...sorted);
@@ -40943,7 +41127,7 @@ function getTriggerSteps(item) {
 let triggerTargetQueue = [];
 
 function startNextTriggerTargets() {
-  if (targetingMode || triggerTargetQueue.length === 0) return;
+  if (openChoice || targetingMode || triggerTargetQueue.length === 0) return;
   const item = state.stack.find(s => s.id === triggerTargetQueue[0]);
   triggerTargetQueue.shift();
   if (item && item.awaitingTargets) chooseStackTargets(item);
@@ -41031,11 +41215,11 @@ function onSpellCast(stackItem, player) {
     if (total >= 6) {
       for (const c of picked) graveyardToExile(c, player);
     } else {
-      alert(`Total mana value is ${total}, so no evidence was collected.`);
+      showNotice(`Total mana value is ${total}, so no evidence was collected.`);
       card.castMode = null;
     }
   } else if (card.castMode === 'replicated') {
-    const copies = parseInt(prompt(`${card.name}: how many times was replicate paid?`, '1'), 10) || 0;
+    const copies = parseInt(askText(`${card.name}: how many times was replicate paid?`, '1'), 10) || 0;
     if (copies > 0) pushTrigger(`${card.name} replicate — ${copies} cop${copies === 1 ? 'y' : 'ies'}`, player, { effect: 'copies', spell: card.name, copies });
   }
 
@@ -41233,7 +41417,7 @@ const TRIGGER_EFFECTS = {
     const key = player === 'hero' ? 'heroDungeonRoom' : 'oppDungeonRoom';
     const next = UNDERCITY_LEADS_TO[state[key]] || ['Secret Entrance'];
     const room = next.length === 1 ? next[0]
-      : (pickFromList(`${playerLabel(player)} ventures to`, next.map(name => ({ name })), false) || { name: next[0] }).name;
+      : (pickFromList(`${playerLabel(player)} ventures to`, next.map(name => ({ name })), false, player) || { name: next[0] }).name;
     state[key] = room;
     logAction(`ventures → ${room}`, player);
     pushTrigger(`Undercity: ${room}`, player, { effect: 'room', room });
@@ -41281,7 +41465,7 @@ const TRIGGER_EFFECTS = {
       else exiled.push(name);
     }
     logAction(`cascade ${hit ? `hits ${hit}` : 'misses'}${exiled.length ? ` (past ${exiled.join(', ')})` : ''}`, player);
-    const cast = hit && confirm(`Cascade hits ${hit}. Cast it without paying its mana cost?`);
+    const cast = hit && askYesNo(`Cascade hits ${hit}. Cast it without paying its mana cost?`);
     if (hit && !cast) exiled.push(hit);
     lib.push(...shuffle(exiled));
     if (!cast) return;
@@ -41293,7 +41477,7 @@ const TRIGGER_EFFECTS = {
   rebound: { onResolve: (player, item) => {
     const card = getZone(player, 'exile').find(c => c.id === item.sourceCardId);
     if (!card) return;
-    if (confirm(`Cast ${card.name} from exile (rebound)?`)) castFromExile(card, player);
+    if (askYesNo(`Cast ${card.name} from exile (rebound)?`)) castFromExile(card, player);
     else card.castableFrom = null;
   } },
   evoke: { onResolve: (player, item) => {
@@ -41347,7 +41531,7 @@ Object.assign(SPELL_RESOLVE_EFFECTS, {
     if (card) graveyardToHand(card, player);
   },
   'Stream of Thought': (player, item) => {
-    const who = confirm(`Stream of Thought: OK = ${playerLabel(player)} mills four, Cancel = ${playerLabel(opponentOf(player))} mills four`)
+    const who = askYesNo(`Stream of Thought: OK = ${playerLabel(player)} mills four, Cancel = ${playerLabel(opponentOf(player))} mills four`)
       ? player : opponentOf(player);
     logMill('Stream of Thought', who, millCards(who, 4));
     const back = pickSeveral('Shuffle up to four cards into your library', graveyardWithout(player, item), 4);
@@ -41446,7 +41630,7 @@ Object.assign(ETB_AUTO_EFFECTS, {
     const top = lib.splice(0, 3);
     const legal = top.filter(isInstantOrSorcery).map(name => ({ name }));
     const picked = legal.length ? pickFromList(`Augur of Bolas sees ${top.join(', ')}. Take`, legal, true)
-      : void alert(`Augur of Bolas sees ${top.join(', ')}. No instant or sorcery.`);
+      : void showNotice(`Augur of Bolas sees ${top.join(', ')}. No instant or sorcery.`);
     if (picked) {
       top.splice(top.indexOf(picked.name), 1);
       putKnownCardInHand(makeCard(picked.name), player);
@@ -41604,7 +41788,7 @@ Object.assign(LEAVE_AUTO_EFFECTS, {
   'Journey to Nowhere': { L: (player, item) => returnLinkedExile(item, 'battlefield') },
   'Mesmeric Fiend': { L: (player, item) => returnLinkedExile(item, 'hand') },
   'Mycosynth Wellspring': { D: searchBasicEffect('Mycosynth Wellspring') },
-  'Nihil Spellbomb': { D: player => { if (confirm('Nihil Spellbomb: pay {B} to draw a card?')) drawCards(player, 1, 'Nihil Spellbomb'); } },
+  'Nihil Spellbomb': { D: player => { if (askYesNo('Nihil Spellbomb: pay {B} to draw a card?')) drawCards(player, 1, 'Nihil Spellbomb'); } },
   'Sewer-veillance Cam': { L: tapOrUntapEffect('creature', anyCreature) },
 });
 
@@ -41701,7 +41885,7 @@ function hasMadness(name) {
 let madnessQueue = [];
 
 function startNextMadnessCast() {
-  if (targetingMode || madnessQueue.length === 0) return;
+  if (openChoice || targetingMode || madnessQueue.length === 0) return;
   const { cardId, player } = madnessQueue.shift();
   const inExile = () => getZone(player, 'exile').find(c => c.id === cardId);
   const card = inExile();
@@ -41739,7 +41923,7 @@ function startNextMadnessCast() {
 function discardToGY(card, player) {
   checkSpecificTriggers('card_discarded', card, player);
   if (hasMadness(card.name)) {
-    if (confirm(`${card.name} has Madness — cast it?`)) {
+    if (askYesNo(`${card.name} has Madness — cast it?`, player)) {
       // Discarded into exile, then cast from there with the normal target picker
       moveCard(card, player, 'hand', player, 'exile');
       madnessQueue.push({ cardId: card.id, player });
@@ -42228,7 +42412,7 @@ function ninjutsuActivate(card, player) {
   );
 
   if (unblockedAttackers.length === 0) {
-    alert('No unblocked attacking creatures to return.');
+    showNotice('No unblocked attacking creatures to return.');
     return;
   }
 
@@ -42241,7 +42425,7 @@ function ninjutsuActivate(card, player) {
       const dn = c.morphed ? 'Morph' : c.name;
       return `${i + 1}. ${dn}`;
     }).join('\n');
-    const pick = prompt(`Return which unblocked attacker to hand?\n${choices}`);
+    const pick = askText(`Return which unblocked attacker to hand?\n${choices}`);
     if (!pick) return;
     const idx = parseInt(pick) - 1;
     if (isNaN(idx) || idx < 0 || idx >= unblockedAttackers.length) return;
@@ -42516,7 +42700,7 @@ function bounceCard(card, player) {
 }
 
 function addCounter(card, player) {
-  const type = prompt('Counter type:', '+1/+1');
+  const type = askText('Counter type:', '+1/+1');
   if (!type) return;
   lastRepeatFn = () => addCounterOfType(card, player, type);
   addCounterOfType(card, player, type);
@@ -42567,10 +42751,10 @@ function removeCounter(card, player, type) {
 function setBasePT(card, player) {
   const current = card.basePT || getBaseCreaturePT(card.name);
   const def = current ? `${current.p}/${current.t}` : '';
-  const input = prompt(`Set base P/T for ${card.name} (e.g. 2/3):`, def);
+  const input = askText(`Set base P/T for ${card.name} (e.g. 2/3):`, def);
   if (!input) return;
   const m = input.match(/^(\d+)\s*\/\s*(\d+)$/);
-  if (!m) { alert('Invalid format. Use P/T like 2/3'); return; }
+  if (!m) { showNotice('Invalid format. Use P/T like 2/3'); return; }
   saveSnapshot();
   card.basePT = { p: parseInt(m[1]), t: parseInt(m[2]) };
   // Also update the cache so other copies use this
@@ -42624,7 +42808,7 @@ function tapForColoredMana(card, player) {
     legal: (c, owner) => owner === player && isCreatureCard(c) && !c.tapped && c.id !== card.id,
   };
   if (legalTriggerPicks(step).length === 0) {
-    alert(`No untapped creature to tap for ${card.name}.`);
+    showNotice(`No untapped creature to tap for ${card.name}.`);
     return;
   }
   chooseTriggerPicks([step], ([pick]) => {
@@ -42652,7 +42836,7 @@ function manaAbility(card, player) {
 }
 
 function upkeepCost(card, player) {
-  const cost = prompt(`Upkeep cost for ${card.name}:`, '');
+  const cost = askText(`Upkeep cost for ${card.name}:`, '');
   if (cost === null) return;
   saveSnapshot();
   const notation = cost.trim() ? `${card.name} upkeep {${cost.trim()}}` : `${card.name} upkeep`;
@@ -42798,6 +42982,10 @@ document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') closeAdvisor();
     return;
   }
+  if (openChoice) {
+    if (e.key === 'Escape') takeBackChoice();
+    return;
+  }
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if (!document.getElementById('lib-modal').classList.contains('hidden')) return;
   if (document.querySelector('.resume-style-modal.active')) return;
@@ -42805,8 +42993,8 @@ document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') { cancelTargeting(); return; }
   if (key === 'r') { e.preventDefault(); repeatLastAction(); return; }
   if (state.stack.length > 0) return;
-  if (key === 'p') { e.preventDefault(); nextPhase(); }
-  if (key === 't') { e.preventDefault(); nextTurn(); }
+  if (key === 'p') { e.preventDefault(); withChoices(nextPhase); }
+  if (key === 't') { e.preventDefault(); withChoices(nextTurn); }
 });
 
 // Remember combat damage on a creature until end of turn, like damage from spells
@@ -42836,7 +43024,7 @@ function markMultiBlockDamage(attackerName, power, blockers, dying, deathtouch =
   });
   if (survivors.length > 1) {
     const list = survivors.map(b => `${b.card.name}${b.pt ? ` (${b.pt.p}/${b.pt.t})` : ''}`).join('\n');
-    const answer = prompt(`Damage from ${attackerName} to each surviving blocker, in this order (comma-separated):\n${list}`, amounts.join(', '));
+    const answer = askText(`Damage from ${attackerName} to each surviving blocker, in this order (comma-separated):\n${list}`, amounts.join(', '));
     if (answer !== null) amounts = answer.split(',').map(n => parseInt(n) || 0);
   }
   survivors.forEach((b, i) => markCombatDamage(b.card, amounts[i]));
@@ -42879,7 +43067,7 @@ function checkBlockCounts() {
   });
   if (short.length === 0) return short;
   const list = short.map(a => `${a.name} can't be blocked by fewer than ${minBlockers(findBattlefieldCard(a.cardId))} creatures.`).join('\n');
-  return confirm(`${list}\n\nOK = it is unblocked\nCancel = go back and add blockers`) ? short : null;
+  return askYesNo(`${list}\n\nOK = it is unblocked\nCancel = go back and add blockers`, opponentOf(state.activePlayer)) ? short : null;
 }
 
 function removeBlocks(attackers) {
@@ -42958,7 +43146,7 @@ function dealCombatDamage() {
         ? blockerCards.map((b, i) => i).filter(i => !isIndestructible(blockerCards[i].card)).join(', ')
         : deathtouch
         ? blockerCards.map((b, i) => i).filter(i => !isIndestructible(blockerCards[i].card)).slice(0, atkPT.p).join(', ') : '';
-      const picks = prompt(
+      const picks = askText(
         `${attackerInfo.name}${atkStr} is blocked by multiple creatures:\n${opts}\n\nEnter numbers of blockers that die (comma-separated), or leave empty for none:`,
         suggested
       );
@@ -43012,7 +43200,7 @@ function dealCombatDamage() {
       damageDetails.push(`${t.name} (${t.amount} trampling over)`);
     }
     if (totalDamage > 0) {
-      const adjusted = prompt(
+      const adjusted = askText(
         `Deal combat damage? ${tramplers.length ? 'Unblocked or trampling' : 'Unblocked'}:\n${damageDetails.join('\n')}\n\nTotal damage to ${defLabel}: ${totalDamage}\n\nAdjust if needed or OK to confirm:`,
         String(totalDamage)
       );
@@ -43053,7 +43241,7 @@ function dealCombatDamage() {
   if (deaths.length > 0) {
     // Confirm deaths with user (they may want to adjust for pump spells, etc.)
     const deathList = deaths.map(d => `${d.card.name} (${d.player === 'hero' ? 'Hero' : 'Opp'})`).join('\n');
-    const confirmDeaths = confirm(`Creatures that die in combat:\n${deathList}\n\nProceed?`);
+    const confirmDeaths = askYesNo(`Creatures that die in combat:\n${deathList}\n\nProceed?`);
     if (confirmDeaths) {
       for (const d of orderDeaths(deaths)) {
         // Check card is still on battlefield (might have been removed by earlier death trigger)
@@ -43243,7 +43431,7 @@ function renderStack() {
         const btn = document.createElement('button');
         btn.className = 'lib-btn';
         btn.textContent = `Resolve ${RESOLVE_ZONE_LABELS[defaultDest]}`;
-        btn.onclick = e => { e.stopPropagation(); resolveCard(item.id, defaultDest); }; // may open a picker
+        btn.onclick = e => { e.stopPropagation(); withChoices(() => resolveCard(item.id, defaultDest)); }; // may open a picker
         div.appendChild(btn);
         const more = document.createElement('button');
         more.className = 'lib-btn';
@@ -43262,7 +43450,7 @@ function renderStack() {
           const btn = document.createElement('button');
           btn.className = 'lib-btn';
           btn.textContent = label;
-          btn.onclick = e => { e.stopPropagation(); resolveCard(item.id, dest); }; // may open a picker
+          btn.onclick = e => { e.stopPropagation(); withChoices(() => resolveCard(item.id, dest)); }; // may open a picker
           div.appendChild(btn);
         }
       }
@@ -43272,7 +43460,7 @@ function renderStack() {
       resolveBtn.textContent = item.awaitingTargets ? 'Choose Target' : 'Resolve';
       resolveBtn.onclick = e => {
         e.stopPropagation(); // resolving can open the target picker, and this click isn't a target
-        resolveTrigger(item.id);
+        withChoices(() => resolveTrigger(item.id));
       };
       div.appendChild(resolveBtn);
 
@@ -43321,7 +43509,7 @@ function chooseCastSacrifice(card, player, cb) {
   if (!cost) { cb(null); return; }
   const step = { label: `${card.name}: sacrifice ${cost.what}`, legal: (c, owner) => owner === player && cost.legal(c) };
   if (legalTriggerPicks(step).length === 0) {
-    alert(`${card.name}: you have no ${cost.what.replace(/^an? /, '')} to sacrifice.`);
+    showNotice(`${card.name}: you have no ${cost.what.replace(/^an? /, '')} to sacrifice.`);
     return;
   }
   chooseTriggerPicks([step], ([pick]) => { if (pick) cb(pick.card); });
@@ -43439,7 +43627,7 @@ function promptPickCreatures(eligible, count, label) {
     const remaining = eligible.filter(c => !chosen.some(ch => ch.id === c.id));
     if (remaining.length === 0) return null;
     const list = remaining.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
-    const input = prompt(`${label} (${pick}/${count}):\n${list}`, '1');
+    const input = askText(`${label} (${pick}/${count}):\n${list}`, '1');
     if (input === null) return null;
     const idx = parseInt(input, 10) - 1;
     if (isNaN(idx) || idx < 0 || idx >= remaining.length) return null;
@@ -43485,7 +43673,7 @@ function flashbackCast(card, player) {
   const discardCount = FLASHBACK_DISCARD_COST[card.name] || 0;
   const discards = discardCount ? promptDiscardFromHand(player, discardCount, false) || [] : [];
   if (discards.length < discardCount) {
-    if (getZone(player, 'hand').length < discardCount) alert(`${card.name} flashback: you have no card to discard.`);
+    if (getZone(player, 'hand').length < discardCount) showNotice(`${card.name} flashback: you have no card to discard.`);
     return;
   }
 
@@ -43495,7 +43683,7 @@ function flashbackCast(card, player) {
     const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
     const eligible = bf.filter(tapCost.filter);
     if (eligible.length === 0) {
-      alert(`No eligible creature to tap for ${card.name} flashback cost.`);
+      showNotice(`No eligible creature to tap for ${card.name} flashback cost.`);
       return;
     }
     // Build a quick picker
@@ -43505,7 +43693,7 @@ function flashbackCast(card, player) {
       choice = 0;
     } else {
       const list = names.map((n, i) => `${i + 1}. ${n}`).join('\n');
-      const input = prompt(`${tapCost.label}:\n${list}`, '1');
+      const input = askText(`${tapCost.label}:\n${list}`, '1');
       if (input === null) return;
       choice = parseInt(input, 10) - 1;
       if (isNaN(choice) || choice < 0 || choice >= eligible.length) return;
@@ -43624,6 +43812,7 @@ function resolveAndLog(id, destination) {
   const idx = state.stack.findIndex(s => s.id === id);
   if (idx === -1) return;
   const item = state.stack[idx];
+  if (choiceRun) choiceRun.decider = item.player;
   const entersBattlefield = item.isCard && destination && destination !== 'graveyard' && destination !== 'exile';
   if (entersBattlefield && getAuraHost(item) === undefined) {
     removeUnresolved(id);
@@ -44658,7 +44847,7 @@ function markRewind(undone) {
 }
 
 function repeatLastAction() {
-  if (lastRepeatFn) lastRepeatFn();
+  if (lastRepeatFn) withChoices(lastRepeatFn);
 }
 
 // ============================================================
@@ -45874,13 +46063,14 @@ async function openAdvisor() {
   const level = getDifficulty();
   const view = buildShareView('opp', false, { showHand: level.knowsHeroHand, showFaceDown: level.knowsLibraryOrder });
   const log = buildAdvisorLog();
+  const choice = describeOpenChoice();
   const libraryNames = [...(level.knowsOwnDeck ? getZone('opp', 'library') : []), ...(level.knowsLibraryOrder ? getZone('hero', 'library') : [])]
     .filter(name => name !== 'Unknown' && !isBasicLandName(name));
   const request = {
     level,
     title: `G${state.gameNumber}, ${view.title}`,
     deckName: getMatchupName(state.oppDeckName),
-    snapshot: formatShareText(view, !!level.seesLife),
+    snapshot: formatShareText(view, !!level.seesLife), choice,
     view, fullLog: log,
     log: level.seesLife ? getLastTurns(log, 2) : hideLifeTotals(getLastTurns(log, 1)),
     oppTurn: log.split('\n').filter(line => /^--(Opp|T\d+-O)--$/.test(line)).length,
@@ -45890,7 +46080,7 @@ async function openAdvisor() {
     libraryOrder: level.knowsLibraryOrder ? describeLibraryOrder() : null,
     libraryChange: level.wantsShortUpdates ? describeLibraryChange(getSentThisGame()?.libraries) : null,
     heroDeckName: null, heroDeck: null,
-    cardNames: [...new Set([...getViewCardNames(view), ...libraryNames])].sort(),
+    cardNames: [...new Set([...getViewCardNames(view), ...libraryNames, ...getOpenChoiceCards()])].sort(),
     brain: null, brainError: false, rulesError: false, isLoaded: false,
     sent: getSentThisGame(),
   };
@@ -45996,7 +46186,7 @@ function renderAdvisorNotes() {
 
 // Everything Claude is told, as one text. A chat that was asked before in this game gets only what is new.
 function formatAdvisorRequest() {
-  const { level, deckName, snapshot, heroCounts, log, match, ownLibrary, libraryOrder, heroDeckName, heroDeck } = advisor;
+  const { level, deckName, snapshot, heroCounts, log, match, ownLibrary, libraryOrder, heroDeckName, heroDeck, choice } = advisor;
   const isFollowUp = !!getSentToChat();
   const isShort = isShortUpdate();
   const floatingMana = document.getElementById('advisor-mana').value.trim();
@@ -46022,7 +46212,8 @@ function formatAdvisorRequest() {
     ]),
     ...(rules.length ? [[isFollowUp ? 'RULES TEXT OF CARDS THAT ARE NEW SINCE YOUR LAST ANSWER'
       : 'RULES TEXT (basic lands left out; tokens can share a name, so trust the board for their size)', [...new Set(rules)].join('\n')]] : []),
-    ['QUESTION', question || 'What do you do?'],
+    ...(choice ? [['YOUR CHOICE NOW', choice]] : []),
+    ['QUESTION', question || (choice ? 'What do you choose? Put it under Play.' : 'What do you do?')],
   ];
   return sections.map(([heading, body]) => (heading ? `=== ${heading} ===\n` : '') + body).join('\n\n');
 }
@@ -46033,7 +46224,8 @@ function renderAdvisorPreview() {
 
 async function copyForClaude() {
   const question = document.getElementById('advisor-question').value.trim();
-  const { level, title, deckName, heroDeckName, snapshot, brain } = advisor;
+  const { level, title, deckName, heroDeckName, choice, brain } = advisor;
+  const snapshot = [advisor.snapshot, choice].filter(Boolean).join('\n\n');
   const request = advisor;
   const isShort = isShortUpdate();
   const isCopied = await copyAdvisorText(formatAdvisorRequest(),
@@ -46188,8 +46380,10 @@ function saveTurn(leftHere = false) {
     heroDeckName: state.heroDeckName, oppDeckName: state.oppDeckName, gameNumber: state.gameNumber,
   };
   const saved = { id: turn.id, state: JSON.stringify(state), sessionLog: [...sessionLog] };
-  savedTurnsQueue = savedTurnsQueue.then(() => writeSavedTurn(turn, saved))
-    .catch(e => console.warn('Turn not saved:', e));
+  afterChoices(() => {
+    savedTurnsQueue = savedTurnsQueue.then(() => writeSavedTurn(turn, saved))
+      .catch(e => console.warn('Turn not saved:', e));
+  });
   return savedTurnsQueue;
 }
 
