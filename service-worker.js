@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtg-recorder-20261227-164500';
+const CACHE_NAME = 'mtg-recorder-20261230-024909';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
 async function cacheDecks(cache) {
   try {
     await cache.add('./decks/index.json');
+    await cache.add('./decks/best-of-3.json').catch(() => {}); // optional
     const paths = await (await cache.match('./decks/index.json')).json();
     await Promise.allSettled(paths.map(p =>
       cache.add('./decks/' + p.split('/').map(encodeURIComponent).join('/'))));
