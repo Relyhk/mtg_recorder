@@ -38796,7 +38796,9 @@ function chooseTargets(label, steps, player, cb, onCancel) {
 
 function chooseSpellTargets(card, player, label, cb, onCancel) {
   const spec = lookupCard(TARGETED_SPELLS, card.name);
-  const steps = altCastOf(card)?.omen ? [] : spec && spec.steps ? spec.steps : [{}]; // no Omen half has a target
+  // No Omen half has a target, and neither do creature and artifact spells (bestow has its own steps)
+  const isUntargeted = altCastOf(card)?.omen || ['Creature', 'Artifact'].includes(getCardType(card.name));
+  const steps = spec && spec.steps && !altCastOf(card)?.omen ? spec.steps : isUntargeted ? [] : [{}];
   // The banner that clears the annotation, and lets castWithMode fill it in, won't open
   if (steps.length === 0) document.getElementById('targeting-annotation').value = altCastOf(card) ? pendingAltCast.alt.mode : '';
   chooseTargets(spec && spec.hint ? `${label} [${spec.hint}]` : label, steps, player, (target, refs) => {
@@ -39584,6 +39586,9 @@ const TARGETED_SPELLS = {
   'Fang Dragon': { resolve: (item, destination) => {
     if (destination === 'exile') dealDamage('Forktail Sweep', item.player, hitEachCreature(1, (c, p) => p !== item.player));
   } },
+
+  // Its Adventure side, Scale Deflection, has a target. Click No Target for the creature.
+  'Dread Linnorm': { steps: [{ prompt: 'Scale Deflection: click target; creature: No Target' }], resolve: () => {} },
 
   // Destroy or exile
   'Cast Down':        destroyTarget('nonlegendaryCreature'),
