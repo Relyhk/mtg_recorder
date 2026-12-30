@@ -37472,19 +37472,14 @@ const SPECIFIC_TRIGGERS = [
   { name: "God-Pharaoh's Faithful", zone: 'battlefield', event: 'spell_cast',
     check: youCast(n => /[UBR]/.test(cardColors(n))), triggerName: "God-Pharaoh's Faithful gain 1",
     onResolve: owner => adjustLife(owner, 1) },
-  { name: 'Spider Manifestation', zone: 'battlefield', event: 'spell_cast',
-    // Flush Out is the {1}{R} half of Stormshriek Feral, so go by the mana value of the half that was cast
-    check: (stackItem, caster, cardOwner) => caster === cardOwner && stackItem.isCard && stackItem.cardObj
-      && !getOmen(stackItem) && getManaValue(stackItem.cardObj.name) >= 4,
-    triggerName: 'Spider Manifestation untaps',
-    onResolve: (owner, item) => {
-      const card = findBattlefieldCard(item.sourceCardId);
-      if (card && card.tapped) toggleTapped(card, owner);
-    } },
   { name: 'Aurora Eidolon', zone: 'graveyard', event: 'spell_cast',
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Aurora Eidolon may return to hand' },
   { name: 'Sandstorm Eidolon', zone: 'graveyard', event: 'spell_cast',
     check: youCast(n => cardColors(n).length > 1), triggerName: 'Sandstorm Eidolon may return to hand' },
+  { name: 'Spider Manifestation', zone: 'battlefield', event: 'spell_cast',
+    check: (stackItem, caster, cardOwner) => caster === cardOwner && spellManaValue(stackItem) >= 4,
+    triggerName: 'Spider Manifestation untaps',
+    onResolve: (owner, item) => { const c = findBattlefieldCard(item.sourceCardId); if (c && c.tapped) toggleTapped(c, owner); } },
   // "When you cast this spell" — the card itself is on the stack
   { name: 'Writhing Chrysalis', zone: 'stack', event: 'spell_cast',
     check: youCast(() => true), checkPerCopy: (copy, stackItem) => copy.id === stackItem.cardObj.id,
@@ -39471,7 +39466,7 @@ const TARGETED_SPELLS = {
   } },
 
   // These need no target, so casting them doesn't ask for one
-  ...Object.fromEntries(['Crossover Collaboration', 'First Day of Class', 'Glimpse the Impossible', 'Rally at the Hornburg',
+  ...Object.fromEntries(['Crossover Collaboration', 'Faithless Looting', 'First Day of Class', 'Glimpse the Impossible', 'Rally at the Hornburg',
     'Reckless Impulse', 'Winding Way', "Wrenn's Resolve", 'Flaring Pain', 'Weather the Storm']
     .map(name => [name, { steps: [], resolve: () => {} }])),
 
@@ -39700,26 +39695,20 @@ const TARGETED_SPELLS = {
 
   // Reanimation
   'Dread Return':   REANIMATE,
-  // Both players choose, starting with the caster, before any creature returns
-  'Exhume': { steps: [], resolve: item => {
-    const picks = [item.player, opponentOf(item.player)].map(player => {
-      const creatures = getZone(player, 'graveyard').filter(c => getCardType(c.name) === 'Creature');
-      const card = creatures.length === 1 ? creatures[0]
-        : pickFromList(`Exhume: ${playerLabel(player)} returns a creature card`, creatures, false);
-      return { card, player };
-    });
-    for (const { card, player } of picks) {
-      if (!card) continue;
-      card.subzone = 'creature';
-      logAction(`${card.name} returns to battlefield`, player);
-      moveCard(card, player, 'graveyard', player, 'battlefield');
-    }
-  } },
   'Late to Dinner': { ...REANIMATE, resolve: item => {
     if (item.target && !targetStillLegal(item.target)) { reanimateTarget(item); return; } // fizzles, no Food
     reanimateTarget(item);
     createToken('Food', item.player);
     logAction('Late to Dinner creates a Food token', item.player);
+  } },
+
+  'Exhume': { steps: [], resolve: item => { // both creatures were picked by resolveCard
+    for (const pick of item.picks || []) {
+      if (!pick) continue;
+      pick.card.subzone = 'creature';
+      logAction(`${pick.card.name} returns to battlefield`, pick.player);
+      moveCard(pick.card, pick.player, 'graveyard', pick.player, 'battlefield');
+    }
   } },
 
   // Auras
@@ -40379,6 +40368,16 @@ function getManaValue(name) {
   if (known !== undefined) return known;
   const input = parseInt(prompt(`Mana value of ${name}?`, '0'), 10);
   return isNaN(input) ? 0 : input;
+}
+
+// Mana value of a spell on the stack, which can differ from the card's
+function spellManaValue(item) {
+  const card = item.cardObj;
+  if (!card) return 0;
+  if (card.morphed) return 3;
+  const omen = getOmen(item);
+  if (omen) return omen.mv;
+  return getManaValue(card.name) + (card.enterCounters || 0); // enterCounters is the X paid
 }
 
 const isEnchantmentName = name => getCardType(name) === 'Enchantment' || ALSO_ENCHANTMENT.has(normalizeCardName(name));
@@ -41071,8 +41070,8 @@ function addEnterCounters(card, player) {
 
 // The other half of an Omen card: a sorcery that shuffles the card into its owner's library
 const OMENS = {
-  'Sagu Wildling': { name: 'Roost Seek', resolve: player => tutorToHand(player, 'Roost Seek', 'a basic land', isBasicLandName) },
-  'Stormshriek Feral': { name: 'Flush Out', resolve: player => { if (discardCards(player, 1) > 0) drawCards(player, 2, 'Flush Out'); } },
+  'Sagu Wildling': { name: 'Roost Seek', mv: 1, resolve: player => tutorToHand(player, 'Roost Seek', 'a basic land', isBasicLandName) },
+  'Stormshriek Feral': { name: 'Flush Out', mv: 2, resolve: player => { if (discardCards(player, 1) > 0) drawCards(player, 2, 'Flush Out'); } },
 };
 const getOmen = item => {
   const alt = item.isCard && lookupCard(ALT_CASTS, item.cardObj.name);
@@ -43244,7 +43243,7 @@ function renderStack() {
         const btn = document.createElement('button');
         btn.className = 'lib-btn';
         btn.textContent = `Resolve ${RESOLVE_ZONE_LABELS[defaultDest]}`;
-        btn.onclick = () => resolveAndLog(item.id, defaultDest);
+        btn.onclick = e => { e.stopPropagation(); resolveCard(item.id, defaultDest); }; // may open a picker
         div.appendChild(btn);
         const more = document.createElement('button');
         more.className = 'lib-btn';
@@ -43263,7 +43262,7 @@ function renderStack() {
           const btn = document.createElement('button');
           btn.className = 'lib-btn';
           btn.textContent = label;
-          btn.onclick = () => resolveAndLog(item.id, dest);
+          btn.onclick = e => { e.stopPropagation(); resolveCard(item.id, dest); }; // may open a picker
           div.appendChild(btn);
         }
       }
@@ -43596,6 +43595,28 @@ function autoCastableFlag(card, destZone) {
     const autoZone = getCardCastableZone(card.name);
     if (autoZone === destZone) card.castableFrom = destZone;
   }
+}
+
+// Choices made as a spell resolves, which don't target: steps as for a trigger (see TRIGGERS WITH TARGETS).
+// The picks are in item.picks when the spell's effect runs.
+const RESOLUTION_CHOICES = {
+  // The player whose turn it is chooses first
+  'Exhume': () => [state.activePlayer, opponentOf(state.activePlayer)].map(player => ({
+    label: `Exhume: ${playerLabel(player)} returns a creature`, zones: ['graveyard'],
+    legal: (card, owner) => owner === player && getCardType(card.name) === 'Creature',
+  })),
+};
+
+// Resolve button for cards. Cancelling a choice leaves the spell on the stack.
+function resolveCard(id, destination) {
+  const item = state.stack.find(s => s.id === id);
+  const choices = item && item.isCard && lookupCard(RESOLUTION_CHOICES, item.cardObj.name);
+  if (!choices) { resolveAndLog(id, destination); return; }
+  chooseTriggerPicks(choices(), picks => {
+    if (!state.stack.includes(item)) return;
+    item.picks = picks;
+    resolveAndLog(id, destination);
+  });
 }
 
 function resolveAndLog(id, destination) {
@@ -44388,6 +44409,7 @@ function countAllCards(player) {
 const TAPS_FOR_MANA = new Set([
   "Bender's Waterskin", "Bonder's Ornament", "Elvish Mystic", "Fyndhorn Elves", "Giant's Boulder", "Llanowar Elves", "Lotus Petal",
   "Overgrown Battlement", "Page, Loose Leaf", "Priest of Titania", "Prophetic Prism",
+  "Spider Manifestation",
 ]);
 const isTappedForMana = card => isLandCard(card) || (!card.morphed && TAPS_FOR_MANA.has(card.name));
 
@@ -47573,6 +47595,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
     const cn = morphMatch[1].trim();
     removeFromArray(hand, cn);
     bf.push({ name: cn, subzone: 'creature', tapped: false, counters: {}, morphed: true });
+    return;
+  }
+
+  // "Ceti Eel gets N +1/+1 counters (...)" when its enter trigger resolves: the newest one without counters
+  const getsCountersMatch = a.match(/^(.+?) gets (\d+) \+1\/\+1 counters?(?: \(.*\))?$/);
+  if (getsCountersMatch) {
+    const copies = bf.filter(c => c.name === getsCountersMatch[1]);
+    const card = copies.findLast(c => !(c.counters || {})['+1/+1']) || copies.at(-1);
+    if (card) card.counters = { ...card.counters, '+1/+1': ((card.counters || {})['+1/+1'] || 0) + Number(getsCountersMatch[2]) };
     return;
   }
 

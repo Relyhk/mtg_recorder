@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 20 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `0a70e36347b7` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `96ded3b9caaa` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -497,6 +497,7 @@ ${name}: no effect on ${ref.name}
 ${name}: not enough blockers, so it is unblocked
 ${ninjaName} [put into play], ${returnedName} returns to hand
 ${paymentName} returns to hand
+${pick.card.name} returns to battlefield
 ${pick.card.name} returns to hand
 ${pick.card.name} to top of library
 ${picked.name} [tapped] [put into play]
