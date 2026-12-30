@@ -33,5 +33,6 @@ TOKENS
 CT:
 Plant
 Eldrazi Spawn
+Zombie
 NCT:
 Food
