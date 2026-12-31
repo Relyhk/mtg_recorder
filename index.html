@@ -455,6 +455,10 @@ button.mull-card:hover { filter: brightness(1.3); }
 #ai-status { font-weight: bold; color: var(--opp-accent); }
 #ai-status.problem { color: var(--gold); }
 #ai-talk { flex: 1 1 200px; font-style: italic; }
+#ai-feed { flex: 1 0 100%; color: var(--text-dim); }
+#ai-feed:empty { display: none; }
+#ai-feed div:first-child { color: var(--text); font-weight: bold; }
+#ai-auto-pass[aria-pressed="true"] { background: var(--hero-accent); color: #10241f; }
 /* Buttons that would show the AI's hidden cards */
 body.ai-hidden .shows-opp-cards { display: none; }
 #opp-player-hint { font-size: 12px; line-height: 1.4; color: var(--text-dim); margin-bottom: 10px; }
@@ -35243,7 +35247,9 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       <span id="ai-talk"></span>
       <button class="lib-btn hidden" id="ai-retry" onclick="retryAi()">Try again</button>
       <button class="lib-btn hidden" id="ai-pass" onclick="passForAi()">Pass for it</button>
+      <button class="lib-btn" id="ai-auto-pass" onclick="toggleAutoPass()" title="Resolves the stack and moves through the opponent's turn for you. It still stops when you have a choice to make, can block, or reach your main phase."></button>
       <button class="lib-btn" id="ai-take-over" onclick="toggleAiTakeOver()" title="Play the opponent yourself for a moment. This shows its hand.">Fix something</button>
+      <div id="ai-feed" aria-live="polite"></div>
     </div>
     <div class="stack-header">
       <span class="stack-label">Stack</span>
@@ -35509,6 +35515,7 @@ let state = {
   aiShown: false, // you took over from it, so its hand is showing
   aiAttacked: null, // turnIndex() of the turn in which it finished declaring attackers
   aiBlocked: null, // getAttackKey() of the attack it finished blocking
+  aiEndPassed: null, // turnIndex() of Hero's turn in which it passed in the end step
   difficulty: 'pro', // key of DIFFICULTIES: how much "What would they do?" knows, and its personality
 
   // Match: format 'bo1' or 'bo3'. sideboarded = the current game is played after sideboarding.
@@ -36804,7 +36811,7 @@ let openChoice = null; // the choice in the popup: { run, kind, message, fallbac
 function withChoices(action, onTakeBack = null) {
   if (choiceRun) { action(); return; } // part of an action that is already running
   if (openChoice) return;
-  if (!ai.isActing) ai.problem = ''; // you did something, so the AI can go on
+  if (!ai.isActing) Object.assign(ai, { problem: '', resume: null }); // you did something, so the AI can go on
   runWithAnswers({ action, onTakeBack, answers: [], randoms: [] });
 }
 
@@ -43024,7 +43031,7 @@ function finishCleanup(player, picked) {
 }
 
 function nextPhase() {
-  if (needsAiBlocks()) { ai.wantsBlocks = true; scheduleAi(); return; }
+  if (waitForAi(nextPhase)) return;
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
   const illegalBlocks = checkBlockCounts();
   if (!illegalBlocks) return;
@@ -43034,7 +43041,7 @@ function nextPhase() {
 }
 
 function nextTurn() {
-  if (needsAiBlocks()) { ai.wantsBlocks = true; scheduleAi(); return; }
+  if (waitForAi(nextTurn)) return;
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
   const illegalBlocks = checkBlockCounts();
   if (!illegalBlocks) return;
@@ -43047,9 +43054,10 @@ function nextTurn() {
   do {
     advancePhase(false);
     checkStateBasedActions();
-  } while (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() === 0
+  } while (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() === 0 && !needsAiEndStep()
     && (state.phaseIndex !== 0 || (state.turn === startTurn && state.activePlayer === startPlayer)));
   renderGame();
+  if (state.stack.length === 0 && getLosers().length === 0 && waitForAi(nextTurn)) return;
   if (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() > 0) chooseCleanupDiscards();
 }
 
@@ -44904,7 +44912,7 @@ function undoAction() {
   const undone = state.log;
   Object.assign(state, snapshots.pop());
   markRewind(undone);
-  if (isAiPlaying()) Object.assign(ai, { problem: 'You took back a step. Go on, or let the opponent play from here.', plan: [], target: null, wantsBlocks: false });
+  if (isAiPlaying()) Object.assign(ai, { problem: 'You took back a step. Go on, or let the opponent play from here.', plan: [], target: null, resume: null, feed: [] });
   renderGame({ settle: false });
 }
 
@@ -45109,10 +45117,10 @@ function resetGameState() {
   madnessQueue = [];
   triggerTargetQueue = [];
   lastRepeatFn = null;
-  Object.assign(ai, { problem: '', talk: '', plan: [], target: null, wantsBlocks: false });
+  Object.assign(ai, { problem: '', talk: '', plan: [], target: null, resume: null, feed: [], stops: null, waits: [], tried: '' });
 
   Object.assign(state, {
-    aiShown: false, aiAttacked: null, aiBlocked: null,
+    aiShown: false, aiAttacked: null, aiBlocked: null, aiEndPassed: null,
     gameNumber: state.gameNumber + 1,
     heroLibrary: [], oppLibrary: [],
     heroHand: [], oppHand: [],
@@ -48053,10 +48061,16 @@ const AI_COSTS = {
 const AI_FLASHBACK_COSTS = { 'Faithless Looting': '{2}{R}', 'Lava Dart': '' }; // '' = no mana, see FLASHBACK_SAC_COST
 const AI_MADNESS_COSTS = { 'Fiery Temper': '{R}' };
 const AI_STEP_DELAY = 500; // ms between two things the AI does, so that you can follow them
+const AUTO_PASS_DELAY = 1500; // ms that the opponent's spells and attacks stay up before auto pass lets them through
+const AI_FIRST_WAIT = 6000; // ms to pause for a response before the first real answer has been timed
 
 let askClaude = null; // the claude.ai function that asks Claude, or null outside claude.ai
 // What isn't part of the game. problem: why it stopped. plan: labels of the moves still to make.
-const ai = { isBusy: false, isActing: false, timer: null, problem: '', talk: '', plan: [], planHand: [], planHeroPlays: 0, target: null, wantsBlocks: false };
+const ai = { isBusy: false, isActing: false, timer: null, problem: '', talk: '', plan: [], planHand: [], planHeroPlays: 0, target: null,
+  // resume: the Next Phase or Next Turn that Hero pressed, held until the AI has said what it does first.
+  // feed: what it did or passed on, newest first. stops: see AI_STOPS, null until it has chosen. waits: how long its answers to Hero's plays took.
+  resume: null, feed: [], stops: null, waits: [], autoPass: false, tried: '' };
+try { ai.autoPass = localStorage.getItem('mtg_auto_pass') === 'on'; } catch (e) { /* storage is blocked */ }
 
 const isAiGame = () => !!state.vsAi && !!askClaude;
 const isAiHidden = () => !!state.vsAi && !state.aiShown && !isGameOver();
@@ -48084,7 +48098,7 @@ function updateAiOption() {
   if (!isSupported) document.querySelector('input[name="opp-player"][value="self"]').checked = true;
   document.getElementById('opp-player-hint').textContent = !state.oppDeckList.length ? 'The AI can play Mono Red Madness so far. Load that deck to choose it.'
     : !isSupported ? 'The AI can\'t play this deck yet, only Mono Red Madness.'
-    : option.checked ? 'Its hand stays hidden until the game ends. It plays its own turns and blocks, but doesn\'t respond during your turn yet, and doesn\'t sideboard. It uses your Claude plan\'s limits.'
+    : option.checked ? 'Its hand stays hidden until the game ends. It plays its own turns, blocks, and can respond during yours. It doesn\'t sideboard. It uses your Claude plan\'s limits.'
     : 'Choose Claude to hide the opponent\'s hand and have it play its own turns.';
 }
 
@@ -48202,7 +48216,7 @@ const passTo = label => ({ label, isPass: true, run: () => nextPhase() });
 function getAiTurnMoves() {
   if (state.phase === 'co') {
     return [...getAttackAllCreatures().filter(c => !hasPrintedKeyword(c, 'defender')).map(card => ({ label: `Attack with ${card.name}`, run: () => attackWithCreature(card, 'opp') })),
-      { label: 'Finish attacking', isPass: true, run: () => {
+      { label: 'Finish attacking', isPass: true, note: state.attackers.length ? '' : 'No attacks', run: () => {
         if (state.attackers.length) { state.aiAttacked = turnIndex(); renderGame(); } else nextPhase();
       } }];
   }
@@ -48216,7 +48230,8 @@ function getAiTurnMoves() {
   ];
   if (state.phase === 'm1' && getAttackAllCreatures().length) moves.push(passTo('Go to combat'));
   // From main phase 1 this also skips combat, where nothing is declared
-  moves.push({ label: 'End turn', isPass: true, run: () => { do nextPhase(); while (state.phase !== 'et' && state.activePlayer === 'opp' && !state.stack.length); } });
+  const couldAttack = state.phase === 'm1' && getAttackAllCreatures().length > 0;
+  moves.push({ label: 'End turn', isPass: true, note: couldAttack ? 'No attacks' : '', run: () => { do nextPhase(); while (state.phase !== 'et' && state.activePlayer === 'opp' && !state.stack.length); } });
   return withoutRepeats(moves);
 }
 
@@ -48247,16 +48262,137 @@ function getAiBlockMoves() {
     label: `Block ${nameOf(attacker)} with ${nameOf(blocker)}`,
     run: () => blockWithCreature(blocker, 'opp', attacker.id, attacker.morphed ? 'Morph' : attacker.name),
   })));
-  return [...withoutRepeats(moves), { label: 'Finish blocking', isPass: true, run: () => { ai.wantsBlocks = false; state.aiBlocked = getAttackKey(); renderGame(); } }];
+  if (isAiStop('attacks')) moves.push(...getAiInstantMoves());
+  const { resume } = ai;
+  const isBlocking = state.blockerAssignments.length > 0;
+  return [...withoutRepeats(moves), {
+    label: 'Finish blocking', isPass: true,
+    note: isBlocking ? 'Blocks declared' : attackers.some(a => getBattlefield('opp').some(c => canAiBlock(c, a))) ? 'No blocks' : 'No blocks: nothing can block',
+    run: () => {
+      state.aiBlocked = getAttackKey();
+      if (isBlocking || !resume) renderGame(); // you may want to respond to its blocks
+      else resume();
+    },
+  }];
 }
 
 const getAttackKey = () => [turnIndex(), ...state.attackers.map(a => a.cardId)].join(' ');
 
-// Hero is about to deal combat damage: true if the AI still has to say what it blocks. It is asked first, and then Hero goes on.
-function needsAiBlocks() {
-  if (!isAiPlaying() || state.phase !== 'co' || state.activePlayer !== 'hero' || !isDamagePending() || state.stack.length) return false;
-  return state.aiBlocked !== getAttackKey() && getAiBlockMoves().length > 1;
+// Hero is about to deal combat damage, and the AI hasn't said what it blocks
+const needsAiBlocks = () => isAiPlaying() && state.activePlayer === 'hero' && isDamagePending() && !state.stack.length && state.aiBlocked !== getAttackKey();
+// Hero is about to end the turn, and the AI hasn't passed in the end step
+const needsAiEndStep = () => isAiPlaying() && state.activePlayer === 'hero' && state.phase === 'et' && !state.stack.length && state.aiEndPassed !== turnIndex();
+
+// Next Phase and Next Turn first give the AI its chance to act. When it passes, the button's work goes on by itself.
+function waitForAi(resume) {
+  if (!ai.isActing && isAiPlaying() && state.activePlayer === 'hero' && getAiTask()) return true; // still deciding
+  if (!needsAiBlocks() && !needsAiEndStep()) return false;
+  ai.resume = resume;
+  scheduleAi();
+  return true;
 }
+
+// ---- Responses ----
+
+// What the AI can ask to be stopped for on Hero's turn. It chooses during its own turn, before it knows what
+// Hero does, so passing on the rest needs no request and no waiting. It can also name cards.
+const AI_STOPS = ['creature spells', 'other spells', 'abilities', 'triggers', 'attacks', 'end step'];
+const isAiStop = (kind, name = '') => {
+  const stops = (ai.stops || AI_STOPS).map(toMoveKey);
+  return stops.includes(kind) || (!!name && stops.some(stop => stop.length > 3 && !AI_STOPS.includes(stop) && toMoveKey(name).includes(stop)));
+};
+
+function getStackItemKind(item) {
+  if (item.isCard) return getCardType(item.cardObj.name) === 'Creature' || item.cardObj.morphed ? 'creature spells' : 'other spells';
+  return item.ability || item.effect === 'unearth' ? 'abilities' : 'triggers';
+}
+
+// What the AI may respond to now: { kind, name, pass } or null. Responding leaves it open, so it is asked again afterwards.
+function getAiWindow() {
+  const item = state.stack[state.stack.length - 1];
+  if (item) {
+    if (item.player !== 'hero' || item.aiPassed || item.awaitingTargets) return null;
+    return { kind: getStackItemKind(item), name: item.name, pass: () => { item.aiPassed = true; renderGame(); } };
+  }
+  if (!ai.resume || !needsAiEndStep()) return null;
+  const { resume } = ai;
+  return { kind: 'end step', name: '', pass: () => { state.aiEndPassed = turnIndex(); resume(); } };
+}
+
+const isAiInstant = card => getCardType(card.name) === 'Instant';
+const getAiInstantMoves = () => withoutRepeats([
+  ...getZone('opp', 'hand').filter(isAiInstant).flatMap(getAiHandMoves),
+  ...getZone('opp', 'graveyard').filter(isAiInstant).flatMap(getAiGraveyardMoves),
+  ...getBattlefield('opp').flatMap(getAiAbilityMoves),
+]);
+
+// Could it respond as far as Hero can see? Two lands are enough for Fireblast, even when tapped.
+const looksAbleToRespond = () => {
+  const lands = getBattlefield('opp').filter(c => lookupCard(BASIC_LAND_MANA, c.name));
+  return (getZone('opp', 'hand').length > 0 && (lands.length > 1 || lands.some(c => !c.tapped)))
+    || getZone('opp', 'graveyard').filter(isAiInstant).flatMap(getAiGraveyardMoves).length > 0
+    || getBattlefield('opp').flatMap(getAiAbilityMoves).length > 0;
+};
+
+async function decideAiResponse(window) {
+  const what = window.name ? ` to ${window.name}` : ' at the end of your turn';
+  const pass = note => () => makeAiMove({ isPass: true, note: `No response${what}${note}`, run: window.pass });
+  if (!looksAbleToRespond()) return pass(': it can\'t respond');
+  if (!isAiStop(window.kind, window.name)) return pass('');
+  const moves = getAiInstantMoves();
+  // Passing at once would tell Hero that it holds nothing, so it takes as long as a real answer did
+  if (!moves.length) return await pauseLikeAnswer() ? pass('') : null;
+  const started = Date.now();
+  const reply = await askAi(describeAiResponse(window, moves));
+  if (!reply) return null;
+  ai.waits = [...ai.waits, Date.now() - started].slice(-5);
+  const choice = toMoveKey(String([].concat(reply.plan)[0] ?? ''));
+  if (choice === 'no response') return pass('');
+  const move = moves.find(m => toMoveKey(m.label) === choice);
+  if (!move) throw { code: 'illegal' };
+  return () => makeAiMove({ ...move, note: `${move.label}, in response${what}` });
+}
+
+// Returns false if the game changed meanwhile
+async function pauseLikeAnswer() {
+  const position = getAiPosition();
+  const wait = ai.waits.length ? ai.waits[Math.floor(Math.random() * ai.waits.length)] : AI_FIRST_WAIT;
+  await new Promise(resolve => setTimeout(resolve, wait));
+  return getAiPosition() === position;
+}
+
+// ---- Auto pass ----
+
+function toggleAutoPass() {
+  ai.autoPass = !ai.autoPass;
+  ai.tried = '';
+  try { localStorage.setItem('mtg_auto_pass', ai.autoPass ? 'on' : 'off'); } catch (e) { /* storage is blocked */ }
+  scheduleAi();
+}
+
+// What Hero would click to pass priority: { run, delay }, or null when Hero has something to decide.
+function getAutoPass() {
+  if (!ai.autoPass || !isAiPlaying() || !state.gameStarted || currentScreen !== 'game' || ai.problem || getLosers().length) return null;
+  if (openChoice || targetingMode || madnessQueue.length || triggerTargetQueue.length) return null;
+  const key = [turnIndex(), state.phase, state.combatDamageDealt, state.stack.map(i => i.id), state.log.length, state.log[state.log.length - 1]].join('|');
+  if (ai.tried === key) return null; // it was cancelled, or needs a click of yours
+  const once = (run, delay = AI_STEP_DELAY) => ({ delay, run: () => { ai.tried = key; withChoices(run); } });
+  const item = state.stack[state.stack.length - 1];
+  if (item) {
+    if (item.awaitingTargets && item.player === 'hero') return null;
+    const zone = item.isCard && getDefaultResolveZone(item);
+    if (item.isCard && !zone) return null;
+    return once(() => item.isCard ? resolveCard(item.id, zone) : resolveTrigger(item.id), item.player === 'opp' ? AUTO_PASS_DELAY : AI_STEP_DELAY);
+  }
+  if (state.activePlayer === 'hero') return ['uk', 'dr'].includes(state.phase) ? once(nextPhase) : null;
+  if (state.phase === 'et') return once(nextPhase, AUTO_PASS_DELAY);
+  if (state.phase !== 'co' || !isDamagePending() || state.blockerAssignments.length) return null;
+  const attackers = state.attackers.map(a => findBattlefieldCard(a.cardId)).filter(Boolean);
+  const canBlock = getBattlefield('hero').some(c => attackers.some(a => canAiBlock(c, a)));
+  return canBlock ? null : once(nextPhase, AUTO_PASS_DELAY);
+}
+
+const isMenuOpen = () => !!document.querySelector('#action-menu:not(.hidden), .modal-overlay:not(.hidden), .resume-style-modal.open, .resume-style-modal.active');
 
 // ---- What to do next ----
 
@@ -48265,11 +48401,11 @@ function getAiTask() {
   if (!isAiPlaying() || !state.gameStarted || currentScreen !== 'game' || ai.problem || getLosers().length) return null;
   if (openChoice) return openChoice.decider === 'opp' ? { kind: 'choice' } : null;
   if (targetingMode) return targetingMode.chooser === 'opp' ? { kind: 'target' } : null;
-  if (madnessQueue.length || triggerTargetQueue.length || state.stack.length) return null; // Hero resolves the stack, and may respond first
-  if (state.activePlayer === 'hero') {
-    if (!needsAiBlocks()) ai.wantsBlocks = false;
-    return ai.wantsBlocks ? { kind: 'moves', moves: getAiBlockMoves() } : null;
-  }
+  if (madnessQueue.length || triggerTargetQueue.length) return null;
+  const window = getAiWindow();
+  if (window) return { kind: 'respond', window };
+  if (state.stack.length) return null; // Hero resolves the stack, and may respond first
+  if (state.activePlayer === 'hero') return ai.resume && needsAiBlocks() ? { kind: 'moves', moves: getAiBlockMoves() } : null;
   if (state.phase === 'et') return null; // Hero may still act before untapping
   if (state.phase === 'uk' || state.phase === 'dr' || (state.phase === 'co' && state.combatDamageDealt)) return { kind: 'auto', run: () => nextPhase() };
   if (state.phase === 'co' && state.aiAttacked === turnIndex() && state.attackers.length) return null; // Hero blocks
@@ -48280,13 +48416,22 @@ function scheduleAi() {
   renderAiBar();
   if (!isAiGame() || ai.isBusy) return;
   clearTimeout(ai.timer);
-  ai.timer = setTimeout(runAi, AI_STEP_DELAY);
+  ai.timer = setTimeout(runAi, (!getAiTask() && getAutoPass()?.delay) || AI_STEP_DELAY);
 }
 
 async function runAi() {
   if (ai.isBusy) return;
   const task = getAiTask();
-  if (!task) { renderAiBar(); return; }
+  if (!task) {
+    const autoPass = getAutoPass();
+    if (autoPass && isMenuOpen()) ai.timer = setTimeout(runAi, AI_STEP_DELAY); // wait until you are done with it
+    else if (autoPass) {
+      ai.isActing = true; // so that a Next Phase you pressed still goes on afterwards
+      try { autoPass.run(); } finally { ai.isActing = false; }
+    }
+    renderAiBar();
+    return;
+  }
   ai.isBusy = true;
   renderAiBar();
   try {
@@ -48330,10 +48475,15 @@ async function decideAsAi(task) {
     return () => answerChoice(true, String(reply.answer));
   }
   if (task.kind === 'target') return decideAiTarget();
+  if (task.kind === 'respond') return decideAiResponse(task.window);
 
   const { moves } = task;
   const passMove = moves[moves.length - 1];
-  if (moves.length === 1) return () => makeAiMove(passMove);
+  if (moves.length === 1) {
+    // Only instants could have been held back here, so don't give away that there are none
+    const isSilent = state.activePlayer === 'hero' && !state.blockerAssignments.length && isAiStop('attacks') && looksAbleToRespond();
+    return isSilent && !await pauseLikeAnswer() ? null : () => makeAiMove(passMove);
+  }
   let move = getPlannedMove(moves);
   if (!move) {
     const reply = await askAi(describeAiMoves(moves));
@@ -48367,6 +48517,8 @@ function getPlannedMove(moves) {
 
 function makeAiMove(move) {
   ai.target = move.target || null;
+  if (move.isPass) ai.resume = null;
+  if (move.note) ai.feed = [move.note, ...ai.feed].slice(0, 4);
   withChoices(move.run);
   if (move.isPass) ai.target = null;
 }
@@ -48410,11 +48562,27 @@ async function decideAiTarget() {
 function describeAiMoves(moves) {
   const isBlocking = state.activePlayer === 'hero';
   const list = `LEGAL MOVES NOW\n${moves.map(m => `- ${m.label}`).join('\n')}`;
-  const later = isBlocking ? 'Hero is attacking. Plan all of your blocks, then "Finish blocking". You can\'t cast anything now.'
+  const later = isBlocking ? 'Hero is attacking. Plan all of your blocks, then "Finish blocking". A spell or ability in the list can be used before you block.'
     : `Plan the rest of your turn, in order, as far as you can foresee it. The app makes the moves one after another, and asks you again when you draw a card, after combat, when Hero does something, or when a planned move isn't legal.
 Later moves can use words that aren't in the list yet, in exactly the same form: "Attack with <card>" once per attacking creature, "Finish attacking" to declare the attack, "End turn". You can cast spells after combat too.
-You are only asked during your own turn and for blocks, so mana and instants kept back can't be used on Hero's turn.`;
-  return `${list}\n\n${later}\n\nReply with {"plan": ["<move, copied exactly>", ...], "say": "..."}.`;
+On Hero's turn you can respond with instants and abilities, using the lands you leave untapped.
+
+STOPS
+"stops" lists what you want to be asked about on Hero's next turn. Everything else passes without a response from you, so don't leave out what you would answer. Use these words: ${AI_STOPS.map(stop => `"${stop}"`).join(', ')}, or a card name for the spells, abilities and triggers of that card. Hero notices when you stop, so choose stops that would make sense whatever you hold, but keep them few.`;
+  return `${list}\n\n${later}\n\nReply with {"plan": ["<move, copied exactly>", ...], ${isBlocking ? '' : '"stops": [...], '}"say": "..."}.`;
+}
+
+function describeAiResponse(window, moves) {
+  const when = window.name ? `${window.name} is on the stack, and Hero wants it to resolve. You can respond first.`
+    : 'Hero is about to end the turn. This is your last chance to act before you untap.';
+  return `${when}
+LEGAL MOVES NOW
+- No response
+${moves.map(m => `- ${m.label}`).join('\n')}
+
+Pick one. If you respond, you are asked again once that has resolved.
+
+Reply with {"plan": ["<move, copied exactly>"], "say": "..."}.`;
 }
 
 const getAiInstructions = level => `You are my opponent in a game of Pauper Magic: The Gathering. I play Hero, you play the Opponent. An app runs the game and carries out your decision.
@@ -48473,6 +48641,7 @@ async function askAi(question) {
   const reply = await askClaude.json(prompt, { cache: false });
   if (getAiPosition() !== position) return null;
   if (!reply || typeof reply !== 'object') throw { code: 'invalid_json' };
+  if (Array.isArray(reply.stops)) ai.stops = reply.stops.map(String);
   ai.talk = typeof reply.say === 'string' ? reply.say.slice(0, 300) : '';
   return reply;
 }
@@ -48484,23 +48653,34 @@ function renderAiBar() {
   bar.classList.toggle('hidden', !state.vsAi || isGameOver());
   document.body.classList.toggle('ai-hidden', isAiHidden());
   if (!state.vsAi) return;
-  const isWaiting = ai.isBusy || !!getAiTask();
+  const task = getAiTask();
+  const isWaiting = ai.isBusy || !!task;
+  const isAutoPassing = !isWaiting && !!getAutoPass();
   const status = !askClaude ? 'Claude can\'t play here. Open this game in claude.ai, or take over the opponent.'
     : state.aiShown ? 'You are playing the opponent. Its hand is showing.'
     : ai.problem ? ai.problem
+    : task?.kind === 'respond' ? `Does the opponent respond${task.window.name ? ` to ${task.window.name}` : ' before your turn ends'}?`
     : isWaiting ? 'Opponent is thinking…'
     : isAiChoosing() ? 'Opponent is choosing…'
+    : isAutoPassing ? 'Auto pass…'
     : state.stack.length ? 'Respond, or resolve what is on the stack.'
     : state.activePlayer === 'opp' && state.phase === 'co' ? 'You are attacked. Block, then press Combat Damage.'
     : state.activePlayer === 'opp' && state.phase === 'et' ? 'Opponent ends the turn. Press Next Phase to start yours.'
     : state.phase === 'co' && isDamagePending() && state.aiBlocked === getAttackKey()
-      ? `Opponent ${state.blockerAssignments.length ? 'has blocked' : 'doesn\'t block'}. Press Combat Damage.` : 'Your move.';
+      ? 'Opponent has blocked. Press Combat Damage.' : 'Your move.';
   document.getElementById('ai-status').textContent = status;
   document.getElementById('ai-status').classList.toggle('problem', !!ai.problem && !state.aiShown);
   document.getElementById('ai-talk').textContent = ai.talk && !state.aiShown ? `“${ai.talk}”` : '';
   const show = (id, isShown) => document.getElementById(id).classList.toggle('hidden', !isShown);
   show('ai-retry', !!askClaude && !!ai.problem && !state.aiShown);
-  show('ai-pass', !!askClaude && !!ai.problem && !state.aiShown && !openChoice && !targetingMode && !state.stack.length && state.activePlayer === 'opp' && ['m1', 'm2', 'co'].includes(state.phase));
+  show('ai-pass', !!askClaude && !!ai.problem && !state.aiShown && canPassForAi());
+  const autoPassButton = document.getElementById('ai-auto-pass');
+  autoPassButton.textContent = `Auto pass: ${ai.autoPass ? 'on' : 'off'}`;
+  autoPassButton.setAttribute('aria-pressed', ai.autoPass);
+  show('ai-auto-pass', isAiPlaying());
+  document.getElementById('ai-feed').replaceChildren(...(isAiPlaying() ? ai.feed : []).map(text => Object.assign(document.createElement('div'), { textContent: text })));
+  // Nothing resolves while the AI may still respond to it
+  if (isAiPlaying()) for (const button of document.querySelectorAll('#stack-items button')) button.disabled = !!getAiWindow() && !ai.problem;
   document.getElementById('ai-take-over').textContent = state.aiShown ? 'Hide its hand and let it play' : 'Fix something';
   show('ai-take-over', !!askClaude || !state.aiShown);
   // Hero can't skip ahead while the AI plays its turn
@@ -48520,8 +48700,20 @@ function retryAi() {
 function passForAi() {
   ai.problem = '';
   ai.plan = [];
-  const { moves } = getAiTask() || {};
-  if (moves) makeAiMove(moves[moves.length - 1]);
+  const { moves, window } = getAiTask() || {};
+  ai.isActing = true;
+  try {
+    if (moves) makeAiMove(moves[moves.length - 1]);
+    else if (window) makeAiMove({ isPass: true, note: 'You passed for the opponent', run: window.pass });
+  } finally { ai.isActing = false; }
+}
+
+function canPassForAi() {
+  const { problem } = ai;
+  ai.problem = '';
+  const kind = getAiTask()?.kind;
+  ai.problem = problem;
+  return kind === 'moves' || kind === 'respond';
 }
 
 // Take over from the AI, for a rule the app gets wrong. This shows its hand, so ask first.
