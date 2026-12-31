@@ -35230,7 +35230,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
   <!-- Hero zone -->
   <!-- Combat zone -->
   <div class="combat-zone" id="combat-zone">
-    <div class="combat-zone-title">⚔ Combat <button class="btn btn-small" id="attack-all-btn" onclick="attackWithAll()" style="margin-left:8px;font-size:11px;padding:2px 8px;">Attack All</button></div>
+    <div class="combat-zone-title">⚔ <span id="combat-zone-name">Combat</span> <button class="btn btn-small" id="attack-all-btn" onclick="attackWithAll()" style="margin-left:8px;font-size:11px;padding:2px 8px;">Attack All</button></div>
     <div class="combat-pairs" id="combat-pairs"></div>
   </div>
 
@@ -35527,7 +35527,7 @@ let state = {
   // Declared attackers this combat [{cardId, player, name}]
   attackers: [],
   blockerAssignments: [],
-  combatDamageDealt: false, // this combat's damage is done, but it is still combat
+  combatDamageDealt: false, // end of combat: damage is done, and the surviving attackers are still attacking
   tappedMana: { hero: [], opp: [] }, // { id, name } of what was tapped for mana and not spent yet
   payment: null, // the last cast, while lands tapped now still pay for it (see logPayment)
   drewFromEmpty: { hero: false, opp: false }, // tried to draw with no cards in library, which loses the game
@@ -36438,7 +36438,7 @@ function renderGame({ settle = true } = {}) {
   const stackBlocked = state.stack.length > 0;
   const nextPhaseBtn = document.getElementById('btn-next-phase');
   nextPhaseBtn.disabled = stackBlocked;
-  nextPhaseBtn.textContent = state.phase === 'co' && state.attackers.length > 0 ? 'Combat Damage [P]' : 'Next Phase [P]';
+  nextPhaseBtn.textContent = isDamagePending() ? 'Combat Damage [P]' : 'Next Phase [P]';
   document.getElementById('btn-next-turn').disabled = stackBlocked;
   document.getElementById('btn-repeat').disabled = !lastRepeatFn;
 
@@ -36476,6 +36476,11 @@ function renderGame({ settle = true } = {}) {
   auditBattlefield();
 }
 
+// Creatures are attacking and their combat damage hasn't been dealt yet
+function isDamagePending() {
+  return state.phase === 'co' && state.attackers.length > 0 && !state.combatDamageDealt;
+}
+
 function renderCombat() {
   const zone = document.getElementById('combat-zone');
   const pairs = document.getElementById('combat-pairs');
@@ -36485,12 +36490,13 @@ function renderCombat() {
     return;
   }
   zone.classList.add('active');
+  document.getElementById('combat-zone-name').textContent = state.combatDamageDealt ? 'End of combat (damage dealt)' : 'Combat';
   // Show Attack All button only when it would attack with something
   if (attackAllBtn) {
     attackAllBtn.style.display = getAttackAllCreatures().length > 0 && !state.combatDamageDealt ? 'inline-block' : 'none';
   }
   if (state.attackers.length === 0) {
-    pairs.innerHTML = `<span style="color:#888;font-style:italic;font-size:12px;">${state.combatDamageDealt ? 'Combat damage dealt' : 'No attackers declared'}</span>`;
+    pairs.innerHTML = `<span style="color:#888;font-style:italic;font-size:12px;">${state.combatDamageDealt ? 'No attackers left' : 'No attackers declared'}</span>`;
     return;
   }
   pairs.innerHTML = state.attackers.map(attacker => {
@@ -39935,6 +39941,7 @@ function resolveTargetedSpell(item, destination) {
 //                 tapOther or returnToHand: a filter(card, source) for the permanent that pays
 //   x             asks for X
 //   zone          where the card is used from, if not the battlefield
+//   endOfCombat "only during the end of combat step": after combat damage, shown as a warning, not enforced
 //   sorcery, once "only as a sorcery" and "only once each turn": shown as a warning, not enforced
 //   quick         resolves right away instead of waiting on the stack. Leave it out when the other
 //                 player may want to respond, such as for damage or exiling a graveyard.
@@ -40226,7 +40233,7 @@ const ACTIVATED_ABILITIES = {
     sacrifice: c => isCreatureCard(c) || faceUpArtifact(c), costName: 'an artifact or creature', resolve: abilityDamage(1) },
   'Barrels of Blasting Jelly': { label: '{5}, tap, sacrifice: 5 damage', steps: [{ rule: 'creature' }],
     tap: true, sacrificeSelf: true, resolve: abilityDamage(5) },
-  'Desert': { label: 'Tap: 1 damage to attacker', steps: [{ rule: 'attackingCreature' }], tap: true, resolve: abilityDamage(1) },
+  'Desert': { label: 'Tap: 1 damage to attacker (end of combat)', endOfCombat: true, steps: [{ rule: 'attackingCreature' }], tap: true, resolve: abilityDamage(1) },
   'Scattershot Archer': { label: 'Tap: 1 damage to each flyer', tap: true,
     resolve: item => dealDamage('Scattershot Archer', item.player, hitEachCreature(1, hasFlying), { keywords: getSourceKeywords(item) }) },
   'Krark-Clan Shaman': { label: 'Sacrifice artifact: 1 damage to each nonflyer', sacrifice: faceUpArtifact, costName: 'an artifact',
@@ -40291,6 +40298,7 @@ function abilityUnavailable(card, player, ability) {
   if (ability.onceEver && card.poweredUp) return true;
   if (ability.discard && getZone(player, 'hand').length < ability.discard) return true;
   if (ability.sorcery && !isSorceryTiming(player)) return true;
+  if (ability.endOfCombat && !(state.phase === 'co' && state.combatDamageDealt)) return true;
   const choices = abilityCostChoices(card, player, ability);
   return !!choices && legalTriggerPicks(choices).length === 0;
 }
@@ -40638,7 +40646,7 @@ const FLASH_CARDS = new Set(["Benevolent Blessing", "Sewer-veillance Cam", "Soli
 // in combat if it can be cast then. Leave it out for anything else that needs a main phase.
 function leaveCombatToPlay(player, name = null) {
   if (state.phase !== 'co' || player !== state.activePlayer) return;
-  if (state.stack.length > 0 || state.attackers.length > 0) return; // combat is still going on
+  if (state.stack.length > 0 || isDamagePending()) return; // combat is still going on
   if (name && (getCardType(name) === 'Instant' || FLASH_CARDS.has(normalizeCardName(name)))) return;
   advancePhase(false, true);
 }
@@ -42046,7 +42054,7 @@ function getActionsForCard(card, player, zone) {
       const isActivePlayer = player === state.activePlayer;
       if (isActivePlayer) {
         actions.push({ label: `Attack: ${displayName}`, fn: () => attackWithCreature(card, player), warn: isSummoningSick(card, player) });
-      } else {
+      } else if (!state.combatDamageDealt) {
         if (state.attackers.length === 1) {
           const [attacker] = state.attackers;
           actions.push({ label: `Block ${attacker.name}`, fn: () => blockWithCreature(card, player, attacker.cardId, attacker.name) });
@@ -42237,6 +42245,11 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   if (leavingBattlefield) fireLeaveTriggers(card, fromPlayer, unearthExile ? 'exile' : toZone);
 
   if (leavingBattlefield) {
+    // At end of combat it stops being an attacker, also if it comes back
+    if (state.combatDamageDealt) {
+      state.attackers = state.attackers.filter(a => a.cardId !== card.id);
+      state.blockerAssignments = state.blockerAssignments.filter(b => b.attackerCardId !== card.id);
+    }
     // Its triggers and abilities still on the stack deal damage with the keywords it has now
     for (const item of state.stack) {
       if (item.sourceCardId === card.id && !item.sourceKeywords) item.sourceKeywords = getDamageKeywords(card);
@@ -42459,8 +42472,15 @@ function finishNinjutsu(ninjaCard, player, returnedCreature) {
   renderGame();
 }
 
+function clearCombat() {
+  state.attackers = [];
+  state.blockerAssignments = [];
+  state.combatDamageDealt = false;
+}
+
 function attackWithCreature(card, player) {
   saveSnapshot();
+  if (state.combatDamageDealt) clearCombat(); // attacking again after damage is a new combat
   card.tapped = true;
   const displayName = card.morphed ? 'Morph' : card.name;
   logAction(`${displayName} attacks`, player);
@@ -43060,7 +43080,7 @@ const minBlockers = card => (card && !card.morphed && lookupCard(MIN_BLOCKERS, c
 // Blocks are declared one creature at a time, so they are checked when combat goes on. Returns the attackers
 // with too few blockers, or null to stay in combat and fix the blocks. Blockers that died since still count.
 function checkBlockCounts() {
-  if (state.phase !== 'co') return [];
+  if (!isDamagePending()) return [];
   const short = state.attackers.filter(a => {
     const count = state.blockerAssignments.filter(b => b.attackerCardId === a.cardId).length;
     return count > 0 && count < minBlockers(findBattlefieldCard(a.cardId));
@@ -43255,15 +43275,17 @@ function dealCombatDamage() {
     }
   }
 
-  state.attackers = [];
-  state.blockerAssignments = [];
+  // The survivors stay declared until the phase ends, for abilities used at end of combat (Desert)
+  state.attackers = state.attackers.filter(a => findBattlefieldCard(a.cardId));
+  state.blockerAssignments = state.blockerAssignments.filter(b => state.attackers.some(a => a.cardId === b.attackerCardId));
   state.combatDamageDealt = true;
 }
 
 // keepMana: only for a play that is still being made, so what was tapped for it isn't lost
 function advancePhase(doRender = true, keepMana = false) {
-  // Leaving combat takes two steps when creatures attacked: damage first, then main phase 2
-  if (state.phase === 'co' && state.attackers.length > 0) {
+  // Leaving combat takes two steps when creatures attacked: damage first, then main phase 2.
+  // In between is the end of combat step
+  if (isDamagePending()) {
     dealCombatDamage();
     if (doRender) renderGame();
     return;
@@ -43311,7 +43333,7 @@ function advancePhase(doRender = true, keepMana = false) {
 
   state.phase = PHASES[state.phaseIndex];
   state.lastLogPlayer = null;
-  state.combatDamageDealt = false;
+  clearCombat();
   lastCounterInfo = { cardId: null, type: null, direction: null };
 
   // Unearth exile triggers go on the stack at beginning of end step
@@ -45223,7 +45245,7 @@ function buildShareView(viewer, showHiddenDeck, { showHand = false, showFaceDown
   return {
     hiddenPlayer,
     turn: getTurnNumber(),
-    title: `Turn ${getTurnNumber()}, ${PLAYER_NAMES[active]}'s ${PHASE_NAMES[state.phase]}`,
+    title: `Turn ${getTurnNumber()}, ${PLAYER_NAMES[active]}'s ${state.phase === 'co' && state.combatDamageDealt ? 'end of combat, damage dealt' : PHASE_NAMES[state.phase]}`,
     notes,
     // The hidden player sits across the table, at the top
     players: [describePlayer(hiddenPlayer), describePlayer(viewer)],
@@ -45958,7 +45980,7 @@ function isHeroPlayUnasked() {
   const lastLine = splitRewind(state.log[state.log.length - 1] || '').text;
   if (lastLine.endsWith('[advice for Opp]') || !state.log.some(line => line.includes('[advice for Opp]'))) return false;
   if (state.stack.length) return state.stack[state.stack.length - 1].player === 'hero';
-  return state.phase === 'co' && state.activePlayer === 'hero' && state.attackers.length > 0 && !state.combatDamageDealt;
+  return state.activePlayer === 'hero' && isDamagePending();
 }
 
 // The opponent is on its own turn, past the upkeep, and hasn't been asked yet. Again only in games played with advice.
