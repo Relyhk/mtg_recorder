@@ -44912,7 +44912,7 @@ function undoAction() {
   const undone = state.log;
   Object.assign(state, snapshots.pop());
   markRewind(undone);
-  if (isAiPlaying()) Object.assign(ai, { problem: 'You took back a step. Go on, or let the opponent play from here.', plan: [], target: null, resume: null, feed: [] });
+  if (isAiPlaying()) Object.assign(ai, { problem: 'You took back a step. Go on, or let the opponent play from here.', plan: [], target: null, resume: null, feed: [], move: null, why: '' });
   renderGame({ settle: false });
 }
 
@@ -45117,7 +45117,7 @@ function resetGameState() {
   madnessQueue = [];
   triggerTargetQueue = [];
   lastRepeatFn = null;
-  Object.assign(ai, { problem: '', talk: '', plan: [], target: null, resume: null, feed: [], stops: null, waits: [], tried: '' });
+  Object.assign(ai, { problem: '', talk: '', plan: [], target: null, resume: null, feed: [], stops: null, waits: [], tried: '', move: null, why: '' });
 
   Object.assign(state, {
     aiShown: false, aiAttacked: null, aiBlocked: null, aiEndPassed: null,
@@ -48067,6 +48067,8 @@ const AI_FIRST_WAIT = 6000; // ms to pause for a response before the first real 
 let askClaude = null; // the claude.ai function that asks Claude, or null outside claude.ai
 // What isn't part of the game. problem: why it stopped. plan: labels of the moves still to make.
 const ai = { isBusy: false, isActing: false, timer: null, problem: '', talk: '', plan: [], planHand: [], planHeroPlays: 0, target: null,
+  // move: the last move made, with landsAfter. why: its private reason for the plan, given back to it with later questions.
+  move: null, why: '', whyTurn: null, isPlanNew: false,
   // resume: the Next Phase or Next Turn that Hero pressed, held until the AI has said what it does first.
   // feed: what it did or passed on, newest first. stops: see AI_STOPS, null until it has chosen. waits: how long its answers to Hero's plays took.
   resume: null, feed: [], stops: null, waits: [], autoPass: false, tried: '' };
@@ -48129,9 +48131,11 @@ function parseManaCost(cost) {
   return pips;
 }
 
+const getAiUntappedLands = () => getBattlefield('opp').filter(c => !c.tapped && lookupCard(BASIC_LAND_MANA, c.name));
+
 // The lands to tap for a cost, or null if the AI can't pay it
-function findPayment(cost) {
-  const lands = getBattlefield('opp').filter(c => !c.tapped && lookupCard(BASIC_LAND_MANA, c.name));
+function findPayment(cost, untapped = getAiUntappedLands()) {
+  const lands = [...untapped];
   const chosen = [];
   for (const pip of parseManaCost(cost)) {
     const at = lands.findIndex(c => pip === 'any' || lookupCard(BASIC_LAND_MANA, c.name) === pip);
@@ -48148,6 +48152,54 @@ function payAsAi(cost) {
     land.tapped = true;
     noteMana(land, 'opp', false);
   }
+}
+
+// ---- Discarding and madness ----
+
+const formatLandCount = lands => `${lands.length || 'no'} untapped land${lands.length === 1 ? '' : 's'}`;
+
+// Whether the AI could pay for the madness cards in its hand with these lands, or '' when it holds none
+function describeMadness(lands) {
+  const cards = [...new Set(getZone('opp', 'hand').map(c => c.name))].filter(name => lookupCard(AI_MADNESS_COSTS, name));
+  return cards.map(name => {
+    const cost = lookupCard(AI_MADNESS_COSTS, name);
+    return findPayment(cost, lands) ? `if you discard ${name}, you can cast it for ${cost}`
+      : `if you discard ${name}, you CAN'T pay its madness cost ${cost}, so it just goes to your graveyard`;
+  }).join('; ');
+}
+
+const canCardDiscard = name => !!getRummageEffect(name) || name === 'Highway Robbery';
+
+// The lands still untapped once a move is paid for
+function getLandsAfter(move) {
+  const paid = findPayment(move.cost) || [];
+  return getAiUntappedLands().filter(land => !paid.includes(land));
+}
+
+// A move as Claude reads it. What follows MOVE_NOTE isn't part of its name.
+const MOVE_NOTE = ' => ';
+function describeAiMove(move) {
+  if (move.cost === undefined) return `- ${move.label}`;
+  const lands = getLandsAfter(move);
+  const madness = move.discards ? describeMadness(lands) : '';
+  return `- ${move.label}${MOVE_NOTE}leaves ${formatLandCount(lands)}${madness ? `; ${madness}` : ''}`;
+}
+
+// Is the open choice part of the move the AI is making now? Then the costs paid for it may not show on the board yet:
+// an action is rolled back at a choice.
+const isChoiceInMove = () => !!ai.move && !!openChoice && openChoice.run.action === ai.move.run;
+const getLandsAtChoice = () => isChoiceInMove() ? ai.move.landsAfter.map(id => findBattlefieldCard(id)).filter(Boolean) : getAiUntappedLands();
+
+// What Claude needs to know about a choice in the middle of its own play, since each question is a new conversation
+function describeChoiceContext(mentionsDiscard) {
+  const lands = getLandsAtChoice();
+  const top = state.stack[state.stack.length - 1];
+  return [
+    isChoiceInMove() ? `You are making this move: ${ai.move.label}. After paying for it you have ${formatLandCount(lands)}, even if the board above doesn't show it yet.`
+      : `${top ? `On top of the stack: ${top.name}. ` : ''}You have ${formatLandCount(lands)}.`,
+    mentionsDiscard ? describeMadness(lands).replace(/^i/, 'I') : '',
+    ai.why && ai.whyTurn === turnIndex() ? `What you had in mind this turn: ${ai.why}` : '',
+  ].filter(Boolean).join('\n');
 }
 
 // ---- Legal moves ----
@@ -48186,7 +48238,7 @@ function getAiHandMoves(card) {
   if (!cost) return moves;
   const rummage = getRummageEffect(name);
   const canDiscard = rummage?.type !== 'spell_rummage' || getZone('opp', 'hand').length > rummage.discardCount;
-  if (canDiscard && canAiPay(cost)) moves.push(...addTargets(castMove(`Cast ${name}`, cost, () => castToStack(card, 'opp')), card));
+  if (canDiscard && canAiPay(cost)) moves.push(...addTargets({ ...castMove(`Cast ${name}`, cost, () => castToStack(card, 'opp')), discards: canCardDiscard(name) }, card));
   const alt = lookupCard(ALT_CASTS, name);
   if (alt?.free && (!alt.canPay || alt.canPay('opp', card))) {
     moves.push(...addTargets(castMove(`Cast ${name} (${alt.mode}, no mana)`, '', () => castWithMode(card, 'opp', alt)), card));
@@ -48202,12 +48254,15 @@ function getAiGraveyardMoves(card) {
   const sacrifice = FLASHBACK_SAC_COST[card.name];
   if (sacrifice && getBattlefield('opp').filter(sacrifice.filter).length < sacrifice.count) return [];
   const how = sacrifice ? `sacrificing a ${sacrifice.what}` : cost;
-  return addTargets(castMove(`Flashback ${card.name} (${how})`, cost, () => flashbackCast(card, 'opp')), card);
+  return addTargets({ ...castMove(`Flashback ${card.name} (${how})`, cost, () => flashbackCast(card, 'opp')), discards: canCardDiscard(card.name) }, card);
 }
 
 function getAiAbilityMoves(card) {
   return getListedAbilities(card, 'battlefield').filter(ability => !abilityUnavailable(card, 'opp', ability))
-    .map(ability => castMove(`Activate ${card.name} (${ability.label})`, ability.label.match(/^(?:\{[^}]+\})*/)[0], () => activateListedAbility(card, 'opp', ability)))
+    .map(ability => ({
+      ...castMove(`Activate ${card.name} (${ability.label})`, ability.label.match(/^(?:\{[^}]+\})*/)[0], () => activateListedAbility(card, 'opp', ability)),
+      discards: !!ability.discard,
+    }))
     .filter(move => canAiPay(move.cost));
 }
 
@@ -48225,7 +48280,7 @@ function getAiTurnMoves() {
     ...getZone('opp', 'hand').flatMap(getAiHandMoves),
     ...getZone('opp', 'graveyard').flatMap(getAiGraveyardMoves),
     ...getZone('opp', 'exile').filter(c => c.castableFrom === 'exile' && c.plottedOn !== undefined && c.plottedOn !== turnIndex())
-      .flatMap(card => addTargets(castMove(`Cast ${card.name} (plotted, no mana)`, '', () => castFromExile(card, 'opp')), card)),
+      .flatMap(card => addTargets({ ...castMove(`Cast ${card.name} (plotted, no mana)`, '', () => castFromExile(card, 'opp')), discards: canCardDiscard(card.name) }, card)),
     ...getBattlefield('opp').flatMap(getAiAbilityMoves),
   ];
   if (state.phase === 'm1' && getAttackAllCreatures().length) moves.push(passTo('Go to combat'));
@@ -48467,7 +48522,7 @@ async function decideAsAi(task) {
     const known = answerWithoutAsking();
     if (known !== null) return () => answerChoice(known);
     const { kind, message } = openChoice;
-    const reply = await askAi(`The game waits for a choice of yours:\n${message}\n\n`
+    const reply = await askAi(`${describeChoiceContext(/discard|madness/i.test(message))}\n\nThe game waits for a choice of yours:\n${message}\n\n`
       + (kind === 'text' ? 'Reply with {"answer": "<what you type, usually the number>", "say": "..."}.' : 'Reply with {"answer": true or false, "say": "..."}. true means yes or OK.'));
     if (!reply) return null;
     if (kind !== 'text') return () => answerChoice(reply.answer === true || /^(true|yes|ok)$/i.test(reply.answer));
@@ -48489,16 +48544,19 @@ async function decideAsAi(task) {
     const reply = await askAi(describeAiMoves(moves));
     if (!reply) return null;
     ai.plan = (Array.isArray(reply.plan) ? reply.plan : [reply.plan]).map(String);
+    ai.why = typeof reply.why === 'string' ? reply.why.slice(0, 600) : '';
+    ai.whyTurn = turnIndex();
+    ai.isPlanNew = true;
     ai.planHand = getZone('opp', 'hand').map(c => c.id);
     ai.planHeroPlays = countHeroPlays();
     move = getPlannedMove(moves);
     if (!move) throw { code: 'illegal' };
   }
-  return () => { ai.plan.shift(); makeAiMove(move); };
+  return () => { ai.plan.shift(); ai.isPlanNew = false; makeAiMove(move); };
 }
 
 const countHeroPlays = () => state.log.join('\n').split(/\bhero: /i).length;
-const toMoveKey = label => label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const toMoveKey = label => label.split(MOVE_NOTE.trim())[0].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 // The next move of the plan, if it still holds: nothing was drawn, Hero did nothing, and the move is legal
 function getPlannedMove(moves) {
@@ -48506,7 +48564,11 @@ function getPlannedMove(moves) {
   if (!isSameHand || ai.planHeroPlays !== countHeroPlays()) ai.plan = [];
   while (ai.plan.length) {
     const move = moves.find(m => toMoveKey(m.label) === toMoveKey(ai.plan[0]));
-    if (move) return move;
+    if (move) {
+      // Planned before the mana for it was spent: ask again before a madness card is wasted
+      if (!ai.isPlanNew && move.discards && describeMadness(getLandsAfter(move)).includes('CAN\'T')) break;
+      return move;
+    }
     // Steps that turned out not to be needed, because there is nothing left to attack or block with
     if (!/^(go to combat|finish attacking|finish blocking)$/i.test(ai.plan[0].trim())) break;
     ai.plan.shift();
@@ -48517,6 +48579,7 @@ function getPlannedMove(moves) {
 
 function makeAiMove(move) {
   ai.target = move.target || null;
+  ai.move = { ...move, landsAfter: getLandsAfter(move).map(land => land.id) };
   if (move.isPass) ai.resume = null;
   if (move.note) ai.feed = [move.note, ...ai.feed].slice(0, 4);
   withChoices(move.run);
@@ -48527,7 +48590,7 @@ function answerWithoutAsking() {
   const { kind, message } = openChoice;
   if (kind === 'notice') return true;
   const madness = message.match(/^(.+) has Madness — cast it\?$/);
-  if (madness && !canAiPay(lookupCard(AI_MADNESS_COSTS, madness[1]) || '{99}')) return false;
+  if (madness && !findPayment(lookupCard(AI_MADNESS_COSTS, madness[1]) || '{99}', getLandsAtChoice())) return false;
   if (/can't be blocked by fewer than/.test(message)) return true;
   return null;
 }
@@ -48550,7 +48613,8 @@ async function decideAiTarget() {
   if (refs.length === 0) return cancelTargeting;
   if (refs.length === 1) return finish(refs[0]);
   const names = refs.map((ref, i) => `${i + 1}. ${ref.cardId === null || ref.zone === 'battlefield' ? describeAiTarget(ref) : `${ref.name} (${ref.player === 'opp' ? 'your' : "Hero's"} ${ref.zone})`}`);
-  const reply = await askAi(`The game waits for a choice of yours:\n${label}\n${names.join('\n')}\n\nReply with {"answer": <the number>, "say": "..."}.`);
+  const picksOwnHand = refs.some(ref => ref.player === 'opp' && ref.zone === 'hand');
+  const reply = await askAi(`${describeChoiceContext(picksOwnHand)}\n\nThe game waits for a choice of yours:\n${label}\n${names.join('\n')}\n\nReply with {"answer": <the number>, "say": "..."}.`);
   if (!reply) return null;
   const ref = refs[parseInt(reply.answer, 10) - 1];
   if (!ref) throw { code: 'illegal' };
@@ -48561,15 +48625,17 @@ async function decideAiTarget() {
 
 function describeAiMoves(moves) {
   const isBlocking = state.activePlayer === 'hero';
-  const list = `LEGAL MOVES NOW\n${moves.map(m => `- ${m.label}`).join('\n')}`;
+  const list = `LEGAL MOVES NOW\n${moves.map(describeAiMove).join('\n')}\n("${MOVE_NOTE.trim()}" and what follows it is a note, not part of the move.)`;
   const later = isBlocking ? 'Hero is attacking. Plan all of your blocks, then "Finish blocking". A spell or ability in the list can be used before you block.'
     : `Plan the rest of your turn, in order, as far as you can foresee it. The app makes the moves one after another, and asks you again when you draw a card, after combat, when Hero does something, or when a planned move isn't legal.
 Later moves can use words that aren't in the list yet, in exactly the same form: "Attack with <card>" once per attacking creature, "Finish attacking" to declare the attack, "End turn". You can cast spells after combat too.
+Add up the mana for the whole plan. A madness card still costs mana when you discard it, so leave a land untapped for it when you discard.
+When a move makes you discard, you are asked separately which card. "why" is a private note to yourself: say what you want to discard, cast and hold back. You get it back with those questions, and Hero never sees it.
 On Hero's turn you can respond with instants and abilities, using the lands you leave untapped.
 
 STOPS
 "stops" lists what you want to be asked about on Hero's next turn. Everything else passes without a response from you, so don't leave out what you would answer. Use these words: ${AI_STOPS.map(stop => `"${stop}"`).join(', ')}, or a card name for the spells, abilities and triggers of that card. Hero notices when you stop, so choose stops that would make sense whatever you hold, but keep them few.`;
-  return `${list}\n\n${later}\n\nReply with {"plan": ["<move, copied exactly>", ...], ${isBlocking ? '' : '"stops": [...], '}"say": "..."}.`;
+  return `${list}\n\n${later}\n\nReply with {"plan": ["<move, copied exactly>", ...], ${isBlocking ? '' : '"why": "...", "stops": [...], '}"say": "..."}.`;
 }
 
 function describeAiResponse(window, moves) {
@@ -48578,7 +48644,8 @@ function describeAiResponse(window, moves) {
   return `${when}
 LEGAL MOVES NOW
 - No response
-${moves.map(m => `- ${m.label}`).join('\n')}
+${moves.map(describeAiMove).join('\n')}
+("${MOVE_NOTE.trim()}" and what follows it is a note, not part of the move.)
 
 Pick one. If you respond, you are asked again once that has resolved.
 
