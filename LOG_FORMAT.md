@@ -4,7 +4,7 @@ The rules for the text log this recorder writes, for any other tool that writes 
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
 - **Format version:** 21 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `96ded3b9caaa` (changes when any log phrase in `index.html` changes)
+- **Phrase fingerprint:** `adbc5a42df04` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -686,6 +686,7 @@ ${weight} ${size}px ${FONT}
 cast ${card.name} from exile
 cast ${card.name} from exile (${parts})
 discarded ${discardedNames.join(', ')}
+div
 End: ${playerLabel(loser)} concedes T${turn}.
 End: Draw T${turn}.
 flashback ${card.name}

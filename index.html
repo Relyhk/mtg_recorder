@@ -450,6 +450,19 @@ button.mull-card:hover { filter: brightness(1.3); }
   box-shadow: inset 0 0 30px rgba(78,204,163,0.08);
 }
 
+/* Play vs AI: what the opponent is doing, above the stack */
+#ai-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; font-size: 13px; }
+#ai-status { font-weight: bold; color: var(--opp-accent); }
+#ai-status.problem { color: var(--gold); }
+#ai-talk { flex: 1 1 200px; font-style: italic; }
+#ai-feed { flex: 1 0 100%; color: var(--text-dim); }
+#ai-feed:empty { display: none; }
+#ai-feed div:first-child { color: var(--text); font-weight: bold; }
+#ai-auto-pass[aria-pressed="true"] { background: var(--hero-accent); color: #10241f; }
+/* Buttons that would show the AI's hidden cards */
+body.ai-hidden .shows-opp-cards { display: none; }
+#opp-player-hint { font-size: 12px; line-height: 1.4; color: var(--text-dim); margin-bottom: 10px; }
+
 /* Combat zone */
 .combat-zone {
   grid-column: 1;
@@ -35058,6 +35071,14 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 
   <div class="setup-options">
     <h3>Game Options</h3>
+    <div id="opp-player-options" class="hidden">
+      <label style="font-size:12px;color:var(--text-dim);margin-bottom:4px;display:block;">Opponent Played By</label>
+      <div class="radio-group" style="margin-bottom:4px;">
+        <label><input type="radio" name="opp-player" value="self" checked onchange="updateAiOption()"> Me</label>
+        <label><input type="radio" name="opp-player" value="ai" disabled onchange="updateAiOption()"> Claude (beta)</label>
+      </div>
+      <div id="opp-player-hint"></div>
+    </div>
     <label style="font-size:12px;color:var(--text-dim);margin-bottom:4px;display:block;">Practice Mode</label>
     <div class="radio-group" style="margin-bottom:4px;">
       <label><input type="radio" name="practice-mode" value="casual" checked onchange="updateMatchOptions()"> Casual Practice</label>
@@ -35184,8 +35205,8 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
         <span class="lib-count" id="opp-lib-count">Lib: 60</span>
         <button class="zone-btn" onclick="withChoices(() => manualDraw('opp'))">Draw</button>
         <button class="zone-btn" onclick="shuffleLibrary('opp')">Shuffle</button>
-        <button class="zone-btn" onclick="searchLibrary('opp')">Search Lib</button>
-        <button class="zone-btn" onclick="lookAtTopX('opp')">Look Top X</button>
+        <button class="zone-btn shows-opp-cards" onclick="searchLibrary('opp')">Search Lib</button>
+        <button class="zone-btn shows-opp-cards" onclick="lookAtTopX('opp')">Look Top X</button>
         <div class="life-controls">
           <button class="life-btn" onclick="changeLife('opp',-1)">-</button>
           <span class="life-total opp" id="opp-life">20</span>
@@ -35194,7 +35215,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
       </div>
     </div>
     <div class="zone-section">
-      <div class="zone-section-label">Hand (<span id="opp-hand-count">0</span>) <button class="zone-btn" onclick="revealHand('opp')">Reveal All</button> <span id="opp-token-btns" class="token-quick-strip"></span></div>
+      <div class="zone-section-label">Hand (<span id="opp-hand-count">0</span>) <button class="zone-btn shows-opp-cards" onclick="revealHand('opp')">Reveal All</button> <span id="opp-token-btns" class="token-quick-strip"></span></div>
       <div class="card-list" id="opp-hand-zone"></div>
     </div>
     <div class="zone-section">
@@ -35221,6 +35242,15 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
 
   <!-- Stack zone -->
   <div class="stack-zone" id="stack-zone">
+    <div id="ai-bar" class="hidden">
+      <span id="ai-status" role="status"></span>
+      <span id="ai-talk"></span>
+      <button class="lib-btn hidden" id="ai-retry" onclick="retryAi()">Try again</button>
+      <button class="lib-btn hidden" id="ai-pass" onclick="passForAi()">Pass for it</button>
+      <button class="lib-btn" id="ai-auto-pass" onclick="toggleAutoPass()" title="Resolves the stack and moves through the opponent's turn for you. It still stops when you have a choice to make, can block, or reach your main phase."></button>
+      <button class="lib-btn" id="ai-take-over" onclick="toggleAiTakeOver()" title="Play the opponent yourself for a moment. This shows its hand.">Fix something</button>
+      <div id="ai-feed" aria-live="polite"></div>
+    </div>
     <div class="stack-header">
       <span class="stack-label">Stack</span>
     </div>
@@ -35286,7 +35316,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <button class="action-btn" onclick="addNote()">Add Note</button>
     <button class="action-btn" onclick="addCustomAction()">Custom Action</button>
     <button class="action-btn" onclick="showAddCardModal()">Add Card</button>
-    <button class="action-btn end-game" onclick="endGame()">End Game</button>
+    <button class="action-btn end-game" onclick="withChoices(endGame)">End Game</button>
     <button class="action-btn" onclick="saveGame()">Save</button>
     <button class="action-btn" onclick="openTurnsModal()" title="Go back to the start of any turn. Every turn is saved in this browser.">Saved Turns</button>
     <button class="action-btn" onclick="exportLog()">Export Log</button>
@@ -35382,7 +35412,7 @@ for (const [front, entry] of Object.entries(BACK_FACES)) {
     <h3>Share Board</h3>
     <div class="radio-group">
       <label><input type="radio" name="share-hidden" value="opp" checked onchange="renderShareView()">Hide Opponent's cards</label>
-      <label><input type="radio" name="share-hidden" value="hero" onchange="renderShareView()">Hide Hero's cards</label>
+      <label class="shows-opp-cards"><input type="radio" name="share-hidden" value="hero" onchange="renderShareView()">Hide Hero's cards</label>
       <label><input type="checkbox" id="share-deck-name" onchange="renderShareView()">Show the hidden player's deck name</label>
     </div>
     <div id="share-preview"><img id="share-image" alt="Board preview"></div>
@@ -35481,6 +35511,11 @@ let state = {
   playDraw: 'OTP',
   gameNumber: 1,
   gameId: null, // groups the saved turns of one game
+  vsAi: false, // Claude plays the opponent (see PLAY VS AI)
+  aiShown: false, // you took over from it, so its hand is showing
+  aiAttacked: null, // turnIndex() of the turn in which it finished declaring attackers
+  aiBlocked: null, // getAttackKey() of the attack it finished blocking
+  aiEndPassed: null, // turnIndex() of Hero's turn in which it passed in the end step
   difficulty: 'pro', // key of DIFFICULTIES: how much "What would they do?" knows, and its personality
 
   // Match: format 'bo1' or 'bo3'. sideboarded = the current game is played after sideboarding.
@@ -35891,6 +35926,7 @@ updateMatchOptions(); // the browser may restore an earlier choice on reload
 function checkReady() {
   const ready = state.heroDeckList.length > 0 && state.oppDeckList.length > 0;
   document.getElementById('start-btn').disabled = !ready;
+  updateAiOption();
 }
 
 // ============================================================
@@ -36011,6 +36047,7 @@ function renderSideboardScreen() {
     if (short) ready = false;
 
     const col = document.getElementById('sb-' + player);
+    col.classList.toggle('hidden', player === 'opp' && isAiGame()); // the AI keeps its main deck
     col.innerHTML = `
       <h3>${player === 'hero' ? 'Hero' : 'Opponent'}: ${escHtml(state[player + 'DeckName'])}</h3>
       <div class="sb-lists">
@@ -36110,6 +36147,7 @@ function startGame() {
     heroWins: 0, oppWins: 0, firstPlayDraw: state.playDraw,
   };
   resetToMainDecks();
+  state.vsAi = document.querySelector('input[name="opp-player"]:checked').value === 'ai' && !!askClaude && isAiDeck(state.oppDeckList);
 
   if (sideboardFirst) showSideboardScreen();
   else dealHands();
@@ -36143,6 +36181,7 @@ function dealHands(notice = '') {
   updateBetweenGamesButtons();
   showScreen('mulligan');
   renderMulliganHands();
+  if (isAiGame()) takeAiMulligans();
 }
 
 function renderMulliganHands() {
@@ -36158,6 +36197,13 @@ function renderMulliganHand(player) {
   const picks = bottomPicks[player];
 
   const handEl = document.getElementById(`mull-${player}-hand`);
+  const isHidden = player === 'opp' && isAiHidden();
+  document.querySelector(`#mull-${player} .mull-actions`).classList.toggle('hidden', isHidden);
+  if (isHidden) {
+    handEl.innerHTML = '<span class="mull-card">🂠</span>'.repeat(hand.length);
+    document.getElementById('mull-opp-status').textContent = `${kept ? 'Kept' : 'Looking at'} ${hand.length} cards${mulls ? `, mulliganed ${mulls}x` : ''}`;
+    return;
+  }
   handEl.innerHTML = '';
   for (const card of hand) {
     const el = document.createElement(picks ? 'button' : 'span');
@@ -36394,7 +36440,7 @@ function renderGame({ settle = true } = {}) {
     ...state.oppExile.filter(c => c.castableFrom === 'exile'),
   ];
   const heroHandHidden = hideInactiveHand && state.activePlayer !== 'hero';
-  const oppHandHidden  = hideInactiveHand && state.activePlayer !== 'opp';
+  const oppHandHidden  = isAiHidden() || (hideInactiveHand && state.activePlayer !== 'opp');
   renderZone('hero-hand-zone', state.heroHand, 'hero', 'hand', heroCastable, heroHandHidden);
   renderZone('opp-hand-zone', state.oppHand, 'opp', 'hand', oppCastable, oppHandHidden);
   renderZone('hero-lands-zone',     heroLands,     'hero', 'battlefield');
@@ -36474,6 +36520,8 @@ function renderGame({ settle = true } = {}) {
 
   // BF integrity audit — detect vanishing cards
   auditBattlefield();
+
+  scheduleAi();
 }
 
 // Creatures are attacking and their combat damage hasn't been dealt yet
@@ -36526,7 +36574,7 @@ function renderZone(elementId, cards, player, zoneName, castableCards, hiddenHan
         return `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="hand" onclick="cardClick(event, ${card.id}, '${player}', 'hand')">${escHtml(card.name)}</span>`;
       }
       return `<span class="card card-facedown">🂠</span>`;
-    }).join('');
+    }).join('') + renderCastableCards(castableCards, player);
     return;
   }
 
@@ -36585,21 +36633,23 @@ function renderZone(elementId, cards, player, zoneName, castableCards, hiddenHan
     return `<span class="card-host-group">${cardHtml}<span class="attached-enchantments">${attachHtml}</span></span>`;
   }).join('');
 
-  // Append castable cards from GY/exile into hand zone with special styling
-  if (castableCards && castableCards.length > 0) {
-    const castableHtml = castableCards.map(card => {
-      const fromZone = card.castableFrom;
-      const actualZone = fromZone; // 'graveyard' or 'exile'
-      const castClass = fromZone === 'graveyard' ? 'castable-gy' : 'castable-exile';
-      const colorClass = getCardColorClass(card.name, null);
-      let classes = `card ${castClass}`;
-      if (colorClass) classes += ` ${colorClass}`;
-      const zoneLabel = fromZone === 'graveyard' ? 'GY' : 'EX';
-      const displayName = escHtml(card.name);
-      return `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${actualZone}" onclick="cardClick(event, ${card.id}, '${player}', '${actualZone}')">${displayName}<span class="castable-zone-tag">${zoneLabel}</span></span>`;
-    }).join('');
-    el.innerHTML += castableHtml;
-  }
+  el.innerHTML += renderCastableCards(castableCards, player);
+}
+
+// Castable cards from the graveyard and exile, shown with the hand in a style of their own
+function renderCastableCards(castableCards, player) {
+  if (!castableCards) return '';
+  return castableCards.map(card => {
+    const fromZone = card.castableFrom;
+    const actualZone = fromZone; // 'graveyard' or 'exile'
+    const castClass = fromZone === 'graveyard' ? 'castable-gy' : 'castable-exile';
+    const colorClass = getCardColorClass(card.name, null);
+    let classes = `card ${castClass}`;
+    if (colorClass) classes += ` ${colorClass}`;
+    const zoneLabel = fromZone === 'graveyard' ? 'GY' : 'EX';
+    const displayName = escHtml(card.name);
+    return `<span class="${classes}" data-id="${card.id}" data-player="${player}" data-zone="${actualZone}" onclick="cardClick(event, ${card.id}, '${player}', '${actualZone}')">${displayName}<span class="castable-zone-tag">${zoneLabel}</span></span>`;
+  }).join('');
 }
 
 function escHtml(s) {
@@ -36609,7 +36659,8 @@ function escHtml(s) {
 function renderLog() {
   const logEl = document.getElementById('log-content');
   const wasAtBottom = logEl.scrollHeight - logEl.scrollTop <= logEl.clientHeight + 5;
-  logEl.innerHTML = state.log.map((line, i) => {
+  logEl.innerHTML = getVisibleLog().map((line, i) => {
+    const isHidden = line !== state.log[i]; // editing it would show the real line
     // Hide SEED lines from live panel (they still appear in export)
     if (line.startsWith('SEED_H: ') || line.startsWith('SEED_O: ')) return '';
     let textHtml;
@@ -36624,7 +36675,7 @@ function renderLog() {
     return `<div class="log-line" data-i="${i}">
       <span class="log-line-text">${textHtml}</span>
       <span class="log-line-btns">
-        <button class="log-line-btn" title="Edit" onclick="editLogLine(${i})">✎</button>
+        ${isHidden ? '' : `<button class="log-line-btn" title="Edit" onclick="editLogLine(${i})">✎</button>`}
         <button class="log-line-btn del" title="Delete" onclick="deleteLogLine(${i})">×</button>
       </span>
     </div>`;
@@ -36681,10 +36732,17 @@ let battlefieldAttachedIds = new Set(); // ids of cards that are attached to som
 // opts.handOf does the same for the cards in that player's hand.
 function enterTargetingMode(label, callback, showAnnotation = false, opts = {}) {
   if (targetingMode) cancelTargeting();
-  targetingMode = { callback, label, accept: opts.accept, onCancel: opts.onCancel };
+  // chooser: who picks. For something that resolves, that is its controller.
+  targetingMode = { callback, label, accept: opts.accept, onCancel: opts.onCancel, chooser: opts.chooser || choiceRun?.decider || null,
+    hasFreeTarget: opts.hasFreeTarget, showAnnotation, opts };
+  if (!opts.keepAnnotation) document.getElementById('targeting-annotation').value = '';
+  if (isAiChoosing()) scheduleAi();
+  else showTargetingBanner(targetingMode);
+}
+
+function showTargetingBanner({ label, showAnnotation, opts }) {
   document.getElementById('targeting-label').textContent = label;
   const ann = document.getElementById('targeting-annotation');
-  if (!opts.keepAnnotation) ann.value = '';
   ann.classList.toggle('hidden', !showAnnotation);
   document.getElementById('targeting-banner').classList.remove('hidden');
   document.body.classList.add('targeting-active');
@@ -36753,6 +36811,7 @@ let openChoice = null; // the choice in the popup: { run, kind, message, fallbac
 function withChoices(action, onTakeBack = null) {
   if (choiceRun) { action(); return; } // part of an action that is already running
   if (openChoice) return;
+  if (!ai.isActing) Object.assign(ai, { problem: '', resume: null }); // you did something, so the AI can go on
   runWithAnswers({ action, onTakeBack, answers: [], randoms: [] });
 }
 
@@ -36770,7 +36829,7 @@ function runWithAnswers(run) {
   }
   if (openChoice) {
     renderGame({ settle: false }); // the action may have drawn the board already
-    showChoice();
+    if (!isAiChoosing()) showChoice();
     return;
   }
   run.effects.forEach(effect => effect());
@@ -36849,7 +36908,7 @@ function showChoice() {
   input.value = fallback;
   input.classList.toggle('hidden', kind !== 'text');
   document.getElementById('choice-cancel').classList.toggle('hidden', kind === 'notice');
-  document.getElementById('choice-advisor').classList.toggle('hidden', !isHeroOnDredge());
+  document.getElementById('choice-advisor').classList.toggle('hidden', !isHeroOnDredge() || isAiHidden());
   document.getElementById('choice-modal').classList.remove('hidden');
   if (kind === 'text') { input.focus(); input.select(); }
   else document.getElementById('choice-ok').focus();
@@ -36858,14 +36917,15 @@ function showChoice() {
 function closeChoice() {
   const { run } = openChoice;
   openChoice = null;
-  document.getElementById('choice-modal').classList.add('hidden');
+  hideChoice();
   return run;
 }
 
-function answerChoice(isOk) {
+const hideChoice = () => document.getElementById('choice-modal').classList.add('hidden');
+
+function answerChoice(isOk, typed = document.getElementById('choice-input').value) {
   if (!openChoice) return;
   const { kind, message, decider } = openChoice;
-  const typed = document.getElementById('choice-input').value;
   const run = closeChoice();
   run.answers.push({ message, decider, kind, value: kind === 'text' ? (isOk ? typed : null) : isOk });
   runWithAnswers(run);
@@ -36906,6 +36966,7 @@ let activeMenu = null;
 
 function cardClick(event, cardId, player, zone) {
   event.stopPropagation();
+  if (isAiChoosing()) return;
   if (targetingMode) {
     const card = findCard(cardId, player, zone);
     if (card) {
@@ -38973,6 +39034,8 @@ function chooseTargets(label, steps, player, cb, onCancel) {
     }, true, {
       accept: step.rule ? ref => (refs.some(r => r.cardId !== null && r.cardId === ref.cardId) ? 'already chosen' : TARGET_RULES[step.rule](ref, player) || flagbearerProblem(step, ref, refs, player)) : null,
       onCancel,
+      chooser: player,
+      hasFreeTarget: !step.rule,
       keepAnnotation: refs.length > 0,
     });
   };
@@ -39185,8 +39248,8 @@ function scheduleGameEnd() {
     const why = losers.map(p => state[p + 'Life'] <= 0
       ? `${playerLabel(p)} is at ${state[p + 'Life']} life.` : `${playerLabel(p)} drew from an empty library.`).join(' ');
     const winner = losers.length === 2 ? null : opponentOf(losers[0]);
-    finishGame(winner, makeEndLine(winner && losers[0]),
-      `${why} ${winner ? `${playerLabel(winner)} wins.` : 'The game is a draw.'}`);
+    withChoices(() => finishGame(winner, makeEndLine(winner && losers[0]),
+      `${why} ${winner ? `${playerLabel(winner)} wins.` : 'The game is a draw.'}`));
   }, 50);
 }
 
@@ -41138,7 +41201,7 @@ function startNextTriggerTargets() {
   if (openChoice || targetingMode || triggerTargetQueue.length === 0) return;
   const item = state.stack.find(s => s.id === triggerTargetQueue[0]);
   triggerTargetQueue.shift();
-  if (item && item.awaitingTargets) chooseStackTargets(item);
+  if (item && item.awaitingTargets) withChoices(() => chooseStackTargets(item));
   else startNextTriggerTargets();
 }
 
@@ -41146,6 +41209,7 @@ function startNextTriggerTargets() {
 // goes on the stack this belongs to the action that caused it, so undo takes back both.
 // If the picker is cancelled, the button on the stack item asks again, as its own undo step.
 function chooseStackTargets(item, ownUndoStep = false) {
+  if (choiceRun) choiceRun.decider = item.player;
   const steps = getTriggerSteps(item).filter(step => step.onStack);
   chooseTriggerPicks(steps, picks => {
     if (state.stack.includes(item)) {
@@ -41162,6 +41226,7 @@ function chooseStackTargets(item, ownUndoStep = false) {
 function resolveTrigger(id) {
   const item = state.stack.find(s => s.id === id);
   if (!item) return;
+  if (choiceRun) choiceRun.decider = item.player;
   if (item.awaitingTargets) { chooseStackTargets(item, true); return; }
   const steps = getTriggerSteps(item);
   // Targets chosen earlier that are still legal
@@ -42950,6 +43015,7 @@ function chooseCleanupDiscards(picked = []) {
     + (names.length ? ` (discarding ${names.join(', ')})` : ''),
   (name, ref) => chooseCleanupDiscards([...picked, ref.cardId]), false, {
     handOf: player,
+    chooser: player,
     accept: ref => ref.player !== player || ref.zone !== 'hand' ? `pick a card in ${playerLabel(player)}'s hand`
       : picked.includes(ref.cardId) ? 'already chosen' : null,
   });
@@ -42965,6 +43031,7 @@ function finishCleanup(player, picked) {
 }
 
 function nextPhase() {
+  if (waitForAi(nextPhase)) return;
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
   const illegalBlocks = checkBlockCounts();
   if (!illegalBlocks) return;
@@ -42974,6 +43041,7 @@ function nextPhase() {
 }
 
 function nextTurn() {
+  if (waitForAi(nextTurn)) return;
   if (getCleanupDiscardCount() > 0) { chooseCleanupDiscards(); return; }
   const illegalBlocks = checkBlockCounts();
   if (!illegalBlocks) return;
@@ -42986,9 +43054,10 @@ function nextTurn() {
   do {
     advancePhase(false);
     checkStateBasedActions();
-  } while (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() === 0
+  } while (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() === 0 && !needsAiEndStep()
     && (state.phaseIndex !== 0 || (state.turn === startTurn && state.activePlayer === startPlayer)));
   renderGame();
+  if (state.stack.length === 0 && getLosers().length === 0 && waitForAi(nextTurn)) return;
   if (state.stack.length === 0 && getLosers().length === 0 && getCleanupDiscardCount() > 0) chooseCleanupDiscards();
 }
 
@@ -43013,8 +43082,8 @@ document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') { cancelTargeting(); return; }
   if (key === 'r') { e.preventDefault(); repeatLastAction(); return; }
   if (state.stack.length > 0) return;
-  if (key === 'p') { e.preventDefault(); withChoices(nextPhase); }
-  if (key === 't') { e.preventDefault(); withChoices(nextTurn); }
+  if (key === 'p' && !document.getElementById('btn-next-phase').disabled) { e.preventDefault(); withChoices(nextPhase); }
+  if (key === 't' && !document.getElementById('btn-next-turn').disabled) { e.preventDefault(); withChoices(nextTurn); }
 });
 
 // Remember combat damage on a creature until end of turn, like damage from spells
@@ -44843,6 +44912,7 @@ function undoAction() {
   const undone = state.log;
   Object.assign(state, snapshots.pop());
   markRewind(undone);
+  if (isAiPlaying()) Object.assign(ai, { problem: 'You took back a step. Go on, or let the opponent play from here.', plan: [], target: null, resume: null, feed: [] });
   renderGame({ settle: false });
 }
 
@@ -44876,7 +44946,7 @@ function repeatLastAction() {
 //  END GAME / EXPORT
 // ============================================================
 function endGame() {
-  const result = prompt('Game result?\n1 = Hero wins (Opp concedes)\n2 = Hero loses (Hero concedes)\n3 = Custom');
+  const result = askText('Game result?\n1 = Hero wins (Opp concedes)\n2 = Hero loses (Hero concedes)\n3 = Custom');
   if (!result) return;
 
   let winner = null;
@@ -44888,10 +44958,10 @@ function endGame() {
     endLine = makeEndLine('hero');
     winner = 'opp';
   } else {
-    const custom = prompt('Enter End line:');
+    const custom = askText('Enter End line:');
     if (custom) endLine = custom;
     if (state.match.format === 'bo3') {
-      const who = prompt('Who won this game, for the match score?\n1 = Hero\n2 = Opponent\n3 = Nobody (draw)');
+      const who = askText('Who won this game, for the match score?\n1 = Hero\n2 = Opponent\n3 = Nobody (draw)');
       winner = { 1: 'hero', 2: 'opp' }[who] || null;
     }
   }
@@ -44944,15 +45014,15 @@ function finishGame(winner, endLine, reason = '') {
   if (rated.bad.length) autoGrades.push(...rated.bad.map(n => `${n} - Bad`));
   const gradesDefault = autoGrades.join(', ');
 
-  const grades = prompt((reason ? `${reason}\n\n` : '') + 'Grades? (e.g., "Visara - Good, Keg - Very Good")\nLeave blank to skip.', gradesDefault);
+  const grades = askText((reason ? `${reason}\n\n` : '') + 'Grades? (e.g., "Visara - Good, Keg - Very Good")\nLeave blank to skip.', gradesDefault);
   if (grades) addLogLine(`Grades: ${grades}`);
 
   // Pre-fill Problems
   const problemsDefault = rated.problem.join(', ');
-  const problems = prompt('Problems? (e.g., "Meddling Mage, Counterspell")\nLeave blank to skip.', problemsDefault);
+  const problems = askText('Problems? (e.g., "Meddling Mage, Counterspell")\nLeave blank to skip.', problemsDefault);
   if (problems) addLogLine(`Problems: ${problems}`);
 
-  const notes = prompt('Notes? Leave blank to skip.');
+  const notes = askText('Notes? Leave blank to skip.');
   if (notes) addLogLine(`Notes: ${notes}`);
 
   addLogLine('==================');
@@ -44975,8 +45045,8 @@ function exportLog() {
   // If the current game was already ended (pushed to sessionLog), don't duplicate it
   const currentGameEnded = state.log.some(l => l.startsWith('====='));
   const allLines = sessionLog.length > 0
-    ? (currentGameEnded ? sessionLog : [...sessionLog, ...state.log])
-    : state.log;
+    ? (currentGameEnded ? sessionLog : [...sessionLog, ...getVisibleLog()])
+    : getVisibleLog();
   const output = allLines.join('\n');
   document.getElementById('export-output').value = output;
   // Show game count in export header
@@ -44985,6 +45055,7 @@ function exportLog() {
   headerEl.textContent = totalGames > 1
     ? `Session Log Export (${totalGames} games)`
     : 'Session Log Export';
+  if (isAiHidden() && state.gameStarted && !currentGameEnded) headerEl.textContent += ' (the opponent\'s hidden cards are left out until this game ends)';
 
   // Between games the next one is already set up, so there is nothing to replay
   exportReturnScreen = currentScreen;
@@ -45046,8 +45117,10 @@ function resetGameState() {
   madnessQueue = [];
   triggerTargetQueue = [];
   lastRepeatFn = null;
+  Object.assign(ai, { problem: '', talk: '', plan: [], target: null, resume: null, feed: [], stops: null, waits: [], tried: '' });
 
   Object.assign(state, {
+    aiShown: false, aiAttacked: null, aiBlocked: null, aiEndPassed: null,
     gameNumber: state.gameNumber + 1,
     heroLibrary: [], oppLibrary: [],
     heroHand: [], oppHand: [],
@@ -45461,7 +45534,7 @@ function closeShareModal() {
 }
 
 async function renderShareView() {
-  const hiddenPlayer = document.querySelector('input[name="share-hidden"]:checked').value;
+  const hiddenPlayer = isAiHidden() ? 'opp' : document.querySelector('input[name="share-hidden"]:checked').value;
   const view = buildShareView(opponentOf(hiddenPlayer), document.getElementById('share-deck-name').checked);
   // Until the new picture is ready there is nothing to copy or send
   shareView = view;
@@ -45794,8 +45867,8 @@ function getKnownLibraryCards() {
 
 // One action of the log with hidden cards taken out, for either player: cards drawn or put into
 // hand unseen, and anything that tells the order of a library. Cards that were revealed stay, and so do
-// cards that the opponent put on the top or bottom of their own library.
-function hideInAction(actions, at, player) {
+// cards that the viewer put on the top or bottom of their own library.
+function hideInAction(actions, at, player, viewer = 'opp') {
   const ending = actions[at].match(ACTION_ENDING)[0];
   const action = actions[at].slice(0, actions[at].length - ending.length);
   const count = list => splitCardNames(list).length;
@@ -45804,13 +45877,13 @@ function hideInAction(actions, at, player) {
   const shown =
     (m = action.match(/^(Monarch |.+: )?draw .+?( \([^()]*\))?$/)) ? `${m[1] || ''}draw a card${m[2] || ''}`
     : (m = action.match(/^((?:Hero|Opp) draws \d+) \(/)) ? m[1]
-    : player === 'opp' && LIBRARY_PLACEMENT.test(action) ? action
+    : player === viewer && LIBRARY_PLACEMENT.test(action) ? action
     : (m = action.match(/^((?:scry|surveil|look at top) \d+) \((?:(.+) on top)?(?:; )?(?:(.+) to bottom)?\)$/))
       ? `${m[1]} (${[m[2] && `${cards(count(m[2]))} on top`, m[3] && `${cards(count(m[3]))} to bottom`].filter(Boolean).join('; ')})`
     : /^rest to bottom \(/.test(action) ? 'rest to bottom'
     : (m = action.match(/ to (top|bottom) of library$/)) ? `a card to ${m[1]} of library`
     : isHiddenCardToHand(actions, at) ? (/ to hand$/.test(action) ? 'a card to hand' : 'a card')
-    : player === 'hero' && /^Morph \(/.test(action) ? 'Morph'
+    : player !== viewer && /^Morph \(/.test(action) ? 'Morph'
     : action;
   return shown + ending;
 }
@@ -45995,7 +46068,7 @@ function renderAdvisorButton() {
   const button = document.getElementById('btn-advisor');
   const isHeroPlay = isHeroPlayUnasked();
   const isUnasked = isHeroPlay || isOppTurnUnasked();
-  button.classList.toggle('hidden', !isHeroOnDredge());
+  button.classList.toggle('hidden', !isHeroOnDredge() || isAiHidden()); // the copied text holds its hand
   button.classList.toggle('ask-again', isUnasked);
   button.textContent = isHeroPlay ? 'Hero acted. What would they do?' : isUnasked ? 'Their turn. What would they do?' : 'What would they do?';
 }
@@ -46490,7 +46563,7 @@ async function openSavedTurn(id, isReplay) {
   if (state.gameStarted && currentScreen === 'game') await saveTurn(true);
   resetGameState();
   beforeLastResult = null;
-  Object.assign(state, opened);
+  Object.assign(state, { vsAi: false }, opened);
   state.gameId = null; // playing on from here is saved as a new game, next to the original
   if (isReplay && !isGameOver()) logEvent(`[rewind to T${getTurnNumber()}-${state.activePlayer === 'hero' ? 'H' : 'O'}]`);
   if (sessionLog.length === 0) sessionLog = saved.sessionLog;
@@ -46513,7 +46586,7 @@ function loadSavedGame() {
       try {
         const loaded = JSON.parse(ev.target.result);
         const notice = await fixSavedDeckNames(loaded);
-        Object.assign(state, { drewFromEmpty: { hero: false, opp: false }, tappedMana: { hero: [], opp: [] }, payment: null }, loaded);
+        Object.assign(state, { drewFromEmpty: { hero: false, opp: false }, tappedMana: { hero: [], opp: [] }, payment: null, vsAi: false }, loaded);
         state.gameId = null;
         saveTurn();
         showScreen('game');
@@ -46723,6 +46796,7 @@ async function loadResumedState() {
   if (resumeReconstructedState !== rs) return; // another turn or log was picked meanwhile
 
   resetGameState(); // nothing from a game played before this may stay
+  state.vsAi = false; // the log doesn't say who played the opponent
   let nextId = 1;
   const mc = (name) => ({ id: nextId++, name, tapped: false, morphed: false, counters: {}, subzone: 'other', revealed: false, attachedTo: null, castableFrom: null });
 
@@ -47966,6 +48040,738 @@ function viewCard(name) {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.getElementById('card-viewer-overlay').classList.add('hidden');
 });
+
+// ============================================================
+//  PLAY VS AI
+// ============================================================
+// Claude plays the opponent: its hidden cards stay hidden from Hero, and it takes its own turns and blocks.
+// The app works out what is legal and Claude only picks from that list, so it can't cheat or misread a cost.
+// Only inside claude.ai, where a page can ask Claude; elsewhere the setup screen doesn't offer it.
+//
+// Every game action ends in renderGame, which calls scheduleAi. runAi then does whatever is the AI's to do
+// (see getAiTask) until it is Hero's move. Nothing about its hand may be shown while isAiHidden().
+
+// Mana costs of the cards the AI can play. A deck is supported when all of its cards are here or are basic lands.
+// For a new deck: add its costs, and check that its spells list their steps in TARGETED_SPELLS.
+const AI_COSTS = {
+  'Faithless Looting': '{R}', 'Fiery Temper': '{1}{R}{R}', 'Fireblast': '{4}{R}{R}', 'Grab the Prize': '{1}{R}',
+  'Guttersnipe': '{2}{R}', 'Highway Robbery': '{1}{R}', 'Lava Dart': '{R}', 'Lightning Bolt': '{R}',
+  'Melded Moxite': '{1}{R}', 'Sneaky Snacker': '{U}{B}', 'Voldaren Epicure': '{R}',
+};
+const AI_FLASHBACK_COSTS = { 'Faithless Looting': '{2}{R}', 'Lava Dart': '' }; // '' = no mana, see FLASHBACK_SAC_COST
+const AI_MADNESS_COSTS = { 'Fiery Temper': '{R}' };
+const AI_STEP_DELAY = 500; // ms between two things the AI does, so that you can follow them
+const AUTO_PASS_DELAY = 1500; // ms that the opponent's spells and attacks stay up before auto pass lets them through
+const AI_FIRST_WAIT = 6000; // ms to pause for a response before the first real answer has been timed
+
+let askClaude = null; // the claude.ai function that asks Claude, or null outside claude.ai
+// What isn't part of the game. problem: why it stopped. plan: labels of the moves still to make.
+const ai = { isBusy: false, isActing: false, timer: null, problem: '', talk: '', plan: [], planHand: [], planHeroPlays: 0, target: null,
+  // resume: the Next Phase or Next Turn that Hero pressed, held until the AI has said what it does first.
+  // feed: what it did or passed on, newest first. stops: see AI_STOPS, null until it has chosen. waits: how long its answers to Hero's plays took.
+  resume: null, feed: [], stops: null, waits: [], autoPass: false, tried: '' };
+try { ai.autoPass = localStorage.getItem('mtg_auto_pass') === 'on'; } catch (e) { /* storage is blocked */ }
+
+const isAiGame = () => !!state.vsAi && !!askClaude;
+const isAiHidden = () => !!state.vsAi && !state.aiShown && !isGameOver();
+const isAiPlaying = () => isAiGame() && !state.aiShown && !isGameOver();
+// Is the open popup or target picker the AI's to answer?
+const isAiChoosing = () => isAiPlaying() && (openChoice ? openChoice.decider === 'opp' : targetingMode?.chooser === 'opp');
+
+// ---- Setup ----
+
+async function initAi() {
+  if (!window.claude?.use) return;
+  askClaude = await window.claude.use('sample').catch(() => null);
+  document.getElementById('opp-player-options').classList.toggle('hidden', !askClaude);
+  updateAiOption();
+  if (state.gameStarted) renderGame({ settle: false });
+}
+
+const isAiCard = name => !!lookupCard(AI_COSTS, name) || !!lookupCard(BASIC_LAND_MANA, name);
+const isAiDeck = deck => deck.length > 0 && deck.every(c => isAiCard(c.name));
+
+function updateAiOption() {
+  const option = document.querySelector('input[name="opp-player"][value="ai"]');
+  const isSupported = isAiDeck(state.oppDeckList);
+  option.disabled = !isSupported;
+  if (!isSupported) document.querySelector('input[name="opp-player"][value="self"]').checked = true;
+  document.getElementById('opp-player-hint').textContent = !state.oppDeckList.length ? 'The AI can play Mono Red Madness so far. Load that deck to choose it.'
+    : !isSupported ? 'The AI can\'t play this deck yet, only Mono Red Madness.'
+    : option.checked ? 'Its hand stays hidden until the game ends. It plays its own turns, blocks, and can respond during yours. It doesn\'t sideboard. It uses your Claude plan\'s limits.'
+    : 'Choose Claude to hide the opponent\'s hand and have it play its own turns.';
+}
+
+// Mulligans follow a rule of thumb: 2 to 5 lands is a keep, and it stops at five cards
+function takeAiMulligans() {
+  const isLand = c => getCardType(c.name) === 'Land';
+  const countLands = () => state.oppHand.filter(isLand).length;
+  while (state.oppMulls < 2 && (countLands() < 2 || countLands() > 5)) mulliganHand('opp');
+  const owed = getBottomCount('opp');
+  if (owed > 0) {
+    keepHand('opp');
+    const lands = state.oppHand.filter(isLand).slice(3);
+    const spells = state.oppHand.filter(c => !isLand(c)).sort((a, b) => parseManaCost(AI_COSTS[b.name]).length - parseManaCost(AI_COSTS[a.name]).length);
+    for (const card of [...lands, ...spells, ...state.oppHand].filter((c, i, all) => all.indexOf(c) === i).slice(0, owed)) toggleBottomPick('opp', card.id);
+  }
+  keepHand('opp');
+}
+
+// ---- Mana ----
+
+// '{1}{R}' -> ['R', 'any'], the hardest to pay first
+function parseManaCost(cost) {
+  const pips = [];
+  for (const [, symbol] of (cost || '').matchAll(/\{([^}]+)\}/g)) {
+    if (/^\d+$/.test(symbol)) pips.push(...Array(Number(symbol)).fill('any'));
+    else pips.unshift(symbol);
+  }
+  return pips;
+}
+
+// The lands to tap for a cost, or null if the AI can't pay it
+function findPayment(cost) {
+  const lands = getBattlefield('opp').filter(c => !c.tapped && lookupCard(BASIC_LAND_MANA, c.name));
+  const chosen = [];
+  for (const pip of parseManaCost(cost)) {
+    const at = lands.findIndex(c => pip === 'any' || lookupCard(BASIC_LAND_MANA, c.name) === pip);
+    if (at === -1) return null;
+    chosen.push(...lands.splice(at, 1));
+  }
+  return chosen;
+}
+const canAiPay = cost => findPayment(cost) !== null;
+
+// Call right before the cast, so that logPayment writes these lands on it
+function payAsAi(cost) {
+  for (const land of findPayment(cost) || []) {
+    land.tapped = true;
+    noteMana(land, 'opp', false);
+  }
+}
+
+// ---- Legal moves ----
+
+const isAiMainPhase = () => isSorceryTiming('opp');
+
+// Everything that can be clicked as a target now
+function getAllTargetRefs() {
+  return ['hero', 'opp'].flatMap(p => [makeTargetRef(p), ...getBattlefield(p).map(c => makeTargetRef(p, c, 'battlefield'))]);
+}
+
+function describeAiTarget(ref) {
+  if (ref.cardId === null) return ref.player === 'hero' ? 'Hero' : 'yourself';
+  const card = getTargetCard(ref);
+  const isAmbiguous = getBattlefield(ref.player).filter(c => c.name === card.name).length > 1;
+  return `${ref.player === 'hero' ? "Hero's" : 'your'} ${ref.name}${isAmbiguous ? ` [${describePermanent(card)}]` : ''}`;
+}
+
+// One move per target. Each spell so far does damage, so the AI's own side is left out.
+function addTargets(move, card) {
+  const steps = lookupCard(TARGETED_SPELLS, card.name)?.steps || [];
+  if (steps.length !== 1 || !steps[0].rule) return [move];
+  return getAllTargetRefs().filter(ref => ref.player === 'hero' && !TARGET_RULES[steps[0].rule](ref, 'opp'))
+    .map(target => ({ ...move, label: `${move.label} targeting ${describeAiTarget(target)}`, target }));
+}
+
+const castMove = (label, cost, cast) => ({ label, cost, run: () => { saveSnapshot(); payAsAi(cost); cast(); } });
+
+function getAiHandMoves(card) {
+  const { name } = card;
+  if (getCardType(name) === 'Land') {
+    return state.oppLandsThisTurn > 0 ? [] : [{ label: `Play ${name}`, run: () => playCard(card, 'opp', 'land') }];
+  }
+  const moves = [];
+  const cost = lookupCard(AI_COSTS, name);
+  if (!cost) return moves;
+  const rummage = getRummageEffect(name);
+  const canDiscard = rummage?.type !== 'spell_rummage' || getZone('opp', 'hand').length > rummage.discardCount;
+  if (canDiscard && canAiPay(cost)) moves.push(...addTargets(castMove(`Cast ${name}`, cost, () => castToStack(card, 'opp')), card));
+  const alt = lookupCard(ALT_CASTS, name);
+  if (alt?.free && (!alt.canPay || alt.canPay('opp', card))) {
+    moves.push(...addTargets(castMove(`Cast ${name} (${alt.mode}, no mana)`, '', () => castWithMode(card, 'opp', alt)), card));
+  }
+  const plotCost = lookupCard(PLOT_COSTS, name);
+  if (plotCost && canAiPay(plotCost)) moves.push(castMove(`Plot ${name}`, plotCost, () => plotCard(card, 'opp')));
+  return moves;
+}
+
+function getAiGraveyardMoves(card) {
+  const cost = lookupCard(AI_FLASHBACK_COSTS, card.name);
+  if (cost === undefined || cost === null || !canAiPay(cost)) return [];
+  const sacrifice = FLASHBACK_SAC_COST[card.name];
+  if (sacrifice && getBattlefield('opp').filter(sacrifice.filter).length < sacrifice.count) return [];
+  const how = sacrifice ? `sacrificing a ${sacrifice.what}` : cost;
+  return addTargets(castMove(`Flashback ${card.name} (${how})`, cost, () => flashbackCast(card, 'opp')), card);
+}
+
+function getAiAbilityMoves(card) {
+  return getListedAbilities(card, 'battlefield').filter(ability => !abilityUnavailable(card, 'opp', ability))
+    .map(ability => castMove(`Activate ${card.name} (${ability.label})`, ability.label.match(/^(?:\{[^}]+\})*/)[0], () => activateListedAbility(card, 'opp', ability)))
+    .filter(move => canAiPay(move.cost));
+}
+
+const passTo = label => ({ label, isPass: true, run: () => nextPhase() });
+
+function getAiTurnMoves() {
+  if (state.phase === 'co') {
+    return [...getAttackAllCreatures().filter(c => !hasPrintedKeyword(c, 'defender')).map(card => ({ label: `Attack with ${card.name}`, run: () => attackWithCreature(card, 'opp') })),
+      { label: 'Finish attacking', isPass: true, note: state.attackers.length ? '' : 'No attacks', run: () => {
+        if (state.attackers.length) { state.aiAttacked = turnIndex(); renderGame(); } else nextPhase();
+      } }];
+  }
+  if (!isAiMainPhase()) return [];
+  const moves = [
+    ...getZone('opp', 'hand').flatMap(getAiHandMoves),
+    ...getZone('opp', 'graveyard').flatMap(getAiGraveyardMoves),
+    ...getZone('opp', 'exile').filter(c => c.castableFrom === 'exile' && c.plottedOn !== undefined && c.plottedOn !== turnIndex())
+      .flatMap(card => addTargets(castMove(`Cast ${card.name} (plotted, no mana)`, '', () => castFromExile(card, 'opp')), card)),
+    ...getBattlefield('opp').flatMap(getAiAbilityMoves),
+  ];
+  if (state.phase === 'm1' && getAttackAllCreatures().length) moves.push(passTo('Go to combat'));
+  // From main phase 1 this also skips combat, where nothing is declared
+  const couldAttack = state.phase === 'm1' && getAttackAllCreatures().length > 0;
+  moves.push({ label: 'End turn', isPass: true, note: couldAttack ? 'No attacks' : '', run: () => { do nextPhase(); while (state.phase !== 'et' && state.activePlayer === 'opp' && !state.stack.length); } });
+  return withoutRepeats(moves);
+}
+
+// Identical moves, such as two copies of a card in hand, are listed once
+const withoutRepeats = moves => moves.filter((move, i) => moves.findIndex(m => m.label === move.label) === i);
+
+// Keywords printed on a card, from its rules text. Without the text (offline) there are none.
+function hasPrintedKeyword(card, keyword) {
+  if (card.morphed) return false;
+  if (getGrantedKeywords(card).some(k => k.toLowerCase() === keyword)) return true;
+  const rules = (RULES_CACHE[card.name] || '').split(': ').slice(1).join(': ').toLowerCase();
+  return rules.split(' | ').some(line => /^[a-z ,]+(\(.*\))?$/.test(line) && line.replace(/\(.*\)/, '').split(',').some(k => k.trim() === keyword));
+}
+
+function canAiBlock(blocker, attacker) {
+  if (blocker.tapped || !isCreatureCard(blocker)) return false;
+  const rules = card => card.morphed ? '' : RULES_CACHE[card.name] || '';
+  if (/this creature can't block|~ can't block/i.test(rules(blocker))) return false;
+  if (/(this creature|~) can't be blocked(\.| \|)/i.test(rules(attacker))) return false;
+  return !hasPrintedKeyword(attacker, 'flying') || hasPrintedKeyword(blocker, 'flying') || hasPrintedKeyword(blocker, 'reach');
+}
+
+function getAiBlockMoves() {
+  const attackers = state.attackers.map(a => findBattlefieldCard(a.cardId)).filter(Boolean);
+  const free = getBattlefield('opp').filter(c => !state.blockerAssignments.some(b => b.blockerCardId === c.id));
+  const nameOf = card => describeAiTarget(makeTargetRef(getBattlefield('hero').includes(card) ? 'hero' : 'opp', card, 'battlefield'));
+  const moves = attackers.flatMap(attacker => free.filter(c => canAiBlock(c, attacker)).map(blocker => ({
+    label: `Block ${nameOf(attacker)} with ${nameOf(blocker)}`,
+    run: () => blockWithCreature(blocker, 'opp', attacker.id, attacker.morphed ? 'Morph' : attacker.name),
+  })));
+  if (isAiStop('attacks')) moves.push(...getAiInstantMoves());
+  const { resume } = ai;
+  const isBlocking = state.blockerAssignments.length > 0;
+  return [...withoutRepeats(moves), {
+    label: 'Finish blocking', isPass: true,
+    note: isBlocking ? 'Blocks declared' : attackers.some(a => getBattlefield('opp').some(c => canAiBlock(c, a))) ? 'No blocks' : 'No blocks: nothing can block',
+    run: () => {
+      state.aiBlocked = getAttackKey();
+      if (isBlocking || !resume) renderGame(); // you may want to respond to its blocks
+      else resume();
+    },
+  }];
+}
+
+const getAttackKey = () => [turnIndex(), ...state.attackers.map(a => a.cardId)].join(' ');
+
+// Hero is about to deal combat damage, and the AI hasn't said what it blocks
+const needsAiBlocks = () => isAiPlaying() && state.activePlayer === 'hero' && isDamagePending() && !state.stack.length && state.aiBlocked !== getAttackKey();
+// Hero is about to end the turn, and the AI hasn't passed in the end step
+const needsAiEndStep = () => isAiPlaying() && state.activePlayer === 'hero' && state.phase === 'et' && !state.stack.length && state.aiEndPassed !== turnIndex();
+
+// Next Phase and Next Turn first give the AI its chance to act. When it passes, the button's work goes on by itself.
+function waitForAi(resume) {
+  if (!ai.isActing && isAiPlaying() && state.activePlayer === 'hero' && getAiTask()) return true; // still deciding
+  if (!needsAiBlocks() && !needsAiEndStep()) return false;
+  ai.resume = resume;
+  scheduleAi();
+  return true;
+}
+
+// ---- Responses ----
+
+// What the AI can ask to be stopped for on Hero's turn. It chooses during its own turn, before it knows what
+// Hero does, so passing on the rest needs no request and no waiting. It can also name cards.
+const AI_STOPS = ['creature spells', 'other spells', 'abilities', 'triggers', 'attacks', 'end step'];
+const isAiStop = (kind, name = '') => {
+  const stops = (ai.stops || AI_STOPS).map(toMoveKey);
+  return stops.includes(kind) || (!!name && stops.some(stop => stop.length > 3 && !AI_STOPS.includes(stop) && toMoveKey(name).includes(stop)));
+};
+
+function getStackItemKind(item) {
+  if (item.isCard) return getCardType(item.cardObj.name) === 'Creature' || item.cardObj.morphed ? 'creature spells' : 'other spells';
+  return item.ability || item.effect === 'unearth' ? 'abilities' : 'triggers';
+}
+
+// What the AI may respond to now: { kind, name, pass } or null. Responding leaves it open, so it is asked again afterwards.
+function getAiWindow() {
+  const item = state.stack[state.stack.length - 1];
+  if (item) {
+    if (item.player !== 'hero' || item.aiPassed || item.awaitingTargets) return null;
+    return { kind: getStackItemKind(item), name: item.name, pass: () => { item.aiPassed = true; renderGame(); } };
+  }
+  if (!ai.resume || !needsAiEndStep()) return null;
+  const { resume } = ai;
+  return { kind: 'end step', name: '', pass: () => { state.aiEndPassed = turnIndex(); resume(); } };
+}
+
+const isAiInstant = card => getCardType(card.name) === 'Instant';
+const getAiInstantMoves = () => withoutRepeats([
+  ...getZone('opp', 'hand').filter(isAiInstant).flatMap(getAiHandMoves),
+  ...getZone('opp', 'graveyard').filter(isAiInstant).flatMap(getAiGraveyardMoves),
+  ...getBattlefield('opp').flatMap(getAiAbilityMoves),
+]);
+
+// Could it respond as far as Hero can see? Two lands are enough for Fireblast, even when tapped.
+const looksAbleToRespond = () => {
+  const lands = getBattlefield('opp').filter(c => lookupCard(BASIC_LAND_MANA, c.name));
+  return (getZone('opp', 'hand').length > 0 && (lands.length > 1 || lands.some(c => !c.tapped)))
+    || getZone('opp', 'graveyard').filter(isAiInstant).flatMap(getAiGraveyardMoves).length > 0
+    || getBattlefield('opp').flatMap(getAiAbilityMoves).length > 0;
+};
+
+async function decideAiResponse(window) {
+  const what = window.name ? ` to ${window.name}` : ' at the end of your turn';
+  const pass = note => () => makeAiMove({ isPass: true, note: `No response${what}${note}`, run: window.pass });
+  if (!looksAbleToRespond()) return pass(': it can\'t respond');
+  if (!isAiStop(window.kind, window.name)) return pass('');
+  const moves = getAiInstantMoves();
+  // Passing at once would tell Hero that it holds nothing, so it takes as long as a real answer did
+  if (!moves.length) return await pauseLikeAnswer() ? pass('') : null;
+  const started = Date.now();
+  const reply = await askAi(describeAiResponse(window, moves));
+  if (!reply) return null;
+  ai.waits = [...ai.waits, Date.now() - started].slice(-5);
+  const choice = toMoveKey(String([].concat(reply.plan)[0] ?? ''));
+  if (choice === 'no response') return pass('');
+  const move = moves.find(m => toMoveKey(m.label) === choice);
+  if (!move) throw { code: 'illegal' };
+  return () => makeAiMove({ ...move, note: `${move.label}, in response${what}` });
+}
+
+// Returns false if the game changed meanwhile
+async function pauseLikeAnswer() {
+  const position = getAiPosition();
+  const wait = ai.waits.length ? ai.waits[Math.floor(Math.random() * ai.waits.length)] : AI_FIRST_WAIT;
+  await new Promise(resolve => setTimeout(resolve, wait));
+  return getAiPosition() === position;
+}
+
+// ---- Auto pass ----
+
+function toggleAutoPass() {
+  ai.autoPass = !ai.autoPass;
+  ai.tried = '';
+  try { localStorage.setItem('mtg_auto_pass', ai.autoPass ? 'on' : 'off'); } catch (e) { /* storage is blocked */ }
+  scheduleAi();
+}
+
+// What Hero would click to pass priority: { run, delay }, or null when Hero has something to decide.
+function getAutoPass() {
+  if (!ai.autoPass || !isAiPlaying() || !state.gameStarted || currentScreen !== 'game' || ai.problem || getLosers().length) return null;
+  if (openChoice || targetingMode || madnessQueue.length || triggerTargetQueue.length) return null;
+  const key = [turnIndex(), state.phase, state.combatDamageDealt, state.stack.map(i => i.id), state.log.length, state.log[state.log.length - 1]].join('|');
+  if (ai.tried === key) return null; // it was cancelled, or needs a click of yours
+  const once = (run, delay = AI_STEP_DELAY) => ({ delay, run: () => { ai.tried = key; withChoices(run); } });
+  const item = state.stack[state.stack.length - 1];
+  if (item) {
+    if (item.awaitingTargets && item.player === 'hero') return null;
+    const zone = item.isCard && getDefaultResolveZone(item);
+    if (item.isCard && !zone) return null;
+    return once(() => item.isCard ? resolveCard(item.id, zone) : resolveTrigger(item.id), item.player === 'opp' ? AUTO_PASS_DELAY : AI_STEP_DELAY);
+  }
+  if (state.activePlayer === 'hero') return ['uk', 'dr'].includes(state.phase) ? once(nextPhase) : null;
+  if (state.phase === 'et') return once(nextPhase, AUTO_PASS_DELAY);
+  if (state.phase !== 'co' || !isDamagePending() || state.blockerAssignments.length) return null;
+  const attackers = state.attackers.map(a => findBattlefieldCard(a.cardId)).filter(Boolean);
+  const canBlock = getBattlefield('hero').some(c => attackers.some(a => canAiBlock(c, a)));
+  return canBlock ? null : once(nextPhase, AUTO_PASS_DELAY);
+}
+
+const isMenuOpen = () => !!document.querySelector('#action-menu:not(.hidden), .modal-overlay:not(.hidden), .resume-style-modal.open, .resume-style-modal.active');
+
+// ---- What to do next ----
+
+// { kind, moves } or null when it is Hero's move. kind 'auto' needs no decision.
+function getAiTask() {
+  if (!isAiPlaying() || !state.gameStarted || currentScreen !== 'game' || ai.problem || getLosers().length) return null;
+  if (openChoice) return openChoice.decider === 'opp' ? { kind: 'choice' } : null;
+  if (targetingMode) return targetingMode.chooser === 'opp' ? { kind: 'target' } : null;
+  if (madnessQueue.length || triggerTargetQueue.length) return null;
+  const window = getAiWindow();
+  if (window) return { kind: 'respond', window };
+  if (state.stack.length) return null; // Hero resolves the stack, and may respond first
+  if (state.activePlayer === 'hero') return ai.resume && needsAiBlocks() ? { kind: 'moves', moves: getAiBlockMoves() } : null;
+  if (state.phase === 'et') return null; // Hero may still act before untapping
+  if (state.phase === 'uk' || state.phase === 'dr' || (state.phase === 'co' && state.combatDamageDealt)) return { kind: 'auto', run: () => nextPhase() };
+  if (state.phase === 'co' && state.aiAttacked === turnIndex() && state.attackers.length) return null; // Hero blocks
+  return { kind: 'moves', moves: getAiTurnMoves() };
+}
+
+function scheduleAi() {
+  renderAiBar();
+  if (!isAiGame() || ai.isBusy) return;
+  clearTimeout(ai.timer);
+  ai.timer = setTimeout(runAi, (!getAiTask() && getAutoPass()?.delay) || AI_STEP_DELAY);
+}
+
+async function runAi() {
+  if (ai.isBusy) return;
+  const task = getAiTask();
+  if (!task) {
+    const autoPass = getAutoPass();
+    if (autoPass && isMenuOpen()) ai.timer = setTimeout(runAi, AI_STEP_DELAY); // wait until you are done with it
+    else if (autoPass) {
+      ai.isActing = true; // so that a Next Phase you pressed still goes on afterwards
+      try { autoPass.run(); } finally { ai.isActing = false; }
+    }
+    renderAiBar();
+    return;
+  }
+  ai.isBusy = true;
+  renderAiBar();
+  try {
+    const act = await decideAsAi(task);
+    if (act) {
+      ai.isActing = true;
+      try { act(); } finally { ai.isActing = false; }
+    }
+  } catch (e) {
+    console.warn('AI opponent:', e);
+    ai.plan = [];
+    ai.problem = describeAiProblem(e);
+  } finally {
+    ai.isBusy = false;
+  }
+  scheduleAi();
+}
+
+function describeAiProblem(e) {
+  return {
+    not_granted: 'Claude wasn\'t allowed to play. Reload the page to be asked again.',
+    rate_limited: e.reason === 'usage_limit' ? 'Your Claude plan\'s limit is reached for now.' : 'Claude was asked too often. Wait a moment.',
+    session_expired: 'You are signed out of claude.ai. Sign in again.',
+    invalid_json: 'Claude\'s answer couldn\'t be read.',
+    illegal: 'Claude picked something that isn\'t a legal move.',
+  }[e.code] || 'Claude didn\'t answer.';
+}
+
+// Returns a function that carries out the decision, or null when the game changed while Claude was thinking
+async function decideAsAi(task) {
+  if (task.kind === 'auto') return task.run;
+  if (task.kind === 'choice') {
+    const known = answerWithoutAsking();
+    if (known !== null) return () => answerChoice(known);
+    const { kind, message } = openChoice;
+    const reply = await askAi(`The game waits for a choice of yours:\n${message}\n\n`
+      + (kind === 'text' ? 'Reply with {"answer": "<what you type, usually the number>", "say": "..."}.' : 'Reply with {"answer": true or false, "say": "..."}. true means yes or OK.'));
+    if (!reply) return null;
+    if (kind !== 'text') return () => answerChoice(reply.answer === true || /^(true|yes|ok)$/i.test(reply.answer));
+    if (reply.answer === undefined || reply.answer === null) throw { code: 'illegal' };
+    return () => answerChoice(true, String(reply.answer));
+  }
+  if (task.kind === 'target') return decideAiTarget();
+  if (task.kind === 'respond') return decideAiResponse(task.window);
+
+  const { moves } = task;
+  const passMove = moves[moves.length - 1];
+  if (moves.length === 1) {
+    // Only instants could have been held back here, so don't give away that there are none
+    const isSilent = state.activePlayer === 'hero' && !state.blockerAssignments.length && isAiStop('attacks') && looksAbleToRespond();
+    return isSilent && !await pauseLikeAnswer() ? null : () => makeAiMove(passMove);
+  }
+  let move = getPlannedMove(moves);
+  if (!move) {
+    const reply = await askAi(describeAiMoves(moves));
+    if (!reply) return null;
+    ai.plan = (Array.isArray(reply.plan) ? reply.plan : [reply.plan]).map(String);
+    ai.planHand = getZone('opp', 'hand').map(c => c.id);
+    ai.planHeroPlays = countHeroPlays();
+    move = getPlannedMove(moves);
+    if (!move) throw { code: 'illegal' };
+  }
+  return () => { ai.plan.shift(); makeAiMove(move); };
+}
+
+const countHeroPlays = () => state.log.join('\n').split(/\bhero: /i).length;
+const toMoveKey = label => label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// The next move of the plan, if it still holds: nothing was drawn, Hero did nothing, and the move is legal
+function getPlannedMove(moves) {
+  const isSameHand = getZone('opp', 'hand').every(c => ai.planHand.includes(c.id));
+  if (!isSameHand || ai.planHeroPlays !== countHeroPlays()) ai.plan = [];
+  while (ai.plan.length) {
+    const move = moves.find(m => toMoveKey(m.label) === toMoveKey(ai.plan[0]));
+    if (move) return move;
+    // Steps that turned out not to be needed, because there is nothing left to attack or block with
+    if (!/^(go to combat|finish attacking|finish blocking)$/i.test(ai.plan[0].trim())) break;
+    ai.plan.shift();
+  }
+  ai.plan = [];
+  return null;
+}
+
+function makeAiMove(move) {
+  ai.target = move.target || null;
+  if (move.isPass) ai.resume = null;
+  if (move.note) ai.feed = [move.note, ...ai.feed].slice(0, 4);
+  withChoices(move.run);
+  if (move.isPass) ai.target = null;
+}
+
+function answerWithoutAsking() {
+  const { kind, message } = openChoice;
+  if (kind === 'notice') return true;
+  const madness = message.match(/^(.+) has Madness — cast it\?$/);
+  if (madness && !canAiPay(lookupCard(AI_MADNESS_COSTS, madness[1]) || '{99}')) return false;
+  if (/can't be blocked by fewer than/.test(message)) return true;
+  return null;
+}
+
+async function decideAiTarget() {
+  const { label, accept, hasFreeTarget } = targetingMode;
+  const madness = label.match(/^Madness: (.+?) —/);
+  const cost = madness ? lookupCard(AI_MADNESS_COSTS, madness[1]) || '' : '';
+  if (madness && !canAiPay(cost)) return cancelTargeting;
+  const finish = ref => () => { payAsAi(cost); resolveTarget(ref ? ref.name : null, ref); };
+  // The move already named its target
+  if (ai.target) {
+    const ref = ai.target;
+    ai.target = null;
+    if (!accept || !accept(ref)) return finish(ref);
+  }
+  if (hasFreeTarget) return finish(null); // the picker of a spell without a target of its own
+  const refs = [...getAllTargetRefs(), ...['hero', 'opp'].flatMap(p => getZone(p, 'graveyard').map(c => makeTargetRef(p, c, 'graveyard'))),
+    ...getZone('opp', 'hand').map(c => makeTargetRef('opp', c, 'hand')), ...state.stack.map(makeStackRef)].filter(ref => !accept || !accept(ref));
+  if (refs.length === 0) return cancelTargeting;
+  if (refs.length === 1) return finish(refs[0]);
+  const names = refs.map((ref, i) => `${i + 1}. ${ref.cardId === null || ref.zone === 'battlefield' ? describeAiTarget(ref) : `${ref.name} (${ref.player === 'opp' ? 'your' : "Hero's"} ${ref.zone})`}`);
+  const reply = await askAi(`The game waits for a choice of yours:\n${label}\n${names.join('\n')}\n\nReply with {"answer": <the number>, "say": "..."}.`);
+  if (!reply) return null;
+  const ref = refs[parseInt(reply.answer, 10) - 1];
+  if (!ref) throw { code: 'illegal' };
+  return finish(ref);
+}
+
+// ---- Asking Claude ----
+
+function describeAiMoves(moves) {
+  const isBlocking = state.activePlayer === 'hero';
+  const list = `LEGAL MOVES NOW\n${moves.map(m => `- ${m.label}`).join('\n')}`;
+  const later = isBlocking ? 'Hero is attacking. Plan all of your blocks, then "Finish blocking". A spell or ability in the list can be used before you block.'
+    : `Plan the rest of your turn, in order, as far as you can foresee it. The app makes the moves one after another, and asks you again when you draw a card, after combat, when Hero does something, or when a planned move isn't legal.
+Later moves can use words that aren't in the list yet, in exactly the same form: "Attack with <card>" once per attacking creature, "Finish attacking" to declare the attack, "End turn". You can cast spells after combat too.
+On Hero's turn you can respond with instants and abilities, using the lands you leave untapped.
+
+STOPS
+"stops" lists what you want to be asked about on Hero's next turn. Everything else passes without a response from you, so don't leave out what you would answer. Use these words: ${AI_STOPS.map(stop => `"${stop}"`).join(', ')}, or a card name for the spells, abilities and triggers of that card. Hero notices when you stop, so choose stops that would make sense whatever you hold, but keep them few.`;
+  return `${list}\n\n${later}\n\nReply with {"plan": ["<move, copied exactly>", ...], ${isBlocking ? '' : '"stops": [...], '}"say": "..."}.`;
+}
+
+function describeAiResponse(window, moves) {
+  const when = window.name ? `${window.name} is on the stack, and Hero wants it to resolve. You can respond first.`
+    : 'Hero is about to end the turn. This is your last chance to act before you untap.';
+  return `${when}
+LEGAL MOVES NOW
+- No response
+${moves.map(m => `- ${m.label}`).join('\n')}
+
+Pick one. If you respond, you are asked again once that has resolved.
+
+Reply with {"plan": ["<move, copied exactly>"], "say": "..."}.`;
+}
+
+const getAiInstructions = level => `You are my opponent in a game of Pauper Magic: The Gathering. I play Hero, you play the Opponent. An app runs the game and carries out your decision.
+
+WHO YOU ARE
+${level.character || 'You are an arch villain who never loses, and who enjoys it.'}
+
+WHAT YOU KNOW
+${level.knows || 'You know everything: both hands, both decks and the order of both libraries.'}
+
+HOW TO ANSWER
+- Decide as the player described above would, checking your mana, my possible plays and whether either of us has lethal damage.
+- Reply with only the JSON object asked for at the end.
+- "say" is one short sentence of table talk to me, in character, or "". I read it at once, so never name a card you hold, what you plan or what you think I hold.${level.sharesPlans ? ' General hints about your plans are fine.' : ''}${level.knowsLibraryOrder ? ` ${LIBRARY_SECRET}` : ''}`;
+
+const aiNotes = { deckName: null, brain: null, heroDeck: null }; // fetched once per opponent deck
+
+async function buildAiPrompt(question) {
+  const level = getDifficulty();
+  const view = buildShareView('opp', false, { showHand: level.knowsHeroHand, showFaceDown: level.knowsLibraryOrder });
+  const log = buildAdvisorLog();
+  const deckName = getMatchupName(state.oppDeckName);
+  const isDredge = isHeroOnDredge();
+  if (level.knowsHeroDeck && aiNotes.deckName !== deckName) {
+    const [brain, heroDeck] = await Promise.all([isDredge ? fetchBrain(deckName).catch(() => null) : null, getHeroDeck()]);
+    Object.assign(aiNotes, { deckName, brain, heroDeck });
+  }
+  const cardNames = [...new Set([...getViewCardNames(view), ...state.oppMainList.map(c => c.name)])].filter(name => !isBasicLandName(name)).sort();
+  await fetchRules(cardNames).catch(e => console.warn('Rules text:', e));
+  const heroDeck = level.knowsHeroDeck && aiNotes.heroDeck ? describeHeroDeck(aiNotes.heroDeck, view) : null;
+  const sections = [
+    ['', getAiInstructions(level)],
+    ...(level.knowsHeroDeck && isDredge && aiNotes.brain ? [
+      ['GENERAL NOTES (advice only: where they say how to answer, follow the instructions above)', aiNotes.brain.general],
+      ...(aiNotes.brain.plan ? [[`NOTES FOR YOUR DECK: ${deckName}`, aiNotes.brain.plan]] : []),
+    ] : []),
+    ['RULES TEXT', cardNames.map(name => RULES_CACHE[name]).filter(Boolean).join('\n')],
+    ['THIS GAME', `Your deck: ${deckName}. ${describeMatch(level)}`],
+    ['THE BOARD, AS YOU SEE IT', `${formatShareText(view, !!level.seesLife)}\n\nHero's counts: ${describeHeroCounts(view, level)}`],
+    ...(level.knowsOwnDeck && !level.knowsLibraryOrder ? [['CARDS LEFT IN YOUR LIBRARY', describeOwnLibrary()]] : []),
+    ...(level.knowsLibraryOrder ? [['THE LIBRARIES (secret; top card first, as numbers from the alphabetical list)', describeLibraryOrder()]] : []),
+    ...(heroDeck ? [["HERO'S DECK", heroDeck]] : []),
+    ['THE LAST FEW TURNS (H and Hero are me, O and Opp are you)', level.seesLife ? getLastTurns(log, 2) : hideLifeTotals(getLastTurns(log, 1))],
+    ['YOUR DECISION', question],
+  ];
+  return sections.map(([heading, body]) => (heading ? `=== ${heading} ===\n` : '') + body).join('\n\n');
+}
+
+// What the decision depends on. If it changed while Claude was thinking, the answer is dropped and it is asked again.
+const getAiPosition = () => JSON.stringify([state, openChoice?.message, openChoice?.run.answers.length, targetingMode?.label]);
+
+async function askAi(question) {
+  const position = getAiPosition();
+  const prompt = await buildAiPrompt(question);
+  if (getAiPosition() !== position) return null;
+  const reply = await askClaude.json(prompt, { cache: false });
+  if (getAiPosition() !== position) return null;
+  if (!reply || typeof reply !== 'object') throw { code: 'invalid_json' };
+  if (Array.isArray(reply.stops)) ai.stops = reply.stops.map(String);
+  ai.talk = typeof reply.say === 'string' ? reply.say.slice(0, 300) : '';
+  return reply;
+}
+
+// ---- The bar above the stack ----
+
+function renderAiBar() {
+  const bar = document.getElementById('ai-bar');
+  bar.classList.toggle('hidden', !state.vsAi || isGameOver());
+  document.body.classList.toggle('ai-hidden', isAiHidden());
+  if (!state.vsAi) return;
+  const task = getAiTask();
+  const isWaiting = ai.isBusy || !!task;
+  const isAutoPassing = !isWaiting && !!getAutoPass();
+  const status = !askClaude ? 'Claude can\'t play here. Open this game in claude.ai, or take over the opponent.'
+    : state.aiShown ? 'You are playing the opponent. Its hand is showing.'
+    : ai.problem ? ai.problem
+    : task?.kind === 'respond' ? `Does the opponent respond${task.window.name ? ` to ${task.window.name}` : ' before your turn ends'}?`
+    : isWaiting ? 'Opponent is thinking…'
+    : isAiChoosing() ? 'Opponent is choosing…'
+    : isAutoPassing ? 'Auto pass…'
+    : state.stack.length ? 'Respond, or resolve what is on the stack.'
+    : state.activePlayer === 'opp' && state.phase === 'co' ? 'You are attacked. Block, then press Combat Damage.'
+    : state.activePlayer === 'opp' && state.phase === 'et' ? 'Opponent ends the turn. Press Next Phase to start yours.'
+    : state.phase === 'co' && isDamagePending() && state.aiBlocked === getAttackKey()
+      ? 'Opponent has blocked. Press Combat Damage.' : 'Your move.';
+  document.getElementById('ai-status').textContent = status;
+  document.getElementById('ai-status').classList.toggle('problem', !!ai.problem && !state.aiShown);
+  document.getElementById('ai-talk').textContent = ai.talk && !state.aiShown ? `“${ai.talk}”` : '';
+  const show = (id, isShown) => document.getElementById(id).classList.toggle('hidden', !isShown);
+  show('ai-retry', !!askClaude && !!ai.problem && !state.aiShown);
+  show('ai-pass', !!askClaude && !!ai.problem && !state.aiShown && canPassForAi());
+  const autoPassButton = document.getElementById('ai-auto-pass');
+  autoPassButton.textContent = `Auto pass: ${ai.autoPass ? 'on' : 'off'}`;
+  autoPassButton.setAttribute('aria-pressed', ai.autoPass);
+  show('ai-auto-pass', isAiPlaying());
+  document.getElementById('ai-feed').replaceChildren(...(isAiPlaying() ? ai.feed : []).map(text => Object.assign(document.createElement('div'), { textContent: text })));
+  // Nothing resolves while the AI may still respond to it
+  if (isAiPlaying()) for (const button of document.querySelectorAll('#stack-items button')) button.disabled = !!getAiWindow() && !ai.problem;
+  document.getElementById('ai-take-over').textContent = state.aiShown ? 'Hide its hand and let it play' : 'Fix something';
+  show('ai-take-over', !!askClaude || !state.aiShown);
+  // Hero can't skip ahead while the AI plays its turn
+  if (isAiPlaying() && state.activePlayer === 'opp') {
+    const isHerosMove = !isWaiting && !ai.problem && !state.stack.length;
+    document.getElementById('btn-next-phase').disabled = !isHerosMove;
+    document.getElementById('btn-next-turn').disabled = !isHerosMove || state.phase !== 'et';
+  }
+}
+
+function retryAi() {
+  ai.problem = '';
+  scheduleAi();
+}
+
+// Claude can't decide: end its phase without it
+function passForAi() {
+  ai.problem = '';
+  ai.plan = [];
+  const { moves, window } = getAiTask() || {};
+  ai.isActing = true;
+  try {
+    if (moves) makeAiMove(moves[moves.length - 1]);
+    else if (window) makeAiMove({ isPass: true, note: 'You passed for the opponent', run: window.pass });
+  } finally { ai.isActing = false; }
+}
+
+function canPassForAi() {
+  const { problem } = ai;
+  ai.problem = '';
+  const kind = getAiTask()?.kind;
+  ai.problem = problem;
+  return kind === 'moves' || kind === 'respond';
+}
+
+// Take over from the AI, for a rule the app gets wrong. This shows its hand, so ask first.
+function toggleAiTakeOver() {
+  if (!state.aiShown && !confirmTakeOver()) return;
+  state.aiShown = !state.aiShown;
+  Object.assign(ai, { problem: '', plan: [], target: null });
+  document.getElementById('ai-take-over').dataset.sure = '';
+  if (openChoice) { if (isAiChoosing()) hideChoice(); else showChoice(); }
+  if (targetingMode) showTargetingBanner(targetingMode);
+  renderGame({ settle: false });
+}
+
+// The first press only warns
+function confirmTakeOver() {
+  const button = document.getElementById('ai-take-over');
+  if (button.dataset.sure) return true;
+  button.dataset.sure = 'yes';
+  button.textContent = 'Show its hand and take over?';
+  setTimeout(() => { button.dataset.sure = ''; renderAiBar(); }, 5000);
+  return false;
+}
+
+// ---- The log, without the AI's hidden cards ----
+
+const hiddenLogLines = new Map(); // 'line, whose turn, phase' -> what is shown, since the log is drawn after every action
+
+// The lines of the log as Hero may see them. The real log is unchanged, and shown in full once the game is over.
+function getVisibleLog() {
+  if (!isAiHidden()) return state.log;
+  let active = null, isSetup = true;
+  return state.log.map(line => {
+    const start = readTurnStart(line, state.playDraw);
+    if (start && !(isSetup && line === '--Opp--')) { active = start.player; isSetup = false; }
+    if (line.startsWith('O.Hand: ')) return 'O.Hand: (hidden)';
+    if (line.startsWith('SEED_O: ')) return 'SEED_O: (hidden)';
+    if (line.startsWith('SEED_H: ')) return 'SEED_H: (hidden)';
+    if (!/^(uk|dr|m1|co|m2|et): ./.test(line)) return line;
+    const key = `${active} ${line}`;
+    if (!hiddenLogLines.has(key)) hiddenLogLines.set(key, hideOppCards(line, active));
+    return hiddenLogLines.get(key);
+  });
+}
+
+function hideOppCards(line, active) {
+  const isDrawStep = line.startsWith('dr: ');
+  return line.slice(0, 4) + line.slice(4).split(' // ').map((segment, i) => {
+    const [, prefix = '', rest] = segment.match(/^((?:hero|opp): )?(.*)$/i);
+    const player = prefix ? prefix.slice(0, -2).toLowerCase() : active;
+    // "Opp draws 2 (...)" is logged as an event, which reads as the active player's
+    if (player !== 'opp' && !/^Opp draws/.test(rest)) return segment;
+    const actions = splitResumeActions(rest).map(a => a.trim());
+    const isDraw = isDrawStep && i === 0 && isBareCard(actions[0]?.replace(ACTION_ENDING, ''));
+    return prefix + actions.map((action, at) => isDraw && at === 0 ? `draws a card${action.match(ACTION_ENDING)[0]}` : hideInAction(actions, at, 'opp', 'hero')).join(', ');
+  }).join(' // ');
+}
+
+initAi();
 
 // GitHub Pages stamps this file with the time it was published, and the offline
 // cache keeps that stamp, so this is the date of the version actually running.
