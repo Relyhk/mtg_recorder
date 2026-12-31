@@ -3,7 +3,7 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 20 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Format version:** 21 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
 - **Phrase fingerprint:** `96ded3b9caaa` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
@@ -160,7 +160,7 @@ O.Hand: 6x Unknown
 - The line after it counts every card: `[Cards H hand <n> / lib <n> / gy <n> / exile <n> / board <n> | O hand <n> / ...]`. Tokens are left out, so each player's numbers add up to the size of their deck. If they don't, a card went missing or was added by hand.
   - `board` counts the cards a player controls. While a player controls a card the other one owns, compare the total of both players.
   - Cards still on the stack are not counted.
-- In your own combat, once no attackers are left and the stack is empty, playing a land, a card without flash that isn't an instant, or a sorcery-speed ability ends the combat: the `m2` line starts first and the play goes there.
+- In your own combat, once combat damage is dealt, or while nothing attacks, and the stack is empty, playing a land, a card without flash that isn't an instant, or a sorcery-speed ability ends the combat: the `m2` line starts first and the play goes there.
 
 ## 3. Separators and who did it
 
@@ -310,6 +310,8 @@ A dredge that replaces the draw step's draw goes on the `dr` line in place of th
 
 Combat damage, lifelink, `dies in combat`, and the triggers they cause (such as becoming the monarch) are all on the `co` line, in that order. Lifelink from a creature that was blocked, or that blocked, is written the same way even when no player was damaged.
 
+What is done in the end of combat step, such as `Desert activated @ <attacker>`, comes after all of these on the same `co` line.
+
 ### Everything else
 
 | What happened | Text |
@@ -395,6 +397,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 21 | 2026-12-31 | Surviving attackers stay declared after combat damage, so Desert's ability can be used at end of combat. It is on the `co` line, after the damage and combat deaths |
 | 20 | 2026-12-30 | Added energy, ` [tapped]` after `returns to battlefield from exile`, and the line that undoes a block with too few blockers (Troll of Khazad-dûm). A spell that targets Kaervek's Torch has the detail `(costs {2} more)` |
 | 19 | 2026-12-26 | Added `[paid <cards> / <n> lands left]` after spells and abilities, and `tap <card> + <card>` for lands tapped without using them |
 | 18 | 2026-12-26 | Turns start with `--T<n>-H--` and `--T<n>-O--`. Added `[hand <n> / lib <n>]` after every draw and dredge, the `[Cards ...]` line after `[Life ...]`, and the marks `[rewind <n>]` and `[rewind to T<n>-H]`. Sorcery-speed plays after combat are on the `m2` line. Life paid for Gut Shot, for cycling Street Wraith and for flashing back Deep Analysis is written after the card. The turn in the end line is now that player's own turn |
