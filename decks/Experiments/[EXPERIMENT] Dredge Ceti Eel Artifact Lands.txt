@@ -1,14 +1,15 @@
-4 Lotleth Giant
-4 Stinkweed Imp
-4 Satyr Wayfinder
-4 Scrapwork Mutt
 4 Ceti Eel
-4 Town Greeter
-4 Circle of the Land Druid
-4 Generous Ent
-3 Gnaw to the Bone
-4 Dread Return
 4 Malevolent Rumble
+4 Satyr Wayfinder
+4 Town Greeter
+4 Scrapwork Mutt
+3 Lotleth Giant
+4 Dread Return
+2 Gnaw to the Bone
+3 Winding Way
+4 Generous Ent
+4 Stinkweed Imp
+3 Eldrazi Repurposer
 3 Holdout Settlement
 2 Survivors' Encampment
 1 Haunted Mire
