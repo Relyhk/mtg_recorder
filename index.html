@@ -3439,7 +3439,7 @@ const CARD_TYPES = {
   "Averna, the Chaos Bloom": "Creature|GRU",
   "Avian Changeling": "Creature|W",
   "Avian Oddity": "Creature|U",
-  "Aviary Mechanic": "Creature|W",
+  "Aviary Mechanic": "Creature|W|E",
   "Aviation Pioneer": "Creature|U",
   "Avid Reclaimer": "Creature|G",
   "Avishkar Raceway": "Land|",
@@ -37762,8 +37762,8 @@ const SPECIFIC_TRIGGERS = [
     onResolve: owner => { adjustLife(opponentOf(owner), -1); adjustLife(owner, 1); } },
 
   // ---- creatures leaving / dying ----
-  { name: 'Lunarch Veteran', zone: 'battlefield', event: 'creature_ltb',
-    check: yours, checkPerCopy: notSelf, triggerName: 'Lunarch Veteran gain 1 (creature left)',
+  { name: 'Luminous Phantom', zone: 'battlefield', event: 'creature_ltb', // back of Lunarch Veteran
+    check: yours, checkPerCopy: notSelf, triggerName: 'Luminous Phantom gain 1 (creature left)',
     onResolve: owner => adjustLife(owner, 1) },
   { name: 'Sadistic Glee', zone: 'battlefield', event: 'creature_dies',
     check: () => true, triggerName: 'Sadistic Glee +1/+1 counter',
@@ -38705,6 +38705,7 @@ for (const [name, spec] of Object.entries(SIMPLE_ETB_EFFECTS)) {
 const LEAVE_AUTO_EFFECTS = {
   'Cryogen Relic':      { L: player => runSimpleEffect('Cryogen Relic', { draw: 1 }, player) },
   'Chromatic Star':     { D: player => runSimpleEffect('Chromatic Star', { draw: 1 }, player) },
+  'Hopeless Nightmare': { D: player => arrangeTop(player, 2, 'Hopeless Nightmare', 'scry') },
   'Ichor Wellspring':   { D: player => runSimpleEffect('Ichor Wellspring', { draw: 1 }, player) },
   'Outlaw Medic':       { D: player => runSimpleEffect('Outlaw Medic', { draw: 1 }, player) },
   'Infestation Sage':   { D: player => runSimpleEffect('Infestation Sage', { tokens: ['Insect'] }, player) },
@@ -39790,6 +39791,7 @@ const TARGETED_SPELLS = {
     else if (!card.tapped) toggleTapped(card, owner);
   }),
   'Extract a Confession': { steps: [], resolve: resolveEdict },
+  'Hopeless Nightmare': { steps: [], resolve: () => {} }, // its enter trigger does the work
   'Duress': { steps: [], resolve: item => {
     const opp = opponentOf(item.player);
     const hand = getZone(opp, 'hand');
@@ -39951,7 +39953,7 @@ function resolveTargetedSpell(item, destination) {
 //   resolve(item) runs when the ability resolves
 const FLYING_CREATURES = new Set([
   'Akroan Skyguard', 'Baleful Strix', 'Balustrade Spy', 'Faerie Macabre', 'Faerie Seer', 'Fang Dragon', 'Glint Hawk',
-  'Insectile Aberration', 'Kor Skyfisher', 'Mulldrifter', 'Refurbished Familiar', 'Rooftop Percher', 'Sagu Wildling',
+  'Insectile Aberration', 'Kor Skyfisher', 'Luminous Phantom', 'Mulldrifter', 'Refurbished Familiar', 'Rooftop Percher', 'Sagu Wildling',
   'Sneaky Snacker', 'Spellstutter Sprite', 'Stinkweed Imp', 'Stormshriek Feral', 'Utrom Monitor',
   'Bird Illusion', 'Insect',
 ]);
@@ -40092,6 +40094,9 @@ const ACTIVATED_ABILITIES = {
     createToken('Robot', item.player, { tapped: true }).basePT = { p: 2, t: 2 };
     logAction('creates a 2/2 Robot token', item.player);
   } },
+
+  'Hopeless Nightmare': { label: '{2}{B}: sacrifice it (scry 2)', quick: true,
+    resolve: abilityOnSelf((card, item) => sacrificePermanent(card, item.player)) },
 
   // ---- library and graveyard ----
   'Expedition Map': { label: '{2}, tap, sacrifice: search for a land', tap: true, sacrificeSelf: true, quick: true,
@@ -40437,7 +40442,7 @@ const CARD_MV_LISTS = {
     "Cut Down", "Dark Ritual", "Darkness", "Death Spark", "Defile", "Deftblade Elite", "Delver of Secrets",
     "Dispatch", "Dispel", "Duress", "Electrickery", "Elvish Mystic", "Emerge Unscathed", "End the Festivities",
     "Envelop", "Ephemerate", "Ethereal Armor", "Expedition Map", "Experimental Synthesizer", "Faerie Seer",
-    "Faithless Looting", "Firebending Lesson", "Fyndhorn Elves", "Galvanic Blast", "Galvanic Discharge",
+    "Faithless Looting", "Firebending Lesson", "Fyndhorn Elves", "Galvanic Blast", "Galvanic Discharge", "Hopeless Nightmare", "Luminous Phantom", "Lunarch Veteran",
     "Giant's Boulder", "Gladecover Scout", "Glint Hawk", "Goblin Bushwhacker", "Goblin Tomb Raider",
     "God-Pharaoh's Faithful", "Gorilla Shaman", "Gut Shot", "Hallow", "Homestead Courage", "Horrific Assault",
     "Hydroblast", "Hyena Umbra", "Jaspera Sentinel", "Kaervek's Torch", "Krark-Clan Shaman",
@@ -40451,6 +40456,7 @@ const CARD_MV_LISTS = {
     "Torch the Tower", "Toxin Analysis", "Utopia Sprawl", "Vandalblast", "Voldaren Epicure", "Wild Growth",
   ],
   2: [
+    "Aviary Mechanic",
     "Accursed Marauder", "Akroan Skyguard", "Ancient Grudge", "Augur of Bolas", "Baleful Strix",
     "Benevolent Blessing", "Bitter Reunion", "Black Mage's Rod", "Bring the Ending", "Burning-Tree Emissary",
     "Cabal Ritual", "Call Damage Control", "Cast Down", "Cast into the Fire", "Circle of the Land Druid",
@@ -40475,6 +40481,7 @@ const CARD_MV_LISTS = {
     "Winding Way", "Wrenn's Resolve",
   ],
   3: [
+    "Oroku Saki, Shredder Rising",
     "Ancestral Mask", "Armadillo Cloak", "Barkform Harvester", "Bender's Waterskin", "Bonder's Ornament",
     "Breath Weapon", "Crossover Collaboration", "Crypt Rats", "Drown in Sorrow", "Dust to Dust",
     "Eldrazi Repurposer", "Esper Sojourners", "Faerie Macabre", "Fiery Cannonade", "Fiery Temper",
@@ -40995,6 +41002,14 @@ function getOtherFace(name) {
   const entry = lookupCard(BACK_FACES, name);
   return entry ? entry.split('|')[0] : null;
 }
+
+// Cards in decks/ with disturb: cast from the graveyard with their back face up
+const DISTURB_COSTS = { 'Lunarch Veteran': '{1}{W}' };
+// "If this would be put into a graveyard from anywhere, exile it instead": the back faces of those cards
+const EXILED_INSTEAD = new Set(Object.keys(DISTURB_COSTS).map(getOtherFace));
+
+// Cards in decks/ with sneak: cast during the declare blockers step, also returning an unblocked attacker to hand
+const SNEAK_COSTS = { 'Leonardo, Big Brother': '{W}', 'Oroku Saki, Shredder Rising': '{1}{B}' };
 
 // The name a card has everywhere except on the battlefield
 function getFrontFace(name) {
@@ -41519,7 +41534,7 @@ const TRIGGER_EFFECTS = {
 
 // Humans in decks/, which Rally at the Hornburg checks
 const HUMANS = new Set([
-  'Akroan Skyguard', 'Archaeomancer', 'Boarding Party', 'Burning-Tree Emissary', 'Coalition Honor Guard',
+  'Akroan Skyguard', 'Archaeomancer', 'Boarding Party', 'Lunarch Veteran', 'Oroku Saki, Shredder Rising', 'Burning-Tree Emissary', 'Coalition Honor Guard',
   'Deftblade Elite', 'Delver of Secrets', 'Drannith Healer', 'Drannith Stinger', 'Fallaji Archaeologist',
   'Gixian Infiltrator', "God-Pharaoh's Faithful", 'HYDRA Troopers', 'Murmuring Mystic', 'Ninja of the Deep Hours', 'Novice Inspector',
   'Outlaw Medic', 'Search Party Captain', 'Skyward Spider', 'Spinewoods Paladin', 'Standard Bearer',
@@ -41647,6 +41662,11 @@ Object.assign(ETB_AUTO_EFFECTS, {
     if (picked) logAction(`reveal ${picked.name}, ${picked.name} to hand`, player);
     logAction(`rest to bottom (${top.join(', ') || 'none'})`, player);
   } },
+  'Aviary Mechanic': {
+    targets: (player, item) => [{ label: 'Aviary Mechanic: you may return another permanent to hand', optional: true,
+      legal: (card, owner) => owner === player && card.id !== item.sourceCardId }],
+    onResolve: returnToHandEffect().onResolve,
+  },
   'Balustrade Spy': {
     targets: () => [{ label: 'Balustrade Spy: target player mills until a land', player: true }],
     onResolve: (player, item, [pick]) => {
@@ -41697,6 +41717,10 @@ Object.assign(ETB_AUTO_EFFECTS, {
     logAction('creatures get +1/+0 and haste (Goblin Bushwhacker)', player);
   } },
   'Heaped Harvest': { onResolve: player => searchBasicToBattlefield(player, 'Heaped Harvest') },
+  'Hopeless Nightmare': { onResolve: player => {
+    discardCards(opponentOf(player), 1);
+    adjustLife(opponentOf(player), -2);
+  } },
   'Journey to Nowhere': exilePermanentEffect('Journey to Nowhere: exile target creature', anyCreature),
   'Kor Skyfisher': returnToHandEffect('Kor Skyfisher: return a permanent to hand', () => true),
   'Lembas': { onResolve: player => {
@@ -42008,7 +42032,9 @@ function getActionsForCard(card, player, zone) {
       actions.push({ label: 'Put into Play: Land',        fn: () => putIntoPlay(card, player, 'land'), warn: !inMainPhase });
     } else if (cardType === 'Creature') {
       if (state.phase === 'co' && state.attackers.length > 0) {
-        actions.push({ label: `Ninjutsu: ${displayName}`, fn: () => ninjutsuActivate(card, player) });
+        const sneakCost = lookupCard(SNEAK_COSTS, card.name);
+        if (sneakCost) actions.push({ label: `Sneak ${sneakCost}: ${displayName}`, fn: () => sneakCast(card, player), warn: state.combatDamageDealt });
+        else actions.push({ label: `Ninjutsu: ${displayName}`, fn: () => ninjutsuActivate(card, player) });
       }
       actions.push({ label: `Cast to Stack: ${displayName}`,  fn: () => castToStack(card, player) });
       actions.push({ label: `Cast Creature: ${displayName}`,  fn: () => playCard(card, player, 'creature'), warn: !inMainPhase });
@@ -42105,7 +42131,10 @@ function getActionsForCard(card, player, zone) {
     }
   }
   if (zone === 'graveyard') {
-    if (card.castableFrom === 'graveyard') {
+    const disturbCost = lookupCard(DISTURB_COSTS, card.name);
+    if (disturbCost) {
+      actions.push({ label: `🔮 Disturb ${disturbCost}: cast as ${getOtherFace(card.name)}`, fn: () => disturbCast(card, player), warn: !isSorceryTiming(player) });
+    } else if (card.castableFrom === 'graveyard') {
       actions.push({ label: '✦ Unmark Castable', fn: () => toggleCastable(card, player, null) });
       actions.push({ label: '🔮 Cast to Stack (Flashback)', fn: () => flashbackCast(card, player) });
     } else {
@@ -42241,8 +42270,11 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
   const leavingBattlefield = fromZone === 'battlefield' && toZone !== 'battlefield';
   // Unearth replacement: an unearthed creature that would leave goes to exile instead
   const unearthExile = leavingBattlefield && card.unearthed && toZone !== 'exile';
+  // So does a card cast with disturb that would go to the graveyard
+  const exiledInstead = !unearthExile && leavingBattlefield && toZone === 'graveyard' && !card.morphed && EXILED_INSTEAD.has(card.name);
+  const backName = card.name;
   // Leave triggers fire while the card is still on the battlefield
-  if (leavingBattlefield) fireLeaveTriggers(card, fromPlayer, unearthExile ? 'exile' : toZone);
+  if (leavingBattlefield) fireLeaveTriggers(card, fromPlayer, unearthExile || exiledInstead ? 'exile' : toZone);
 
   if (leavingBattlefield) {
     // At end of combat it stops being an attacker, also if it comes back
@@ -42295,6 +42327,11 @@ function moveCard(card, fromPlayer, fromZone, toPlayer, toZone, opts = {}) {
     }
     // Tokens cease to exist when they leave the battlefield
     if (card.isToken) return;
+    if (exiledInstead) {
+      getZone(fromPlayer, 'exile').push(card);
+      logEvent(`${backName} exiled (instead of going to the graveyard)`);
+      return;
+    }
   } else if (toZone !== 'battlefield') {
     card.morphed = false;
   }
@@ -42415,7 +42452,8 @@ function putIntoPlay(card, player, subzone) {
 // ============================================================
 //  NINJUTSU / SNEAK INTO PLAY (from hand, during combat)
 // ============================================================
-function ninjutsuActivate(card, player) {
+// Pick the unblocked attacker that pays for ninjutsu or sneak, then call finish(card, player, attacker)
+function chooseUnblockedAttacker(card, player, finish) {
   // Find unblocked attacking creatures controlled by this player
   const bf = player === 'hero' ? state.heroBattlefield : state.oppBattlefield;
   const attackerIds = state.attackers.filter(a => a.player === player).map(a => a.cardId);
@@ -42431,7 +42469,7 @@ function ninjutsuActivate(card, player) {
 
   if (unblockedAttackers.length === 1) {
     // Auto-select the only option
-    finishNinjutsu(card, player, unblockedAttackers[0]);
+    finish(card, player, unblockedAttackers[0]);
   } else {
     // Let user pick which creature to return
     const choices = unblockedAttackers.map((c, i) => {
@@ -42442,8 +42480,31 @@ function ninjutsuActivate(card, player) {
     if (!pick) return;
     const idx = parseInt(pick) - 1;
     if (isNaN(idx) || idx < 0 || idx >= unblockedAttackers.length) return;
-    finishNinjutsu(card, player, unblockedAttackers[idx]);
+    finish(card, player, unblockedAttackers[idx]);
   }
+}
+
+const ninjutsuActivate = (card, player) => chooseUnblockedAttacker(card, player, finishNinjutsu);
+
+// Sneak is a way to cast the card, so unlike a ninjutsu creature it can be countered
+const sneakCast = (card, player) => chooseUnblockedAttacker(card, player, finishSneak);
+
+function finishSneak(card, player, returnedCreature) {
+  const hand = getZone(player, 'hand');
+  const idx = hand.findIndex(c => c.id === card.id);
+  if (idx === -1) return;
+  saveSnapshot();
+  hand.splice(idx, 1);
+  const notation = `${card.name} (sneak)`;
+  const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, sneak: true, ...targetFields([], '') };
+  state.stack.push(stackItem);
+  logAction(`${returnedCreature.morphed ? 'Morph' : returnedCreature.name} returns to hand`, player);
+  moveCard(returnedCreature, player, 'battlefield', player, 'hand');
+  state.attackers = state.attackers.filter(a => a.cardId !== returnedCreature.id);
+  checkSpecificTriggers('spell_cast', stackItem, player);
+  logAction(notation, player);
+  logPayment(player);
+  renderGame();
 }
 
 function finishNinjutsu(ninjaCard, player, returnedCreature) {
@@ -43772,6 +43833,25 @@ function flashbackCast(card, player) {
   }
 }
 
+// The spell has its back face up, so it is already the creature it will be on the battlefield
+function disturbCast(card, player) {
+  const gy = getZone(player, 'graveyard');
+  const idx = gy.findIndex(c => c.id === card.id);
+  if (idx === -1) return;
+  saveSnapshot();
+  leaveCombatToPlay(player);
+  gy.splice(idx, 1);
+  const notation = `cast ${card.name} from graveyard (disturb)`;
+  card.name = getOtherFace(card.name);
+  card.castableFrom = null;
+  const stackItem = { id: card.id, name: notation, player, isCard: true, cardObj: card, castFrom: 'graveyard', ...targetFields([], '') };
+  state.stack.push(stackItem);
+  checkSpecificTriggers('spell_cast', stackItem, player);
+  logAction(notation, player);
+  logPayment(player);
+  renderGame();
+}
+
 function castFromExile(card, player) {
   chooseCastSacrifice(card, player, fodder => {
     chooseSpellTargets(card, player, `Cast from Exile: ${card.name}`, (target, targets) => {
@@ -43846,6 +43926,8 @@ function resolveAndLog(id, destination) {
   logEvent(`${item.name} resolves`);
   if (item.isCard && destination) {
     const card = item.cardObj;
+    if (!entersBattlefield && EXILED_INSTEAD.has(card.name)) destination = 'exile';
+    if (!entersBattlefield) card.name = getFrontFace(card.name);
     autoCastableFlag(card, destination);
     if (destination === 'graveyard') {
       (item.player === 'hero' ? state.heroGraveyard : state.oppGraveyard).push(card);
@@ -43855,7 +43937,9 @@ function resolveAndLog(id, destination) {
       if (card.rebound) card.castableFrom = 'exile';
     } else {
       attachResolvingAura(item);
-      putOntoBattlefield(card, item.player, destination);
+      const attacks = item.sneak && destination === 'creature';
+      putOntoBattlefield(card, item.player, destination, { tapped: attacks });
+      if (attacks && state.phase === 'co' && !state.combatDamageDealt) state.attackers.push({ cardId: card.id, player: item.player, name: card.name });
       addEnterCounters(card, item.player);
     }
   }
@@ -43890,7 +43974,8 @@ function removeUnresolved(id) {
   if (idx === -1) return null;
   const item = state.stack.splice(idx, 1)[0];
   if (item.isCard) {
-    const zone = item.flashback ? 'exile' : 'graveyard';
+    const zone = item.flashback || EXILED_INSTEAD.has(item.cardObj.name) ? 'exile' : 'graveyard';
+    item.cardObj.name = getFrontFace(item.cardObj.name);
     item.cardObj.zc = (item.cardObj.zc || 0) + 1;
     autoCastableFlag(item.cardObj, zone);
     getZone(item.player, zone).push(item.cardObj);
@@ -47234,6 +47319,10 @@ function reconstructStateAtTurn(game, targetTurn) {
 // "Insectile Aberration dies" puts Delver of Secrets into the graveyard
 function restoreFrontFaces(rs) {
   for (const p of ['hero', 'opp']) {
+    for (const name of rs[p + 'Graveyard'].filter(n => EXILED_INSTEAD.has(n))) {
+      removeFromArray(rs[p + 'Graveyard'], name);
+      rs[p + 'Exile'].push(name);
+    }
     for (const zone of ['Hand', 'Graveyard', 'Exile']) rs[p + zone] = rs[p + zone].map(getFrontFace);
   }
 }
@@ -47460,6 +47549,9 @@ function processResumeAction(action, player, phase, rs, isToken) {
     return;
   }
 
+  // The action before it already put the card in exile, see restoreFrontFaces
+  if (a.endsWith(' exiled (instead of going to the graveyard)')) return;
+
   // all graveyard (N) to exile, all creatures (N) to GY, all hand (N) to library, ...
   const moveAllMatch = a.match(/^all (lands|creatures|other permanents|graveyard|exile|hand) \(\d+\) to (GY|exile|hand|library)$/);
   if (moveAllMatch) {
@@ -47483,7 +47575,8 @@ function processResumeAction(action, player, phase, rs, isToken) {
   // [CARDNAME @ target countered], or fizzles for an Aura whose target is gone: a permanent spell was placed on the battlefield when it was cast
   const counteredMatch = a.match(/^\[(.+?)(?: \(.*?\))*(?: @ .+)? (?:countered|fizzles)\]$/);
   if (counteredMatch) {
-    const cn = counteredMatch[1].trim();
+    const disturbed = counteredMatch[1].match(/^cast (.+) from graveyard$/);
+    const cn = disturbed ? getOtherFace(disturbed[1]) : counteredMatch[1].trim();
     if (removeBfCard(bf, cn)) gy.push(cn);
     else if (removeBfCard(otherBf, cn)) otherGy.push(cn);
     return;
@@ -47646,6 +47739,15 @@ function processResumeAction(action, player, phase, rs, isToken) {
     const cn = flashbackMatch[1].trim();
     removeFromArray(gy, cn);
     ex.push(cn); // flashback → exile after resolution
+    return;
+  }
+
+  // cast CARDNAME from graveyard (disturb): it enters with its back face up
+  const disturbMatch = a.match(/^cast (.+?) from graveyard \(disturb\)$/);
+  if (disturbMatch) {
+    const cn = disturbMatch[1];
+    removeFromArray(gy, cn);
+    bf.push({ name: getOtherFace(cn), subzone: 'creature', tapped: false, counters: {} });
     return;
   }
 
@@ -47902,7 +48004,7 @@ function processResumeAction(action, player, phase, rs, isToken) {
       && !a.match(/^\[/) && !a.match(/^\(/) && a.match(/^[A-Z]/)) {
     const cardName = castName;
     if (!cardName) return;
-    const isTapped = /\[tapped\]/i.test(a);
+    const isTapped = /\[tapped\]| \(sneak\)/i.test(a); // sneak: it enters tapped and attacking
 
     if (isToken(cardName)) {
       bf.push({ name: cardName, subzone: resumeInferSubzone(cardName), tapped: isTapped, counters: {} });

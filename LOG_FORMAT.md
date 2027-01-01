@@ -3,8 +3,8 @@
 The rules for the text log this recorder writes, for any other tool that writes or reads the same format.
 
 - **Always read the latest copy:** <https://raw.githubusercontent.com/Relyhk/mtg_recorder/main/LOG_FORMAT.md>
-- **Format version:** 21 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
-- **Phrase fingerprint:** `96ded3b9caaa` (changes when any log phrase in `index.html` changes)
+- **Format version:** 22 (goes up when a rule in sections 1 to 8 changes; see [Changes](#changes))
+- **Phrase fingerprint:** `7f4d32f663aa` (changes when any log phrase in `index.html` changes)
 
 To stay in step, save the version and fingerprint you last matched. If either one differs, read this file again.
 If a rule here disagrees with `index.html`, the code is right and this file needs fixing.
@@ -207,6 +207,7 @@ O.Hand: 6x Unknown
 | Discard as a cost | `<card> (discarded <card>)`; with a detail too, `(<detail>; discarded <card>)` |
 | Sacrifice as a cost | `Sac <card>, <spell> (sacrificed <card>) @ <target>`; with a detail too, `(<detail>; sacrificed <card>)` |
 | Flashback | `flashback <card>`, plus any `(<detail>)` and `@ <target>`. Life paid for it follows, as in `flashback Deep Analysis @ Hero (HL-3)` |
+| Disturb | `cast <card> from graveyard (disturb)`, with the front face's name. It enters with its back face up |
 | Alternative cost | The detail says how it was paid: `Sac Mountain, Sac Mountain, Fireblast (sacrificed two Mountains) @ <target>`, `Snuff Out (paid 4 life) @ <target> (HL-4)`, `Gut Shot (paid 2 life) @ <target> (HL-2)`, `Land Grant (revealed hand), reveals hand: <card>, <card>`, `Desperate Ritual (spliced), reveal Desperate Ritual` |
 | Cast the Omen half of a card | `Sagu Wildling (Roost Seek)`, `Stormshriek Feral (Flush Out)`. It is a sorcery: after its effect comes `shuffle <card> into library` |
 | Plot a card from hand | `Plot <card>`; casting it on a later turn is `cast <card> from exile` |
@@ -216,6 +217,7 @@ O.Hand: 6x Unknown
 | Unearth | `Unearth <card> (haste, exile at EOT)` |
 | Morph, turn face up | `Morph (<card>)`, `Flip <card>` |
 | Ninjutsu | `<card> [put into play], <returned card> returns to hand` |
+| Sneak | `<returned card> returns to hand, <card> (sneak)`. It enters tapped and attacking when it resolves |
 | Put onto the battlefield without casting | `<card> [put into play]`, or `<card> [tapped] [put into play]` |
 | Cycle | `Cycle <card>, draw <card> (cycling)`, or for a landcycling card `Cycle <card>, search, <card> to hand, shuffle library`. A card whose cycling the recorder doesn't know, and older logs, have only `Cycle <card>` |
 
@@ -281,6 +283,8 @@ Every draw and every dredge ends with ` [hand <n> / lib <n>]`: the cards that pl
 | Scry, surveil | `scry <n> (<card> on top; <card> to bottom)`, `surveil <n> (<card> on top)` |
 | Look at the top cards and put some back in any order | `look at top <n> (<card>, <card> on top)`; any that go to the graveyard follow as a mill |
 | Reveal | `reveal <card>`, `reveals hand: <card>, <card>` |
+
+A creature cast with disturb is exiled instead of going to the graveyard. Its `Sac <card>` or `<card> dies` is followed by ` // <card> exiled (instead of going to the graveyard)`. If the spell is countered, the card goes to exile too, with only the usual `countered` text.
 
 "Graveyard" is `GY` after `to`, and `graveyard` after `from`.
 
@@ -397,6 +401,7 @@ These are oddities in what the recorder writes today. Handle them when reading, 
 
 | Version | Date | Change |
 |---|---|---|
+| 22 | 2027-01-01 | Added disturb and sneak: `cast <card> from graveyard (disturb)`, `<card> (sneak)` and `<card> exiled (instead of going to the graveyard)` |
 | 21 | 2026-12-31 | Surviving attackers stay declared after combat damage, so Desert's ability can be used at end of combat. It is on the `co` line, after the damage and combat deaths |
 | 20 | 2026-12-30 | Added energy, ` [tapped]` after `returns to battlefield from exile`, and the line that undoes a block with too few blockers (Troll of Khazad-dûm). A spell that targets Kaervek's Torch has the detail `(costs {2} more)` |
 | 19 | 2026-12-26 | Added `[paid <cards> / <n> lands left]` after spells and abilities, and `tap <card> + <card>` for lands tapped without using them |
@@ -430,6 +435,7 @@ Trigger names appear in the log followed by ` resolves`.
 
 ```
  [tapped]
+${backName} exiled (instead of going to the graveyard)
 ${card.morphed ? 'Morph' : card.name} gets +${p}/+${t}
 ${card.name} +${n} +1/+1 (${card.counters['+1/+1']} total)
 ${card.name} +1 ${type} (${card.counters[type]} total)
@@ -510,6 +516,7 @@ ${playerLabel(who.player)}'s creatures get +2/+0
 ${player}: ${text}
 ${ref.name} +1 lifelink (${card.counters.lifelink} total)
 ${ref.name} gains deathtouch and lifelink
+${returnedCreature.morphed ? 'Morph' : returnedCreature.name} returns to hand
 ${sourceName} deals ${amount} damage to ${target.name}
 ${sourceName} lifelink
 ${sourceName}: ${affected.map(d => d.name).join(' and ')} ${affected.length > 1 ? 'get' : 'gets'} -${n}/-${n}
@@ -667,6 +674,7 @@ ${allBlockerNames.join(' and ')} block ${attackerName}
 ${baseName} @ ${target}
 ${base} @ ${target}
 ${card.name} (${parts})
+${card.name} (sneak)
 ${card.name} activated
 ${card.name} activated (${ann})
 ${card.name} activated${notes ? ` (${notes})` : ''}
@@ -685,6 +693,7 @@ ${weight} ${size}px ${FONT}
 [${note}]
 cast ${card.name} from exile
 cast ${card.name} from exile (${parts})
+cast ${card.name} from graveyard (disturb)
 discarded ${discardedNames.join(', ')}
 End: ${playerLabel(loser)} concedes T${turn}.
 End: Draw T${turn}.
@@ -741,8 +750,8 @@ Horror of the Broken Lands +2/+1
 HYDRA Assault Robot deals 1 damage
 Initiative — venture into Undercity
 Kessig Flamebreather deals 1 damage
+Luminous Phantom gain 1 (creature left)
 Lunarch Veteran gain 1
-Lunarch Veteran gain 1 (creature left)
 Machinesmith Automaton +1/+1 counter
 Molten Gatekeeper deals 1 damage
 Moon-Circuit Hacker — may draw (then discard unless it entered this turn)
