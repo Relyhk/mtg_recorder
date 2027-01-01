@@ -1,0 +1,32 @@
+10 Island
+4 Brainstorm
+4 Contaminated Aquifer
+4 Counterspell
+4 Lórien Revealed
+4 Mental Note
+4 Sneaky Snacker
+4 Thought Scour
+4 Tolarian Terror
+3 Abandon Attachments
+3 Gurmag Angler
+3 Snuff Out
+2 Ice Tunnel
+2 Spell Pierce
+1 Cast Down
+1 Cut Down
+1 Deep Analysis
+1 Suffocating Fumes
+1 Unexpected Fangs
+
+Sideboard:
+4 Annul
+4 Hydroblast
+2 Arms of Hadar
+2 Blue Elemental Blast
+1 Murmuring Mystic
+1 Nihil Spellbomb
+1 Snuff Out
+
+TOKENS
+CT:
+Bird Illusion

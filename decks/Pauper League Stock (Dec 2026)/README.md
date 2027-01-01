@@ -70,3 +70,12 @@ Notes:
 - Skura's own [Challenge 2026-12-11](https://www.mtgo.com/decklist/pauper-challenge-32-2026-12-1112861738) list differs only in lands: 4 Contaminated Aquifer and 2 Ice Tunnel, no Dimir Aqueduct.
 - Against stock Dimir Faeries: 4 Sneaky Snacker, 3 Moon-Circuit Hacker and 3 Abandon Attachments replace Augur of Bolas, Ninja of the Deep Hours, Mukotai Ambusher, Plunder the Trollshaws and Dispel. Game 1 graveyard hate is the same: 2 Bojuka Bog.
 - Tokens: none (checked main deck and sideboard on Scryfall).
+
+**[Added] Dimir Terror.txt**, added 2027-01-01 at Jeff's request (Tolarian Terror splashing black). It has no meta share: it wasn't in the Nov 10 to Dec 17 sample as its own archetype.
+
+- hasetaku0709's 5-0, [League 2026-11-08](https://www.mtgo.com/decklist/pauper-league-2026-11-0811153). That mtgo.com page wouldn't load, so the 75 was read from [MTGGoldfish's visual page](https://www.mtggoldfish.com/deck/visual/8057980) and matched card for card with the list [postboard.gg](https://postboard.gg/archetype/pauper/dimir-terror) shows for the archetype, except that the visual page reading gave 1 Ice Tunnel and postboard.gg gives 2. 2 makes 60 cards and the 16 lands MTGGoldfish states.
+- The most recent true blue-black 5-0 found. Newer results labelled Dimir Terror (carvs, krosty8) are Island-only Sneaky Snacker lists. qbturtle15's 5-0 from Nov 7 is nearly the same deck, and Supercazzola's 11th place in the [Challenge 2026-12-30](https://www.mtgo.com/decklist/pauper-challenge-16-2026-12-3012863310) keeps the same core.
+- To fit black, it drops Cryptic Serpent, Delver of Secrets, Ponder, Deem Inferior and Sleep of the Dead from stock Mono-Blue Terror, and adds Sneaky Snacker, Gurmag Angler, Abandon Attachments and black removal.
+- Another build plays 4 Baleful Strix instead of Sneaky Snacker (Precastwigs, 5-0, [League 2026-11-06](https://www.mtgo.com/decklist/pauper-league-2026-11-0611153)).
+- No graveyard hate in game 1; 1 Nihil Spellbomb in the sideboard.
+- Tokens: Bird Illusion (Murmuring Mystic, sideboard).
